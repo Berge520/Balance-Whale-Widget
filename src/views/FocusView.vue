@@ -2,6 +2,9 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { msgCls, useFlashShow } from '../composables/useFlash'
 import { useFold } from '../composables/useFold'
+import { useHotkey } from '../composables/useHotkey'
+// 指令名唯一副本：全局快捷键绑的是 plugin.json 的 cmds 文本，构建期交叉校验
+import { CMD_TODO } from '../constants/commands'
 import type {
   TodoItem,
   TodoLimits,
@@ -36,6 +39,22 @@ const emit = defineEmits<{
 }>()
 
 const { flash, show, stop } = useFlashShow(4000)
+
+// 「添加待办」的全局快捷键：绑的是 plugin.json 的指令名（CMD_TODO）。
+// 回执走本卡自己的 flash —— 与「挂件窗口」卡共用的那个消息槽在本卡看不见
+const { hotkey: todoHotkey } = useHotkey(props.services, CMD_TODO)
+function copyTodoCmd() {
+  const ok = props.services.copyText?.(CMD_TODO)
+  show(ok
+    ? `已复制「${CMD_TODO}」，粘贴到 uTools「全局功能」的指令框即可。`
+    : `复制失败，请手动输入指令名：${CMD_TODO}`, !ok)
+}
+function addTodoHotkey() {
+  const ok = props.services.redirectHotKeySetting?.(CMD_TODO)
+  show(ok
+    ? `已跳转 uTools「全局功能」并新增一条待绑定项（指令：${CMD_TODO}），按下组合键即可完成绑定。`
+    : '跳转失败，请手动打开 uTools 设置 → 全局功能 添加。', !ok)
+}
 
 function onCheckChange(key: string, e: Event) {
   emit('patch', { [key]: (e.target as HTMLInputElement).checked })
@@ -404,6 +423,20 @@ onUnmounted(() => {
              placeholder="添加一条待办，回车保存" @input="onNewInput" @keydown.enter="onAddEnter" />
       <button class="utils-btn utils-primary" @click="addTodo">添加</button>
     </div>
+
+    <!-- 快速添加：在 uTools 搜索框直接敲「待办 买牛奶」即可记下（不弹窗）；
+         也可给指令绑全局快捷键，按下即唤出挂件输入框。两个入口都不需要先打开设置页 -->
+    <p class="hint">
+      随手记：uTools 搜索框输入「待办 买牛奶」直接记下；也可给「{{ CMD_TODO }}」绑全局快捷键，按下后直接在挂件里输入。
+    </p>
+    <div class="btn-row">
+      <button class="secondary utils-btn utils-secondary" @click="copyTodoCmd">复制「待办」指令名</button>
+      <button class="secondary utils-btn utils-secondary" @click="addTodoHotkey">新增「待办」快捷键</button>
+    </div>
+    <p class="hint">
+      当前绑定：<strong>{{ todoHotkey || '未检测到' }}</strong>
+      <span v-if="!todoHotkey">（点「新增快捷键」后按组合键）</span>
+    </p>
 
     <!-- 空态顺手把三个隐藏操作说出来：改名 / 计时与提醒都藏在「更多」里，
          第一次来的人不会自己想到去双击文字 -->

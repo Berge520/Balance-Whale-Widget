@@ -74,6 +74,9 @@ let remindTimer = null
 function startReminders() {
   stopReminders()
   const tick = () => {
+    // 极简模式下待办 / 计时都被强制关掉，到点扫描没有对象，直接跳过；
+    // 每拍现读配置，所以关掉极简模式后下一拍自动恢复，不需要重启表
+    if (readConfig().liteMode === true) return
     runRemindTick(sendWidgetCmd, 'main')
     // 计时到点看门狗：挂件被隐藏/销毁期间由宿主补发到点通知（挂件在时页面自己会报，这里不插手）
     runTimerWatch({ alive: winAlive, readConfig, readTimer, writeTimer, notifyTimer, logErr })
@@ -139,6 +142,41 @@ try {
     if (code === 'whale-timer') {
       ensureWidget({ focus: true })
       sendWidgetCmd('timer-toggle')
+      return
+    }
+    // 「快速添加待办」指令（whale-todo）：
+    //   - 带内容（「待办 买牛奶」走 regex 指令，payload 是用户输入原文）→ 直接记下并通知回显，
+    //     全程不弹窗；这是「随手记一件事」最省事的路径
+    //   - 空内容（搜「添加待办」/ 绑全局快捷键）→ 唤出挂件并在菜单里聚焦待办输入框
+    // 待办开关关着时两种都不做，改为提示去设置页打开 —— 悄悄加进去但挂件里看不见，只会让人以为没生效
+    if (code === 'whale-todo') {
+      const cfg = readConfig()
+      if (!cfg.todoOn) {
+        notify('待办功能已关闭：请到「设置 → 专注与待办」打开后重试', cfg)
+        return
+      }
+      // regex 指令的 payload 是完整输入行（「待办 买牛奶」），文本就是去掉前缀后的部分；
+      // 纯文本指令点进来 payload 就是指令词本身，匹配不上 → 按空内容处理
+      const raw = String((action && action.payload) || '').trim()
+      const m = raw.match(/^(?:添加)?(?:待办|todo)\s+([\s\S]+)$/i)
+      const text = m ? m[1].trim() : ''
+      if (text) {
+        let res = null
+        try { res = settingsApiOrNull()?.todoAdd(text) } catch (err) {
+          logErr('[whale][todo] 快速添加失败', err && err.message)
+        }
+        if (res && res.ok) {
+          // 回显截短一点：长待办整条塞进系统通知会撑成好几行
+          const shown = text.length > 20 ? text.slice(0, 20) + '…' : text
+          notify('已添加待办：' + shown, cfg)
+        } else {
+          notify('待办没加上：' + ((res && res.error) || '未知原因'), cfg)
+        }
+        return
+      }
+      ensureWidget({ focus: true })
+      // 走 sendWidgetCmd 的就绪前排队通道：窗口刚建、页面还没 ready 时直接发会丢
+      sendWidgetCmd('todo-add-focus')
       return
     }
     // 「专注统计」指令（whale-focus）已随专注统计层一起下线（v1.16）：

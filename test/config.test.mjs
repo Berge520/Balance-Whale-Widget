@@ -70,6 +70,8 @@ const PATCH_FIXTURES = {
   usageMode: { usageMode: 'token' }, peakMode: { peakMode: 'liangwen' }, peakRemindOn: { peakRemindOn: false },
   bubbleOn: { bubbleOn: false }, menuBtn: { menuBtn: false }, onTop: { onTop: false },
   hideAmounts: { hideAmounts: true },
+  // 极简模式：默认 false，夹具取反
+  liteMode: { liteMode: true },
   lowAlertOn: { lowAlertOn: false }, lowAlertAmount: { lowAlertAmount: 123 }, budgetOn: { budgetOn: true },
   budgetAmount: { budgetAmount: 55 }, dropAlertOn: { dropAlertOn: true }, dropAlertAmount: { dropAlertAmount: 66 },
   remindSec: { remindSec: 5 }, quietOn: { quietOn: true },
@@ -90,10 +92,13 @@ const PATCH_FIXTURES = {
   todoOn: { todoOn: true },
   // 每日专注目标：默认 0（关闭），夹具给一个合法值
   focusGoal: { focusGoal: 8 },
-  // 下班倒计时十键：默认关闭 / 09:00–18:00 / 周一至周五 / 显示秒 / 外圈进度圈 / 发薪日 10 号 / 时薪未配置
+  // 下班倒计时十二键：默认关闭 / 09:00–18:00 / 周一至周五 / 显示秒 / 外圈进度圈 / 上班倒计时圈关 / 12 小时制关 / 发薪日 10 号 / 时薪未配置
   offworkOn: { offworkOn: true }, offworkStart: { offworkStart: '08:30' },
   offworkEnd: { offworkEnd: '19:00' }, offworkDays: { offworkDays: [0, 6] },
   offworkShowSec: { offworkShowSec: false }, offworkRing: { offworkRing: false },
+  offworkBeforeRing: { offworkBeforeRing: true },
+  // 倒计时页时钟 12 小时制：默认 false，夹具取反
+  offworkClock12: { offworkClock12: true },
   offworkWeekendOn: { offworkWeekendOn: true },
   offworkPaydayOn: { offworkPaydayOn: true }, offworkPaydayDay: { offworkPaydayDay: 25 },
   offworkHourlyWage: { offworkHourlyWage: 50 },
@@ -152,6 +157,8 @@ const PATCH_FIXTURES = {
   cardOrder: { cardOrder: { usage: ['models', 'notify'] } },
   foldDefaults: { foldDefaults: { look: false } },
   foldRemember: { foldRemember: false },
+  // 切分组记忆滚动位置：默认 false，夹具取反
+  tabScrollKeep: { tabScrollKeep: true },
   // 外圈画法：默认 standard / 跟随主题开，夹具取另一档才能验证分支真的改动
   ringWidth: { ringWidth: 'thick' }, ringFollowTheme: { ringFollowTheme: false },
 }
@@ -180,6 +187,26 @@ test('patchConfig 逐键生效：每个夹具都能真的改动对应配置键',
     assert.notDeepEqual(after[key], before[key], `patchConfig 对 ${key} 的补丁没有生效`)
     // 只打补丁的键，其余键保持现值（不是被打回默认）
     assert.deepEqual(before[key], defaultConfig()[key], `夹具前置假设失效：${key} 的默认值变了，请同步 PATCH_FIXTURES`)
+  }
+})
+
+test('skin 归一化：共享角色 / 历史内置 id 原样保留，非法值才回默认', () => {
+  // 换电脑场景：dbStorage 跟着账号同步了，userData/whale-skins 却不会 ——
+  // 配置里的形象 id 若被打回默认，等于把用户的选择悄悄改掉。所以「本机没有这张图」
+  // 不属于归一化该管的事，只要 id 形态合法就保留（缺图提示由设置页负责）
+  for (const id of ['DSniang1', 'DSniang5', 's34330e4aba', 'Q1', 'k1a2b3c4d', 'custom']) {
+    clearCfg()
+    assert.equal(patchConfig({ skin: id }).skin, id, `合法形象 id 被改写了：${id}`)
+  }
+  // 老配置的两个别名仍要映射过去（否则升级后形象自己变了）
+  clearCfg()
+  assert.equal(patchConfig({ skin: 'whale' }).skin, 'DSniang1')
+  clearCfg()
+  assert.equal(patchConfig({ skin: 'whale2' }).skin, 'DSniang02')
+  // 会拼进文件名的字符一律不放过：含路径分隔符 / 点 / 空串 / 超长都回默认
+  for (const bad of ['../evil', 'a/b', 'x.png', '', null, 123, 'x'.repeat(41)]) {
+    clearCfg()
+    assert.equal(patchConfig({ skin: bad }).skin, 'DSniang1', `非法形象 id 应回默认：${String(bad)}`)
   }
 })
 

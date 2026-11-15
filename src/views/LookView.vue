@@ -28,8 +28,6 @@ const props = defineProps<{
   searchActive: boolean
   // 随包内置形象清单（父级持有，check-shared 比对的一份在那边）
   builtinSkins: string[]
-  // 历史内置形象 id 全集：老配置里可能存着已移出包的值，补 option 用
-  legacyBuiltinSkins: string[]
   // 当前使用的自定义形象元信息（无则 null）
   skinMeta: SkinMeta | null
   // 画廊（父级 refreshSkin 填充）：只为在本卡显示「随机池有多大」。
@@ -150,11 +148,14 @@ function pinCls(key: string) {
 // 音效三组），进 Tab 就要滚很久。标题即按钮、默认展开、可收起（沿 dsh 卡的 .card-toggle 范式）。
 // 收起态摘要播报「当前用的形象 + 音效口径」，避免折起来等于把现状藏了。
 const cardFold = useFold('look', true)
+// 这个 id 本机画廊里到底有没有（下载回来的共享角色 / 内置形象都在画廊里）：只用于标「未下载」，不参与选值
+const inGallery = (id: string) => (props.skinGallery?.items || []).some((it) => it.id === id)
 const cardSummary = computed(() => {
   const skin = props.cfg.skin === 'custom'
     ? (props.skinMeta ? '自定义 · ' + props.skinMeta.name : '自定义（未导入）')
     : props.cfg.skin
-  const sound = props.cfg.soundOn ? '音效 ' + props.cfg.soundSet : '音效关'
+  // 极简下音效被宿主强制关（下发的 soundOn 恒为 false），摘要照实说，别只留一句「音效关」让用户去翻开关
+  const sound = props.cfg.liteMode ? '音效随极简关闭' : (props.cfg.soundOn ? '音效 ' + props.cfg.soundSet : '音效关')
   return `形象：${skin} · ${sound} · 大小 ${props.cfg.scaleNum} 档`
 })
 
@@ -429,10 +430,10 @@ onUnmounted(() => {
       <span class="label">形象</span>
       <select :value="cfg.skin" @change="emit('patch', { skin: ($event.target as HTMLSelectElement).value })">
         <option v-for="s in builtinSkins" :key="s" :value="s">{{ s }}</option>
-        <!-- 老配置里存的可能是已移出包的历史内置形象：补一个 option，
-             否则 select 显示空白；下载回来之前挂件回退默认形象显示，不误导 -->
-        <option v-if="!builtinSkins.includes(cfg.skin) && cfg.skin !== 'custom' && legacyBuiltinSkins.includes(cfg.skin)"
-                :value="cfg.skin">{{ cfg.skin }}（未下载）</option>
+        <!-- 老配置里可能是已移出包的历史内置形象、或换电脑后还没下载的共享角色 id：
+             不给 option 的话 select 显示空白，用户看不出自己在用哪张；查不到就标「未下载」 -->
+        <option v-if="!builtinSkins.includes(cfg.skin) && cfg.skin !== 'custom'"
+                :value="cfg.skin">{{ cfg.skin }}{{ inGallery(cfg.skin) ? '' : '（未下载）' }}</option>
         <!-- 「自定义」只是个语义占位，真正用哪张由宿主 current 决定。
              直接显示「自定义」用户会以为没生效，这里映射成实际形象名 -->
         <option value="custom">{{ skinMeta ? '自定义 · ' + skinMeta.name : '自定义' }}</option>
@@ -480,31 +481,33 @@ onUnmounted(() => {
     <!-- 挂件最常调的三个开关（思考气泡 / 报时 / 右上角菜单）不再埋进折叠区：
          折叠区默认收起，用户点「气泡与文案」才看得到，而这三项恰恰是日常最想改的。
          外圈样式属「设一次就不再动」的，故下沉到折叠区末尾 -->
-    <label class="field row check">
+    <!-- 极简模式：以下气泡 / 报时 / 菜单按钮 / 气泡配色 / 音效都由宿主 widget-config.js 强制关掉，
+         留着只是「勾了也没用」的无效开关，故整组隐藏（关闭极简即回来） -->
+    <label v-if="!cfg.liteMode" class="field row check">
       <span class="label">思考气泡</span>
       <input type="checkbox" :checked="cfg.bubbleOn" @change="emit('patch', { bubbleOn: ($event.target as HTMLInputElement).checked })" />
     </label>
     <!-- 关掉后不只是「不弹台词」：所有气泡类反馈一起没了，连计时到点的动作条也挂不出来
          （动作条定位在气泡下缘，见 floating-page.js 的 updateTimerActions）。
          这句话只在关着时出现 —— 开着的时候说一遍「关掉会怎样」纯属噪音 -->
-    <p v-if="!cfg.bubbleOn" class="hint">
+    <p v-if="!cfg.liteMode && !cfg.bubbleOn" class="hint">
       已关闭：不再弹任何气泡 —— 峰谷 / 预算 / 低余额提醒、计时气泡，以及计时到点气泡旁的
       「休息 / 再来一轮」按钮都跟着消失，只剩系统通知（若开着）。
     </p>
-    <label class="field row check">
+    <label v-if="!cfg.liteMode" class="field row check">
       <span class="label">小鲸鱼报时 <em>（气泡首行显示当前时间）</em></span>
       <input type="checkbox" :checked="cfg.timeBubbleOn" :disabled="bubbleModelOn"
              @change="emit('patch', { timeBubbleOn: ($event.target as HTMLInputElement).checked })" />
     </label>
     <!-- 报时与「下班倒计时」可同时开启：倒计时只在最后一张「倒计时页」出现，第一张气泡始终是步骤页 -->
-    <p v-if="bubbleModelOn" class="hint">已启用「按压气泡」，气泡内容由那里的模块决定，本开关失效 —— 报时请在「按压气泡」卡里加一个「报时」模块（如「现在是 {time}」）。</p>
-    <p v-else-if="cfg.offworkOn === true" class="hint">已开启「下班倒计时」，两者可同时生效：倒计时占用最后一张「倒计时页」，第一张气泡仍是步骤页。</p>
-    <label class="field row check">
+    <p v-if="!cfg.liteMode && bubbleModelOn" class="hint">已启用「按压气泡」，气泡内容由那里的模块决定，本开关失效 —— 报时请在「按压气泡」卡里加一个「报时」模块（如「现在是 {time}」）。</p>
+    <p v-else-if="!cfg.liteMode && cfg.offworkOn === true" class="hint">已开启「下班倒计时」，两者可同时生效：倒计时占用最后一张「倒计时页」，第一张气泡仍是步骤页。</p>
+    <label v-if="!cfg.liteMode" class="field row check">
       <span class="label">挂件右上角菜单按钮 <em>（关掉后悬停不出现；右键点鲸鱼仍可唤出）</em></span>
       <input type="checkbox" :checked="cfg.menuBtn" @change="emit('patch', { menuBtn: ($event.target as HTMLInputElement).checked })" />
     </label>
 
-    <div class="fold">
+    <div v-if="!cfg.liteMode" class="fold">
       <button class="link-btn utils-btn utils-secondary fold-toggle" :aria-expanded="lookFolds.bubble" @click="lookFolds.bubble = !lookFolds.bubble">{{ lookFolds.bubble ? '收起气泡配色与文案' : '气泡配色与文案（主题 · 峰谷 · 节假日表）' }}</button>
       <div v-if="lookFolds.bubble">
         <label class="field row">
@@ -555,7 +558,7 @@ onUnmounted(() => {
         </label>
       </div>
     </div>
-    <div class="fold">
+    <div v-if="!cfg.liteMode" class="fold">
       <button class="link-btn utils-btn utils-secondary fold-toggle" :aria-expanded="lookFolds.sound" @click="lookFolds.sound = !lookFolds.sound">{{ lookFolds.sound ? '收起音效' : '音效（开关 · 音色 · 音量）' }}</button>
       <div v-if="lookFolds.sound">
         <label class="field row check">

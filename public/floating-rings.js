@@ -184,6 +184,21 @@
     // 剩余比例 = 1 − 当日工时进度，同计时倒计时的「从满到空」
     return { pct: 1 - o.s.pct / 100, color: workColor(1 - o.s.pct / 100, o.near === true, theme), hot: o.near === true };
   }
+  // 「上班倒计时圈」（设置页开关，默认关）：b = OffworkCore.beforeRing 的结果
+  // （pct = 离上班的剩余比例，1 = 刚进窗口）。颜色刻意与「下班」圈分开：
+  // 上班前用绿色（准备开工，与下班圈的蓝一眼区分），最后 10 分钟转琥珀并呼吸；
+  // 下班圈才是蓝 → 琥珀 → 橙红。b 为 null（不在窗口内 / 上班中）返回 null，由调用方收起圈
+  function beforeFrame(b, theme) {
+    if (!b) return null;
+    var hot = b.remainMs <= 10 * 60 * 1000;
+    return { pct: Math.max(0, Math.min(1, Number(b.pct) || 0)), color: ringColor(hot ? AMBER : GREEN, theme), hot: hot };
+  }
+  // 圈的唯一出口：上班中（含跨日班）画当日工时剩余，其余时段画上班倒计时（b 为 null 即收起）。
+  // 三态判断只放这里一处，挂件页不再自己拼 setRing 参数
+  function offworkFrame(o, theme) {
+    if (o.p && o.p.phase === 'work') return workFrame({ s: o.p, near: o.near === true }, theme);
+    return beforeFrame(o.b, theme);
+  }
 
   // 外圈样式预览（设置页改粗细 / 圈色跟随时临时亮几秒）：用真实专注轮的配色，
   // 画 3/4 圈留缺口，缺口处粗细变化看得清，不是一整圈糊成一坨
@@ -192,7 +207,8 @@
 
   window.WhaleRings = {
     setRing: setRing, setWidth: setWidth, timerColor: timerColor, timerPct: timerPct, workColor: workColor,
-    timerFrame: timerFrame, workFrame: workFrame, previewColor: previewColor, RING_WIDTHS: RING_WIDTHS,
+    timerFrame: timerFrame, workFrame: workFrame, beforeFrame: beforeFrame, offworkFrame: offworkFrame,
+    previewColor: previewColor, RING_WIDTHS: RING_WIDTHS,
     PREVIEW_PCT: PREVIEW_PCT,
   };
 })();

@@ -97,6 +97,17 @@ function onOpacityCommit() {
       </h2>
     </div>
     <template v-if="cardFold.open">
+    <label class="field row check">
+      <span class="label">极简模式 <em>（低配机：只保留余额与形象）</em></span>
+      <input type="checkbox" :checked="cfg.liteMode" @change="onCheckChange('liteMode', $event)" />
+    </label>
+    <p class="hint">
+      开启后暂停：思考气泡 / 报时 / 音效 / 右上角菜单按钮 / 计时 / 待办 / 下班倒计时 / 金额滚动动画，
+      并停掉挂件的每秒巡检与共享素材后台预取；宿主任务栏轮询从 4 次/秒降到 1 次/秒。
+      不会改动你原来的开关，关闭即恢复（进行中的计时会先停掉）；右键鲸鱼仍可打开菜单（只剩余额与「打开设置 / 隐藏挂件」）。
+      设置页同步收敛：只显示能换余额的「用量 / 窗口 / 数据 / 外观 / 帮助」，其余分组不显示；外观里被强制关掉的
+      气泡 / 报时 / 菜单按钮 / 音效，以及只作用于气泡的窗口透明度也一并隐藏，不给你留「勾了也没用」的开关（关掉极简即回来）。
+    </p>
     <label class="field row">
       <span class="label">进入插件时</span>
       <select :value="cfg.enterMode" @change="onTextChange('enterMode', $event)">
@@ -122,13 +133,16 @@ function onOpacityCommit() {
       <input type="checkbox" :checked="cfg.dragLock" @change="onCheckChange('dragLock', $event)" />
     </label>
 
-    <label class="field row">
-      <span class="label">窗口透明度</span>
-      <input class="range" type="range" min="20" max="100" step="5" :value="opacityDraft"
-             @input="onOpacityLive" @change="onOpacityCommit" />
-      <em class="range-val">{{ opacityDraft }}%</em>
-    </label>
-    <p class="hint">透明度作用于整个挂件（含气泡与菜单）；拖动实时预览。</p>
+    <!-- 极简：气泡与菜单都关了，只剩鲸鱼本体与余额，透明度没有可调的意义（留个 80% 的鲸鱼反而更糊），故不显示 -->
+    <template v-if="!cfg.liteMode">
+      <label class="field row">
+        <span class="label">窗口透明度</span>
+        <input class="range" type="range" min="20" max="100" step="5" :value="opacityDraft"
+               @input="onOpacityLive" @change="onOpacityCommit" />
+        <em class="range-val">{{ opacityDraft }}%</em>
+      </label>
+      <p class="hint">透明度作用于整个挂件（含气泡与菜单）；拖动实时预览。</p>
+    </template>
 
     <label class="field row check">
       <span class="label">鼠标穿透 <em>（开启后连鲸鱼本体也点不动，需在鲸鱼上停留约 1 秒临时接管）</em></span>

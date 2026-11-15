@@ -1,7 +1,7 @@
 {
   "public/floating-page.js": 6269,
   "public/floating.css": 957,
-  "public/preload/lib/api.js": 926,
+  "public/preload/lib/api.js": 852,
   "public/preload/lib/diagnostics.js": 841,
   "public/preload/lib/dsh-dump.js": 779,
   "public/preload/lib/dsh-market.js": 1321,

@@ -23,6 +23,8 @@ const props = defineProps<{
   cfg: any
   // 挂件是否已显示：未显示时试播发不出去，按钮置灰并说明原因（宿主 bubblePreview 同口径）
   widgetVisible: boolean
+  // 挂件页计时运行态（落库态 ∪ 页面回推）：挂件页 showBubblePreviewBubble 开头 timerActive() 会静默丢弃
+  widgetTimer: { running: boolean; paused: boolean; finished: boolean }
 }>()
 // 挂件菜单「气泡设置」的导航（宿主 emitNavigate → 切外观 Tab + 滚到本卡）由 App.vue 的 onMounted
 // 统一订阅：卡片是 v-if 渲染的，订阅放组件里会「未激活 Tab 时收不到导航」，故本组件不碰它。
@@ -39,6 +41,19 @@ const flash = useFlash()
 const items = computed<any[]>(() => (props.cfg?.bubble && Array.isArray(props.cfg.bubble.items) ? props.cfg.bubble.items : []))
 // 气泡总开关：本卡不搬气泡的外层开关，只做「按压气泡」自己的 on（与「思考气泡」并列，互不影响）
 const bubbleOn = computed(() => props.cfg?.bubble?.on === true)
+// 试播可不可点：挂件页 showBubblePreviewBubble 开头就是 `if (!bubbleOn || ...) return`，
+// 而页面的 bubbleOn = 顶层「思考气泡」总闸；按压气泡（bubble.on）开启时页面会顺手把总闸也置真
+// （见 floating-page.js 的 onConfig）。所以两个开关都关时挂件根本不会弹泡，宿主却仍回「已发送」，
+// 提前在这里挡住并说明原因
+const canPreview = computed(() => props.cfg?.bubbleOn === true || bubbleOn.value)
+// 计时闸门：与宿主 bubblePreview 同口径。计时中 / 已到点未处理时试播会被挂件页静默丢弃，
+// 「到点未处理」不能硬顶掉（hideBubble 会 clearTimerDone，丢掉到点结论与休息动作条）
+const timerBlock = computed(() => {
+  const t: any = props.widgetTimer || {}
+  if (t.finished) return '计时刚到点还没处理，先关掉到点气泡再试播'
+  if (t.running || t.paused) return '正在计时，先停掉计时再试播'
+  return ''
+})
 
 // —— 撤销 / 重做 ——
 // 只覆盖本卡的三个编辑入口（队列 / 泡内容 / 模块库），不 watch props.cfg：宿主推送的回填
@@ -115,8 +130,12 @@ function onUndoKey(e: KeyboardEvent) {
   else redo()
 }
 onMounted(() => window.addEventListener('keydown', onUndoKey))
+// 挂件页放不出气泡时会把原因回推（whale:bubble-preview-reject → 宿主 emitBubblePreviewReject）：
+// 宿主只能回「已发送」，真正的拒绝发生在页面里，不回执就成了「点了没反应」
+const offReject = ref<null | (() => void)>(null)
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onUndoKey)
+  offReject.value?.()
   if (mergeTimer !== undefined) window.clearTimeout(mergeTimer)
   // 切 Tab 会卸载本卡：待落盘的模块改动必须在这里补写，否则最后一次输入直接丢失
   flushMods()
@@ -125,6 +144,14 @@ onBeforeUnmount(() => {
 // —— 试播：把当前队列整份发给挂件真弹一次（宿主 bubblePreview → whale:bubble-preview）——
 // 载荷必须与配置脱钩（挂件那边会存引用），故走 cloneBubbleItems 深拷贝
 const previewing = ref(false)
+// 订阅放这里而非紧邻 offReject 声明：回调要用的 previewing / flash 已就绪，读代码不用往回翻
+onMounted(() => {
+  offReject.value = window.services?.onBubblePreviewReject?.((msg: string) => {
+    previewing.value = false
+    flash.err = true
+    flash.msg = msg || '挂件没能显示气泡'
+  }) || null
+})
 // 编辑器折叠态（队列 + 模块库两层长列表）：纯展示态、不给父级，故留组件内部。
 // 默认折叠 —— 编辑器很长，进来先看到开关与说明，要用再点「展开编辑器」
 const editorCollapsed = ref(true)
@@ -137,11 +164,18 @@ const cardSummary = computed(() => {
   return (bubbleOn.value ? '已开启' : '已关闭') + ` · ${steps} 个步骤`
 })
 async function doPreview() {
+  // 先把待落盘的泡内容写回 items：面板输入有 250ms 合并窗口，直接试播会漏掉刚敲的字
+  flushMods()
   flash.msg = ''
   flash.err = false
   if (!props.widgetVisible) {
     flash.err = true
     flash.msg = '挂件未显示，先在「窗口」页显示挂件再试播'
+    return
+  }
+  if (timerBlock.value) {
+    flash.err = true
+    flash.msg = timerBlock.value
     return
   }
   try {
@@ -375,8 +409,8 @@ onMounted(() => {
                   title="撤销上一次编辑（Ctrl+Z）" @click="undo">撤销</button>
           <button class="utils-btn utils-secondary" type="button" :disabled="!canRedo"
                   title="重做被撤销的编辑（Ctrl+Y）" @click="redo">重做</button>
-          <button class="utils-btn utils-secondary" type="button" :disabled="previewing || !widgetVisible"
-                  :title="widgetVisible ? '把当前队列发给挂件真弹一次' : '挂件未显示，先在「窗口」页显示挂件'"
+          <button class="utils-btn utils-secondary" type="button" :disabled="previewing || !widgetVisible || !canPreview || !!timerBlock"
+                  :title="timerBlock || (!canPreview ? '先把上方「思考气泡」或「按压气泡」开关打开，否则挂件不会弹泡' : widgetVisible ? '把当前队列发给挂件真弹一次' : '挂件未显示，先在「窗口」页显示挂件')"
                   @click="doPreview">{{ previewing ? '已试播' : '试播到挂件' }}</button>
           <!-- 恢复默认：两段式确认（首点变「确认恢复默认？」+ 危险色，再点执行；旁边给「取消」），
                范式照 NotifyView 的提醒文案恢复默认。执行前先 pushUndo，仍可 Ctrl+Z 撤回这一次重置 -->
@@ -390,6 +424,12 @@ onMounted(() => {
     </div>
     <p v-if="!widgetVisible" class="hint">
       挂件未显示，试播发不出去；先去「窗口」页显示挂件。
+    </p>
+    <p v-if="!canPreview" class="hint">
+      「思考气泡」与「按压气泡」都关着时挂件不弹任何气泡，试播看不到效果；先打开上方任一开关。
+    </p>
+    <p v-if="timerBlock" class="hint">
+      {{ timerBlock }}（挂件页在计时 / 到点气泡期间不接试播）
     </p>
     <p v-if="flash.msg" class="msg" :class="msgCls(flash)">{{ flash.msg }}</p>
     </template>

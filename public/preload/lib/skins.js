@@ -113,14 +113,18 @@ function writeRaw(raw) {
   }
 }
 
+// 删单个文件，失败留痕（ENOENT 属预期：本来就没有这个后缀）。删不掉只留垃圾，不影响调用方结果，
+// 但不记日志的话「占用中的文件」会在素材目录里无声堆积，事后无从查起
+function unlinkQuiet(dir, file) {
+  try { fs.unlinkSync(path.join(dir, file)) } catch (err) {
+    if (err && err.code !== 'ENOENT') logErr('[whale][skins] 删除形象文件失败', file, errMsg(err))
+  }
+}
+
 // 元信息没写进去时，图片文件已经落盘了 —— 必须清掉，否则下次导入在同目录留下孤儿文件
 function discardFiles(id) {
-  for (const e of OK_EXT) {
-    try { fs.unlinkSync(path.join(skinsDir(), id + '.' + e)) } catch (err) {}
-  }
-  for (const t of ['png', 'webp']) {
-    try { fs.unlinkSync(path.join(skinsDir(), id + '.thumb.' + t)) } catch (err) {}
-  }
+  for (const e of OK_EXT) unlinkQuiet(skinsDir(), id + '.' + e)
+  for (const t of ['png', 'webp']) unlinkQuiet(skinsDir(), id + '.thumb.' + t)
 }
 
 // 缩略图读取：优先 png（用户导入时设置页 canvas 生成），其次 webp（共享角色 / 内置包打包时生成）。
@@ -175,10 +179,9 @@ function readMeta() {
 
 // 删除该 id 下其它扩展名的旧文件（换格式重导后不留垃圾）
 function clearSkinFiles(id, keepExt) {
-  const dir = skinsDir()
   for (const ext of OK_EXT) {
     if (ext === keepExt) continue
-    try { fs.unlinkSync(path.join(dir, id + '.' + ext)) } catch (err) {}
+    unlinkQuiet(skinsDir(), id + '.' + ext)
   }
 }
 
@@ -230,7 +233,7 @@ function writeThumb(id, dataUrl) {
   // 清掉另一格式的旧缩略图，避免 png/webp 两份并存时读回取到过期的那份
   for (const other of ['png', 'webp']) {
     if (other === ext) continue
-    try { fs.unlinkSync(path.join(dir, id + '.thumb.' + other)) } catch (err) {}
+    unlinkQuiet(dir, id + '.thumb.' + other)
   }
   // 原子写：缩略图写一半会让画廊读出一张坏图，且缓存里已是「有缩略图」状态
   const w = writeFileAtomicSync(path.join(dir, id + '.thumb.' + ext), buf)
@@ -446,21 +449,16 @@ function removeSkin(id) {
   const idx = raw.items.findIndex((x) => x.id === id)
   if (idx < 0) return { ok: false, error: '形象不存在' }
   const it = raw.items[idx]
-  clearSkinFiles(it.id, '')
-  // 两种格式都要清：老数据是 .thumb.png，共享角色/内置包是 .thumb.webp，漏一种就在磁盘留垃圾
-  for (const ext of ['png', 'webp']) {
-    try { fs.unlinkSync(path.join(skinsDir(), it.id + '.thumb.' + ext)) } catch (err) {}
-  }
   raw.items.splice(idx, 1)
   if (raw.current === id) raw.current = raw.items[0] ? raw.items[0].id : ''
-  // 元信息没删掉就是「删除失败」：文件已经删了，但记录还在读回时就是一张打不开的坏图
-  // （用户会以为「删不干净」）。这里不假装成功，让设置页提示他重试。
-  if (!writeRaw(raw)) {
-    invalidateCaches()
-    return { ok: false, error: '删除失败（本地存储写入失败），请稍后重试' }
-  }
+  // 先写元信息、再删文件：反过来一旦 writeRaw 失败，记录还在而原图已没了，读回就是一张
+  // 打不开的坏图，用户再点「删除」也只是重复失败。这个顺序下失败 = 什么都没发生
+  if (!writeRaw(raw)) return { ok: false, error: '删除失败（本地存储写入失败），请稍后重试' }
+  clearSkinFiles(it.id, '')
+  // 两种格式都要清：老数据是 .thumb.png，共享角色/内置包是 .thumb.webp，漏一种就在磁盘留垃圾
+  for (const ext of ['png', 'webp']) unlinkQuiet(skinsDir(), it.id + '.thumb.' + ext)
   invalidateCaches()
-  return { ok: true, current: raw.current, left: raw.items.length }
+  return { ok: true, id: id, current: raw.current, left: raw.items.length }
 }
 
 // 一次删掉多张（设置页选中一批后点「删除」）：**一趟读改写盘删完**。
@@ -473,24 +471,23 @@ function removeSkins(ids) {
   const raw = readRaw()
   let removed = 0
   let failed = 0
+  const gone = []
   for (const id of list) {
     const idx = raw.items.findIndex((x) => x.id === id)
     if (idx < 0) { failed++; continue }
-    const it = raw.items[idx]
-    clearSkinFiles(it.id, '')
-    // 两种格式都要清：老数据是 .thumb.png，共享角色/内置包是 .thumb.webp，漏一种就在磁盘留垃圾
-    for (const ext of ['png', 'webp']) {
-      try { fs.unlinkSync(path.join(skinsDir(), it.id + '.thumb.' + ext)) } catch (err) {}
-    }
+    gone.push(raw.items[idx].id)
     raw.items.splice(idx, 1)
     removed++
   }
   if (!removed) return { ok: true, removed: 0, failed: failed }
   // 当前形象被删掉了才重算：只有当它已不在列表里，才把当前位交给剩下的第一张
   if (!raw.items.some((x) => x.id === raw.current)) raw.current = raw.items[0] ? raw.items[0].id : ''
-  if (!writeRaw(raw)) {
-    invalidateCaches()
-    return { ok: false, error: '删除失败（本地存储写入失败），请稍后重试' }
+  // 先写元信息、再删文件（同 removeSkin）：写失败时留下的仍是一批能正常打开的图
+  if (!writeRaw(raw)) return { ok: false, error: '删除失败（本地存储写入失败），请稍后重试' }
+  for (const id of gone) {
+    clearSkinFiles(id, '')
+    // 两种格式都要清：老数据是 .thumb.png，共享角色/内置包是 .thumb.webp，漏一种就在磁盘留垃圾
+    for (const ext of ['png', 'webp']) unlinkQuiet(skinsDir(), id + '.thumb.' + ext)
   }
   invalidateCaches()
   return { ok: true, removed: removed, failed: failed, current: raw.current, left: raw.items.length }

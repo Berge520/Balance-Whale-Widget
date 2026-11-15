@@ -23,12 +23,15 @@ const cardFold = useFold('help', false)
 const props = defineProps<{
   // 主窗 preload 注入的宿主 API：按依赖注入传入，避免子组件去读全局
   services: Partial<WhaleServices>
+  // 挂件配置整体传入：本卡只读写设置页手感类字段（目前只有 tabScrollKeep）
+  cfg: any
   // 宿主记录的最后一条挂件创建/加载错误（空串＝无错误），由父级 checkWidgetError 写入
   errDetail: string
   // 挂件错误查看的反馈槽（父级写入，本卡只显示）
   errFlash: Flash
 }>()
 const emit = defineEmits<{
+  (e: 'patch', p: Record<string, any>): void
   (e: 'copy-cmd'): void
   (e: 'add-hotkey'): void
   (e: 'guide-reopen'): void
@@ -104,6 +107,16 @@ function openLogFile() {
     <p class="hint">
       当前绑定：<strong>{{ hotkey || '未检测到' }}</strong>
       <span v-if="!hotkey">（点「新增快捷键」后按组合键）</span>
+    </p>
+    <!-- 设置页手感：切分组是否恢复上次的滚动位置。默认关 —— 老行为一律回顶，
+         关着时不会有人觉得「怎么滚到奇怪的地方」 -->
+    <label class="field row check">
+      <span class="label">切分组时记住滚动位置</span>
+      <input type="checkbox" :checked="cfg.tabScrollKeep === true"
+             @change="emit('patch', { tabScrollKeep: ($event.target as HTMLInputElement).checked })" />
+    </label>
+    <p class="hint">
+      {{ cfg.tabScrollKeep ? '切回该组时回到上次的位置；点当前分组仍回到顶部。' : '每次切分组都回到顶部。' }}
     </p>
     <!-- 新手引导入口：首次引导只弹一次（guideDone），之后从帮助 Tab 重开。
          与「使用说明」「故障排查」同为折叠块、同一视觉语言，不额外占版面 -->

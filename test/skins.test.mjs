@@ -338,6 +338,24 @@ test('removeSkin：两种格式的缩略图都清掉（png 与 webp 都不留垃
   assert.equal(fs.existsSync(path.join(dir, 's1.png')), false)
 })
 
+test('removeSkin：元信息写失败时不动文件，回 ok:false（免得删了图却还挂在画廊里）', () => {
+  reset()
+  skins.installBuiltin('s1', 'png', PNG, webpUrl(), '角色一')
+  const dir = path.join(TMP, 'whale-skins')
+  const raw = globalThis.utools.dbStorage.setItem
+  globalThis.utools.dbStorage.setItem = () => { throw new Error('disk full') }
+  try {
+    const r = skins.removeSkin('s1')
+    assert.equal(r.ok, false)
+    assert.match(r.error, /删除失败/)
+  } finally {
+    globalThis.utools.dbStorage.setItem = raw
+  }
+  // 元信息没删成，图片也必须在（两者保持一致：要么都删，要么都不删）
+  assert.equal(fs.existsSync(path.join(dir, 's1.png')), true)
+  assert.equal(listSkins().items.length, 1)
+})
+
 // ── 批量搬动（moveSkins）────────────────────────────────────────────────
 // 设置页「选中操作 → 置顶」与拖拽落点都走这条：选中几张一起搬到最前 / 某处，
 // 被搬的那批要保持原来的相对顺序。逐张调 moveSkin 会写盘 N 次，且先搬走的项会让后面

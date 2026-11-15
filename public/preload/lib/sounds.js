@@ -313,15 +313,22 @@ function removeSound(role, file) {
   const dir = soundsDir()
   const meta = readMeta()
   const list = meta[role]
-  for (const it of list) {
-    if (file && it.file !== file) continue
-    try { fs.unlinkSync(path.join(dir, it.file)) } catch (err) {}
-  }
+  // 只删命中的那几段（不给 file = 整个槽位）；按元信息里的 file 删，不信调用方传进来的路径
+  const gone = list.filter((x) => !file || x.file === file).map((x) => x.file)
+  if (!gone.length) return { ok: true, role: role, removed: 0 }
   meta[role] = file ? list.filter((x) => x.file !== file) : []
-  // 元信息没删掉就是「删除失败」：文件已删、记录还在，读回时是一段播不出来的坏音效
+  // 先写元信息、再删文件（与 skins.removeSkin 同口径）：反过来 writeMeta 失败时记录还在、
+  // 音频文件已没了，读回是一段播不出来的坏音效，且用户重试删除也救不回来
   if (!writeMeta(meta)) return { ok: false, error: '删除失败（本地存储写入失败），请稍后重试' }
+  for (const f of gone) {
+    // 元信息已删、文件删不掉只会留垃圾，不影响本次结果；但要留痕，否则「占用中的文件」
+    // 一直攒在素材目录里却查不到任何线索
+    try { fs.unlinkSync(path.join(dir, f)) } catch (err) {
+      if (err && err.code !== 'ENOENT') logErr('[whale][sounds] 删除音效文件失败', f, errMsg(err))
+    }
+  }
   dataCache = null
-  return { ok: true, role: role }
+  return { ok: true, role: role, removed: gone.length }
 }
 
 // 设置共享库里某段「参加哪些槽位的播放」（按落盘文件名定位，池里可能重名）。

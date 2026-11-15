@@ -8,14 +8,15 @@ try { require('dns').setDefaultResultOrder('ipv4first') } catch (_) {}
 const {
   BALANCE_URL, USAGE_URL, BALANCE_TTL_MS, FETCH_TIMEOUT_MS, USAGE_TIMEOUT_MS,
   UPDATE_CHECK_URL, PLUGIN_VERSION, UPDATE_TTL_MS, UPDATE_FETCH_TIMEOUT_MS, K,
-  MODEL_FETCH_TIMEOUT_MS, MODEL_STALE_MS, MODEL_MONEY_PREFIX, MODEL_TEMPLATES,
+  MODEL_FETCH_TIMEOUT_MS, MODEL_MONEY_PREFIX, MODEL_TEMPLATES,
 } = require('./constants')
 const { logErr } = require('./log')
 const { errMsg } = require('./util')
 const http = require('./http')
+const createModelsRefresh = require('./models-refresh')
 const {
   readSecrets, sanitizeKey, recordLedgerUsage, keyFingerprint, readConfig, setTodayUsage,
-  readModelState, writeModelState, todayKey, alertFor, alertOneLine,
+  readModelState, todayKey, alertFor, alertOneLine,
 } = require('./store')
 const { claimDailyNotice } = require('./notice-claim')
 const { isPeakTime, nextPeakChangeAt, warnIfHolidayCalendarStale, priceFor, customPriceTable, customModelPrice } = require('./pricing')
@@ -439,84 +440,9 @@ function notifyModelLow(model, balance, threshold, cfg) {
 }
 
 // 刷新一批模型的运行时状态：查询 → 余额差估算今日已用 → 低余额预警 → 落库。
-// ids 省略 = 全部；force=false 时距上次拉取不足 MODEL_STALE_MS 的跳过（挂件菜单打开时的懒加载）。
-// 内置 DeepSeek 不在这里 —— 它走原有的 getBalance 链路。
-async function refreshModels(ids, force) {
-  const cfg = readConfig()
-  const list = Array.isArray(cfg.models) ? cfg.models : []
-  const want = Array.isArray(ids) && ids.length ? ids : null
-  const secrets = readSecrets()
-  const st = readModelState()
-  const today = todayKey()
-  for (const m of list) {
-    if (want && want.indexOf(m.id) < 0) continue
-    const cur = st[m.id] && typeof st[m.id] === 'object' ? st[m.id] : {}
-    const at = typeof cur.at === 'number' ? cur.at : 0
-    if (!force && at && Date.now() - at < MODEL_STALE_MS) continue
-    const r = await fetchModelBalance(m, secrets.models[m.id])
-    // 瞬时失败（目前只有「Codex 首次扫描没赶上 2.5s 预算」这一条）不覆盖状态：
-    // 旧 token / 窗口仍然有效，覆盖成错误会让挂件在扫描期间闪一下「统计失败」，
-    // 而 at 一写又会让 force=false 的懒加载在 MODEL_STALE_MS 内跳过重试
-    if (!r.ok && r.transient) continue
-    const next = Object.assign({}, cur, { at: Date.now(), currency: m.currency, date: today })
-    if (!r.ok) {
-      next.error = r.error
-      st[m.id] = next
-      continue
-    }
-    next.error = ''
-    if (r.tokens !== undefined) {
-      // Codex 本地会话统计：没有金额与额度，只存 token 数（今日 / 本月）
-      next.tokens = r.tokens
-      next.monthTokens = r.monthTokens
-      // 订阅窗口（5h / 周）：跟着本地统计一起刷新，挂件说明行与设置页模型行都要用；
-      // 换成 API-key 计费后日志里不再有快照，这里要清掉旧值，否则挂件会一直显示过期的窗口
-      if (r.codexWindows) next.codexWindows = r.codexWindows
-      else delete next.codexWindows
-      delete next.balance
-      delete next.todayUsage
-      delete next.prevBalance
-      delete next.usedPct
-      delete next.resetAt
-      delete next.windows
-    } else if (r.balance !== undefined) {
-      // 今日已用：本插件拦不到对话，只能按余额差估算（挂件上带 ~ 标记）
-      let used = cur.date === today && typeof cur.todayUsage === 'number' ? cur.todayUsage : 0
-      // 换 Key 防护：模型 id 不变但密钥换了（设置页直接改密钥），两边余额不可比。
-      // 若不认指纹，新 Key 余额低于旧 Key 时会凭空记出一笔巨额「今日已用」——
-      // 与全局账本 keyChanged 同一根因，这条链路此前漏了。
-      const keyId = keyFingerprint(secrets.models[m.id])
-      const keyChanged = !!(cur.keyId && keyId && cur.keyId !== keyId)
-      if (keyChanged) used = 0
-      else if (cur.date === today && typeof cur.prevBalance === 'number' && cur.prevBalance > r.balance) {
-        used += cur.prevBalance - r.balance
-      }
-      next.balance = r.balance
-      next.todayUsage = Math.round(used * 10000) / 10000
-      next.prevBalance = r.balance
-      if (keyId) next.keyId = keyId
-      delete next.usedPct
-      delete next.resetAt
-      delete next.windows
-      const th = Number(m.lowAlertAmount) || 0
-      if (m.lowAlertOn && th > 0 && r.balance < th && cur.lowNotifiedOn !== today &&
-          notifyModelLow(m, r.balance, th, cfg)) {
-        next.lowNotifiedOn = today
-      }
-    } else {
-      next.usedPct = r.usedPct
-      next.resetAt = r.resetAt
-      if (Array.isArray(r.windows)) next.windows = r.windows
-      else delete next.windows
-      delete next.balance
-      delete next.todayUsage
-      delete next.prevBalance
-    }
-    st[m.id] = next
-  }
-  writeModelState(st)
-  return st
-}
+// 实现搬到了 models-refresh.js（并发取数 + 排队合并，api.js 已顶到体积棘轮上限）；
+// 这里只注入「查询单个模型」与「低余额预警」两个本文件内的函数，导出面保持不变
+const { refreshModels } = createModelsRefresh({ fetchModelBalance, notifyModelLow })
 
 // 组装给挂件 / 设置页的模型列表。内置 DeepSeek 那条从全局余额与全局配置取（只读），
 // 其余从各自条目 + 运行时状态取 —— 差异只在这一个装配函数里。

@@ -815,7 +815,7 @@ function normRingWidth(v) {
   return v === 'thin' || v === 'thick' ? v : 'normal'
 }
 function defaultConfig() {
-  return { scale: 1.3, vol: 0.9, soundOn: true, soundSet: 'duck', usageMode: 'ledger', peakMode: 'default', peakRemindOn: true, bubbleOn: true, menuBtn: true, onTop: true, hideAmounts: false, lowAlertOn: true, lowAlertAmount: LOW_ALERT_BY_CURRENCY.CNY, budgetOn: false, budgetAmount: 0, dropAlertOn: false, dropAlertAmount: 5, remindSec: 8, quietOn: false, quietFrom: '23:00', quietTo: '07:00', timeBubbleOn: true, updateCheckOn: false, dragLock: false, bubbleDwell: 5, dragLines: null, tapAdvance: false, enterMode: 'both', timerNotifyOn: true, timerMailOn: true, timerPersistOn: true, timerMode: 'off', timerSec: 1500, timerAt: '07:30', timerNote: '', timerBreakMin: 5, timerRemindSec: 8, timerBubblePin: true, timerBubbleOnly: true, timerPomoOn: false, timerLongBreakMin: TIMER_LONG_BREAK_DEFAULT, timerLongEvery: TIMER_LONG_EVERY_DEFAULT, todoAutoNext: false, timerPresets: TIMER_PRESETS_DEFAULT.slice(), todoOn: false, focusGoal: 0, offworkOn: false, offworkStart: offwork.DEFAULTS.start, offworkEnd: offwork.DEFAULTS.end, offworkDays: offwork.DEFAULTS.days.slice(), offworkShowSec: true, offworkRing: true, ringWidth: 'normal', ringFollowTheme: true, offworkWeekendOn: false, offworkPaydayOn: false, offworkPaydayDay: offwork.DEFAULTS.paydayDay, offworkHourlyWage: 0, debugTools: false, guideDone: false, dshNodeDir: '', dshKeepAlive: false, dshElevated: false, dshPort: DSH_PORT_DEFAULT, dshRegistry: '', dshVersion: '', dshReinstall: false, dshNoOpen: true, dshOpenIn: 'builtin', dshMarketUrl: '', dshMarketMirror: true, dshMarketRegistry: '', dshMarketOfficial: false, dshExportCred: false, dshExportNoMod: true, avoidTaskbar: true, edgeTop: 0, edgeRight: 0, edgeBottom: 0, edgeLeft: 0, scrollGapOn: false, scrollGapPx: SCROLL_GAP_DEFAULT, snapMode: 'ratio', snapRatio: SNAP_RATIO_DEFAULT, opacity: 100, passThrough: false, skin: 'DSniang1', theme: 'default', uiMode: 'auto', bgMode: 'off', bgMediaId: '', bgScrim: 45, bgBlur: 0, bgBrightness: 100, bgVignette: 100, bgFit: 'cover', bgFocusX: 50, bgFocusY: 50, bgZoom: 100, bootIntroOn: false, bootIntroClean: false, bootIntroSource: 'auto', bootIntroMediaId: '', bubble: normBubble(null, null, null), alerts: normAlerts(null), alertVols: normAlertVols(null), quotaTotal: 0, quotaReset: 'monthly', tokenPrice: normTokenPrice(null), historyKeepDays: HISTORY_KEEP_DEFAULT, models: [], mainModelId: DEFAULT_MAIN_MODEL, dshBackupKeep: DSB_KEEP_DEFAULT, ghAccelOn: false, ghAccelIps: normIps(null), ghAccelRefreshedAt: 0, ghAccelSrc: normGhAccelSrc(null), skinPackSrc: '', randomIncludeBuiltin: true, notifySystemOn: true, notifyMailOn: false, mailFrom: '', mailTo: '', mailFromName: '小鲸鱼余额挂件', mailSubjectPrefix: '[小鲸鱼余额挂件]', hiddenTabs: [], hiddenCards: [], tabOrder: [], pinnedCards: [], cardOrder: {}, foldDefaults: {}, foldRemember: true }
+  return { scale: 1.3, vol: 0.9, soundOn: true, soundSet: 'duck', usageMode: 'ledger', peakMode: 'default', peakRemindOn: true, bubbleOn: true, menuBtn: true, liteMode: false, onTop: true, hideAmounts: false, lowAlertOn: true, lowAlertAmount: LOW_ALERT_BY_CURRENCY.CNY, budgetOn: false, budgetAmount: 0, dropAlertOn: false, dropAlertAmount: 5, remindSec: 8, quietOn: false, quietFrom: '23:00', quietTo: '07:00', timeBubbleOn: true, updateCheckOn: false, dragLock: false, bubbleDwell: 5, dragLines: null, tapAdvance: false, enterMode: 'both', timerNotifyOn: true, timerMailOn: true, timerPersistOn: true, timerMode: 'off', timerSec: 1500, timerAt: '07:30', timerNote: '', timerBreakMin: 5, timerRemindSec: 8, timerBubblePin: true, timerBubbleOnly: true, timerPomoOn: false, timerLongBreakMin: TIMER_LONG_BREAK_DEFAULT, timerLongEvery: TIMER_LONG_EVERY_DEFAULT, todoAutoNext: false, tabScrollKeep: false, timerPresets: TIMER_PRESETS_DEFAULT.slice(), todoOn: false, focusGoal: 0, offworkOn: false, offworkStart: offwork.DEFAULTS.start, offworkEnd: offwork.DEFAULTS.end, offworkDays: offwork.DEFAULTS.days.slice(), offworkShowSec: true, offworkRing: true, offworkBeforeRing: false, offworkClock12: false, ringWidth: 'normal', ringFollowTheme: true, offworkWeekendOn: false, offworkPaydayOn: false, offworkPaydayDay: offwork.DEFAULTS.paydayDay, offworkHourlyWage: 0, debugTools: false, guideDone: false, dshNodeDir: '', dshKeepAlive: false, dshElevated: false, dshPort: DSH_PORT_DEFAULT, dshRegistry: '', dshVersion: '', dshReinstall: false, dshNoOpen: true, dshOpenIn: 'builtin', dshMarketUrl: '', dshMarketMirror: true, dshMarketRegistry: '', dshMarketOfficial: false, dshExportCred: false, dshExportNoMod: true, avoidTaskbar: true, edgeTop: 0, edgeRight: 0, edgeBottom: 0, edgeLeft: 0, scrollGapOn: false, scrollGapPx: SCROLL_GAP_DEFAULT, snapMode: 'ratio', snapRatio: SNAP_RATIO_DEFAULT, opacity: 100, passThrough: false, skin: 'DSniang1', theme: 'default', uiMode: 'auto', bgMode: 'off', bgMediaId: '', bgScrim: 45, bgBlur: 0, bgBrightness: 100, bgVignette: 100, bgFit: 'cover', bgFocusX: 50, bgFocusY: 50, bgZoom: 100, bootIntroOn: false, bootIntroClean: false, bootIntroSource: 'auto', bootIntroMediaId: '', bubble: normBubble(null, null, null), alerts: normAlerts(null), alertVols: normAlertVols(null), quotaTotal: 0, quotaReset: 'monthly', tokenPrice: normTokenPrice(null), historyKeepDays: HISTORY_KEEP_DEFAULT, models: [], mainModelId: DEFAULT_MAIN_MODEL, dshBackupKeep: DSB_KEEP_DEFAULT, ghAccelOn: false, ghAccelIps: normIps(null), ghAccelRefreshedAt: 0, ghAccelSrc: normGhAccelSrc(null), skinPackSrc: '', randomIncludeBuiltin: true, notifySystemOn: true, notifyMailOn: false, mailFrom: '', mailTo: '', mailFromName: '小鲸鱼余额挂件', mailSubjectPrefix: '[小鲸鱼余额挂件]', hiddenTabs: [], hiddenCards: [], tabOrder: [], pinnedCards: [], cardOrder: {}, foldDefaults: {}, foldRemember: true }
 }
 // dsh Web UI 监听端口（默认 3080）。
 // ⚠️ 为什么必须能配：3080 属于 Windows/Hyper-V 的「动态端口保留段」，被系统预留时
@@ -894,18 +894,12 @@ function normTimerPresets(v) {
   })
 }
 // 随包分发的内置形象：v1.7.x 起只留默认那张（约 39KB），其余改为用户按需从 GitHub
-// Release 下载 —— 目的是把插件包从约 2.7MB 压到约 1.7MB。（v1.8.0 起可下载包再从 12 张
-// 精简为 1 张 DSniang02，其余 11 张与共享角色包同图、改由共享角色包提供。）
-// 下载回来的形象进「自定义画廊」（whale:skins，带 builtin 标记），不走这里的白名单，
-// 所以 normSkin 不认识它们也能正常切换（它们对应 skin: 'custom'）。
+// Release 下载 —— 目的是把插件包从约 2.7MB 压到约 1.7MB。下载回来的形象进「自定义画廊」
 // 与 floating-page.js 的 BUILTIN_SKINS、设置页「形象」下拉三处同值，check-shared 会校验。
 const BUILTIN_SKINS = ['DSniang1']
 const DEFAULT_SKIN = 'DSniang1'
 // v1.5.0 及更早只存过 'whale' / 'whale2' 两个 id（对应前两张图），这里映射过去 ——
 // 否则老配置被判成非法值会悄悄换回默认形象，用户会以为「形象自己变了」。
-// 注意所有「曾经存在过的内置 id」都要在这里留档：用户升级后 cfg.skin 可能还是
-// 'liuy' / 'DSniang7' 这类已移出包的值，normSkin 必须**原样保留**（见下方注释），
-// 但不能靠 BUILTIN_SKINS 去认它 —— 那些图已在画廊里，切过去走 custom 分支。
 const SKIN_ALIAS = { whale: 'DSniang1', whale2: 'DSniang02' }
 // 历史内置形象 id 全集（13 张原始清单）。用于「老用户兼容」：升级后配置里若仍是这些
 // 已移出包的值，说明该形象大概率已随旧版落进画廊（或用户根本没用它），一律原样保留，
@@ -919,8 +913,9 @@ const LEGACY_BUILTIN_SKINS = [
 ]
 function normSkin(v) {
   const id = SKIN_ALIAS[v] || v
-  if (id === 'custom' || LEGACY_BUILTIN_SKINS.includes(id)) return id
-  return DEFAULT_SKIN
+  // 内置 / 历史内置 / 共享角色 id（形如 s34330e4aba、Q1）一律原样保留 —— 换电脑后配置同步了、
+  // 形象图还没下载，打回默认等于把用户的选择悄悄改掉。字符集与 skins.js 的 normItem 同口径
+  return (id === 'custom' || LEGACY_BUILTIN_SKINS.includes(id) || (typeof id === 'string' && /^[\w-]{1,40}$/.test(id))) ? id : DEFAULT_SKIN
 }
 // 气泡配色主题
 function normTheme(v) {
@@ -1109,7 +1104,7 @@ function readConfig() {
     peakMode: p.peakMode === 'liangwen' || p.peakMode === 'qiangqiang' ? p.peakMode : 'default',
     peakRemindOn: p.peakRemindOn !== false,
     bubbleOn: p.bubbleOn !== false,
-    menuBtn: p.menuBtn !== false,
+    menuBtn: p.menuBtn !== false, liteMode: p.liteMode === true,
     onTop: p.onTop !== false,
     // 金额遮蔽：只有显式 true 才遮蔽，老配置（无此键）按「显示」处理
     hideAmounts: p.hideAmounts === true,
@@ -1155,8 +1150,8 @@ function readConfig() {
     timerPomoOn: p.timerPomoOn === true,
     timerLongBreakMin: Math.round(clampNum(p.timerLongBreakMin, 1, 60, dft.timerLongBreakMin)),
     timerLongEvery: Math.round(clampNum(p.timerLongEvery, 2, 12, dft.timerLongEvery)),
-    // 到点自动衔接下一条待办：与番茄循环正交，默认关
-    todoAutoNext: p.todoAutoNext === true,
+    // 到点自动衔接下一条待办：与番茄循环正交，默认关；tabScrollKeep = 设置页切分组记忆滚动位置（纯 UI 偏好）
+    todoAutoNext: p.todoAutoNext === true, tabScrollKeep: p.tabScrollKeep === true,
     // 快捷时长四档（分钟）：设置页可改，挂件 chips 直接读它
     timerPresets: normTimerPresets(p.timerPresets),
     // 专注与待办：一个总开关。开着才有挂件里的待办块与专注统计，也才记录每段计时。
@@ -1171,9 +1166,8 @@ function readConfig() {
     offworkStart: offwork.normHm(p.offworkStart, dft.offworkStart),
     offworkEnd: offwork.normHm(p.offworkEnd, dft.offworkEnd),
     offworkDays: offwork.normDays(p.offworkDays, dft.offworkDays),
-    // 外圈工时进度环（默认开）：关掉后外圈只归计时，工时进度改看倒计时页里的细进度条。
-    // ringWidth / ringFollowTheme 是同一圈的画法（粗细 / 圈色），只改画法不改进度口径
-    offworkShowSec: p.offworkShowSec !== false, offworkRing: p.offworkRing !== false,
+    // 外圈工时进度环默认开、上班倒计时圈默认关；ringWidth / ringFollowTheme 只改画法不改进度口径；offworkClock12 = 12 小时制（默认关）
+    offworkShowSec: p.offworkShowSec !== false, offworkRing: p.offworkRing !== false, offworkBeforeRing: p.offworkBeforeRing === true, offworkClock12: p.offworkClock12 === true,
     ringWidth: normRingWidth(p.ringWidth), ringFollowTheme: p.ringFollowTheme !== false,
     offworkWeekendOn: p.offworkWeekendOn === true, offworkPaydayOn: p.offworkPaydayOn === true,
     offworkPaydayDay: offwork.normPayday(p.offworkPaydayDay), offworkHourlyWage: readWage(p.offworkHourlyWage),
@@ -1296,7 +1290,7 @@ function writeConfig(cfg) {
       peakMode: cfg.peakMode,
       peakRemindOn: cfg.peakRemindOn !== false,
       bubbleOn: !!cfg.bubbleOn,
-      menuBtn: cfg.menuBtn !== false,
+      menuBtn: cfg.menuBtn !== false, liteMode: cfg.liteMode === true,
       onTop: cfg.onTop !== false,
       hideAmounts: cfg.hideAmounts === true,
       lowAlertOn: cfg.lowAlertOn !== false,
@@ -1329,7 +1323,7 @@ function writeConfig(cfg) {
       timerPomoOn: cfg.timerPomoOn === true,
       timerLongBreakMin: Math.round(clampNum(cfg.timerLongBreakMin, 1, 60, TIMER_LONG_BREAK_DEFAULT)),
       timerLongEvery: Math.round(clampNum(cfg.timerLongEvery, 2, 12, TIMER_LONG_EVERY_DEFAULT)),
-      todoAutoNext: cfg.todoAutoNext === true, timerPresets: normTimerPresets(cfg.timerPresets),
+      todoAutoNext: cfg.todoAutoNext === true, tabScrollKeep: cfg.tabScrollKeep === true, timerPresets: normTimerPresets(cfg.timerPresets),
       // 读盘同样吃旧键：老用户只有 focusOn=true 时也不能被当成「没开」
       todoOn: cfg.todoOn === true || cfg.focusOn === true,
       focusGoal: Math.round(clampNum(cfg.focusGoal, 0, FOCUS_GOAL_MAX, 0)),
@@ -1337,7 +1331,7 @@ function writeConfig(cfg) {
       offworkStart: offwork.normHm(cfg.offworkStart, offwork.DEFAULTS.start),
       offworkEnd: offwork.normHm(cfg.offworkEnd, offwork.DEFAULTS.end),
       offworkDays: offwork.normDays(cfg.offworkDays),
-      offworkShowSec: cfg.offworkShowSec !== false, offworkRing: cfg.offworkRing !== false,
+      offworkShowSec: cfg.offworkShowSec !== false, offworkRing: cfg.offworkRing !== false, offworkBeforeRing: cfg.offworkBeforeRing === true, offworkClock12: cfg.offworkClock12 === true,
       ringWidth: normRingWidth(cfg.ringWidth), ringFollowTheme: cfg.ringFollowTheme !== false,
       offworkWeekendOn: cfg.offworkWeekendOn === true, offworkPaydayOn: cfg.offworkPaydayOn === true,
       offworkPaydayDay: offwork.normPayday(cfg.offworkPaydayDay), offworkHourlyWage: readWage(cfg.offworkHourlyWage),
@@ -1437,7 +1431,7 @@ function patchConfig(patch) {
   if (p.peakMode !== undefined) cfg.peakMode = (p.peakMode === 'liangwen' || p.peakMode === 'qiangqiang') ? p.peakMode : 'default'
   if (p.peakRemindOn !== undefined) cfg.peakRemindOn = !!p.peakRemindOn
   if (p.bubbleOn !== undefined) cfg.bubbleOn = !!p.bubbleOn
-  if (p.menuBtn !== undefined) cfg.menuBtn = !!p.menuBtn
+  if (p.menuBtn !== undefined) cfg.menuBtn = !!p.menuBtn; if (p.liteMode !== undefined) cfg.liteMode = p.liteMode === true
   if (p.onTop !== undefined) cfg.onTop = !!p.onTop
   if (p.hideAmounts !== undefined) cfg.hideAmounts = !!p.hideAmounts
   if (p.lowAlertOn !== undefined) cfg.lowAlertOn = !!p.lowAlertOn
@@ -1488,8 +1482,8 @@ function patchConfig(patch) {
   if (p.timerPomoOn !== undefined) cfg.timerPomoOn = p.timerPomoOn === true
   if (p.timerLongBreakMin !== undefined) cfg.timerLongBreakMin = Math.round(clampNum(p.timerLongBreakMin, 1, 60, cfg.timerLongBreakMin))
   if (p.timerLongEvery !== undefined) cfg.timerLongEvery = Math.round(clampNum(p.timerLongEvery, 2, 12, cfg.timerLongEvery))
-  // 待办到点自动接下一条（须显式 true；与番茄循环的自动衔接不是一回事）
-  if (p.todoAutoNext !== undefined) cfg.todoAutoNext = p.todoAutoNext === true
+  // 待办到点自动接下一条（须显式 true；与番茄循环的自动衔接不是一回事）；tabScrollKeep 同理（默认关）
+  if (p.todoAutoNext !== undefined) cfg.todoAutoNext = p.todoAutoNext === true; if (p.tabScrollKeep !== undefined) cfg.tabScrollKeep = p.tabScrollKeep === true
   // 非数组视为「没传」保持现值（与 tabOrder / pinnedCards 同一条坑：传字符串曾被当成空数组清掉）
   if (p.timerPresets !== undefined && Array.isArray(p.timerPresets)) cfg.timerPresets = normTimerPresets(p.timerPresets)
   // 专注与待办：唯一开关。旧键 focusOn 一并接受（老设置页 / 老脚本仍会发它），
@@ -1506,6 +1500,7 @@ function patchConfig(patch) {
   if (p.offworkDays !== undefined) cfg.offworkDays = offwork.normDays(p.offworkDays, cfg.offworkDays)
   if (p.offworkShowSec !== undefined) cfg.offworkShowSec = p.offworkShowSec !== false
   if (p.offworkRing !== undefined) cfg.offworkRing = p.offworkRing !== false
+  if (p.offworkBeforeRing !== undefined) cfg.offworkBeforeRing = p.offworkBeforeRing === true; if (p.offworkClock12 !== undefined) cfg.offworkClock12 = p.offworkClock12 === true
   if (p.ringWidth !== undefined) cfg.ringWidth = normRingWidth(p.ringWidth)
   if (p.ringFollowTheme !== undefined) cfg.ringFollowTheme = p.ringFollowTheme !== false
   if (p.offworkWeekendOn !== undefined) cfg.offworkWeekendOn = p.offworkWeekendOn === true

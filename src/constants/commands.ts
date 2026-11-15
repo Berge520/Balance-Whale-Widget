@@ -18,3 +18,6 @@ export const CMD_PASSTHROUGH = '切换鼠标穿透'
 export const CMD_REFRESH = '刷新余额'
 // 计时器（whale-timer）：开始/暂停
 export const CMD_TIMER = '计时器'
+// 添加待办（whale-todo）：只绑快捷键 / 搜索点击 → 唤出挂件输入框；
+// 在 uTools 搜索框输入「待办 买牛奶」走同一 feature 的 regex 指令，直接记下不弹窗
+export const CMD_TODO = '添加待办'

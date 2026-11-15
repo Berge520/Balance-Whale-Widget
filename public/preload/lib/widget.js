@@ -293,7 +293,7 @@ function repositionFromAnchor() {
 // 任务栏那条边用 taskbarBase(info)（自动隐藏时看光标，且只看挂件所在那块屏），
 // 可用区/显示器变化则覆盖改分辨率、改缩放、换屏这些情况。
 // 「自动避让任务栏」关掉或挂件不存在时不轮询。
-const WATCH_MS = 250
+const WATCH_MS = 250, LITE_WATCH_MS = 1000
 let watchTimer = null
 let watchSig = ''
 // 兜底显示的定时器句柄（createWidget 里排，WIDGET_AUTOSHOW_MS 后触发）。
@@ -413,22 +413,21 @@ function watchTick() {
 }
 let watchTaskbarOn = true // 当前配置是否开着「自动避让任务栏」（只决定这一拍跑不跑避让部分）
 function syncTaskbarWatch() {
-  const alive = winAlive()
-  const on = readConfig().avoidTaskbar !== false
+  const c = readConfig(), alive = winAlive(), on = c.avoidTaskbar !== false, lite = c.liteMode === true
+  // 极简模式把这一拍从 250ms 降到 1s：它同时承载穿透兜底与任务栏避让，不能停，
+  // 但 4 次/秒的取光标 + 窗口几何在低配机上是实打实的开销。配置变了就重建定时器，
+  // 否则开关切换后仍按旧频率跑（本函数只在窗口生命周期 / 配置变更时调用，重建无副作用）。
+  if (watchTimer) { clearInterval(watchTimer); watchTimer = null }
   // 避让重新打开时清掉旧签名：签名里混着任务栏状态，关掉期间没采过样，拿旧值比会误判成「刚变化」而重摆一次
   if (on && !watchTaskbarOn) watchSig = ''
   watchTaskbarOn = on
   // 定时器的启动条件只认「窗口活着」：250ms 这一拍同时承载宿主侧穿透兜底（cursorGuardTick），
   // 那条兜底与避让开关无关 —— 关掉避让也必须继续跑，否则残留穿透就回来了
-  if (alive && !watchTimer) {
-    watchSig = ''
-    snappedPos = ''
-    watchTimer = setInterval(watchTick, WATCH_MS)
-    watchTick() // 立刻建立基线
-  } else if (!alive && watchTimer) {
-    clearInterval(watchTimer)
-    watchTimer = null
-  }
+  if (!alive) return
+  watchSig = ''
+  snappedPos = ''
+  watchTimer = setInterval(watchTick, lite ? LITE_WATCH_MS : WATCH_MS)
+  watchTick() // 立刻建立基线
 }
 
 // 挂件基准尺寸：clamp(122, min(250, min(workW,workH)*0.28) * scale, 625)
@@ -977,8 +976,7 @@ function pushInit() {
     models: models,
     // 待办清单：只在「显示待办」开启时推（关着时页面连分组都不建，少一份无用数据）
     todo: todo,
-    // 待办条数上限：页面在提交前先判一次（满额时宿主会静默丢弃 add），
-    // 单一来源仍是 constants.js 的 TODO_MAX，页面不再抄一份副本
+    // 待办条数上限：页面在提交前先判一次（满额时宿主会静默丢弃 add），单一来源是 constants.js 的 TODO_MAX
     todoMax: TODO_MAX,
     // 专注统计与每日目标：待办开关开着才发（专注轮次只跟着待办记账），
     // 挂件拿它给「最近」行补一句「今日 N 轮 · M 分」，统计层其余部分仍不回挂件
@@ -989,8 +987,8 @@ function pushInit() {
   // 整池本体实测 39MB 原图 / 52MB base64，读盘 + base64 + 跨进程克隆全压在 init 的同步段里，
   // 正是「打开挂件卡一下」的大头（宿主与子窗还各常驻一份）。改推清单后首帧只搬几百字节，
   // 本体由页面抽到哪张按 id 单张来要（whale:randimg → whale:randimg-data）。
-  // 通道仍排在 init 之后：让首帧先出画面
-  queueSharedSkinsPush()
+  // 通道仍排在 init 之后：让首帧先出画面。极简不发：气泡已关，清单 / 单张图都没人用
+  if (readConfig().liteMode !== true) queueSharedSkinsPush()
 }
 
 function queueSharedSkinsPush() {
@@ -1005,8 +1003,9 @@ function pushConfig() {
 }
 
 // 待办变更回推（设置页增删改、挂件页勾选/设专注都走这里）。
-// 与 pushConfig 分开：待办是独立存储键，改它不该顺带把整份配置再推一遍。
+// 与 pushConfig 分开：待办是独立存储键，改它不该顺带把整份配置再推一遍（极简下待办全暂停，不推）
 function pushTodo() {
+  if (readConfig().liteMode === true) return // 极简：待办在挂件里全暂停，不再推整份清单
   sendToWidget('whale:todo', readTodo())
 }
 
@@ -1018,6 +1017,7 @@ function focusStatsPayload() {
   return { summary, goal: cfg.focusGoal || 0 }
 }
 function pushFocusStats() {
+  if (readConfig().liteMode === true) return
   sendToWidget('whale:focus-stats', focusStatsPayload())
 }
 

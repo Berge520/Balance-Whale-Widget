@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import { onUnmounted } from 'vue'
+import { computed, onUnmounted } from 'vue'
 import { useFold } from '../composables/useFold'
 import { msgCls, useFlashShow } from '../composables/useFlash'
+// 上下班时间字段：原生 time 输入框的显示格式跟系统 locale 走、插件没法强制 12 / 24 小时制，
+// 故用自定义控件（小时下拉 + 分钟 + 上午/下午），契约仍是 24h 的 'HH:MM'
+import TimeField from '../components/TimeField.vue'
 
 // 「下班倒计时」整卡：显示形态由宿主 / 浮动页决定，本卡只写配置（不直接改挂件）。
 // 所有取值都走现有 patch 链路（defaultConfig / readConfig / writeConfig / patchConfig 四处同步）。
@@ -27,6 +30,22 @@ const WEEK_ITEMS = [
   { v: 0, label: '周日' },
 ]
 const PAY_DAYS = Array.from({ length: 31 }, (_, i) => i + 1)
+
+// 12 / 24 小时制展示（摘要与提示文案用）：口径与宿主 lib/offwork.js#fmtClock 一致 ——
+// 设置页拿不到 preload 源码，这里只做同一套格式化，配置里始终存 24h 的 'HH:MM'。
+function fmtClock(hm: string, clock12: boolean) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(hm || ''))
+  if (!m) return String(hm || '')
+  const h = Number(m[1])
+  if (!clock12) return (h < 10 ? '0' : '') + h + ':' + m[2]
+  const hh = h % 12 === 0 ? 12 : h % 12
+  return (h < 12 ? '上午 ' : '下午 ') + hh + ':' + m[2]
+}
+const clock12 = computed(() => props.cfg.offworkClock12 === true)
+const clockSpan = computed(() => fmtClock(props.cfg.offworkStart, clock12.value) + '–' + fmtClock(props.cfg.offworkEnd, clock12.value))
+function onClockChange(e: Event) {
+  emit('patch', { offworkClock12: (e.target as HTMLSelectElement).value === '12' })
+}
 
 // 时薪校验的回执：沿用设置页统一的 Flash 机制（class="msg" + msgCls），不新造 toast。
 // 4 秒自动消失：这一行只在「输入被拒」时出现，正常保存不打扰。
@@ -60,8 +79,9 @@ function onWage(e: Event) {
 function onCheck(key: string, e: Event) {
   emit('patch', { [key]: (e.target as HTMLInputElement).checked })
 }
-function onText(key: string, e: Event) {
-  emit('patch', { [key]: (e.target as HTMLInputElement | HTMLSelectElement).value })
+// TimeField 回传的已是 24h 'HH:MM'，直接落配置（归一仍由宿主 normHm 兜底）
+function onTime(key: string, v: string) {
+  emit('patch', { [key]: v })
 }
 function onPaydayDay(e: Event) {
   emit('patch', { offworkPaydayDay: Number((e.target as HTMLSelectElement).value) })
@@ -86,7 +106,7 @@ function toggleDay(d: number) {
       <h2 class="card-toggle" @click="cardFold.open = !cardFold.open">
         <span class="caret">{{ cardFold.open ? '▾' : '▸' }}</span>下班倒计时
         <span v-if="!cardFold.open" class="card-sum">
-          {{ cfg.offworkOn ? '已开启 · ' + cfg.offworkStart + '–' + cfg.offworkEnd : '未开启' }}
+          {{ cfg.offworkOn ? '已开启 · ' + clockSpan : '未开启' }}
         </span>
       </h2>
     </div>
@@ -96,19 +116,30 @@ function toggleDay(d: number) {
         <input type="checkbox" :checked="cfg.offworkOn" @change="onCheck('offworkOn', $event)" />
       </label>
       <p class="hint">
-        开启后气泡队列末尾多一张「倒计时页」，首行如「距离下班 08:12:34 · 09:00–18:00」（下班后改「距上班」），其余照常；第一张仍是步骤页，不与报时冲突；关闭后与未开启一致。
+        开启后气泡队列末尾多一张「倒计时页」：首行如「下班 08:12:34」，说明行显示目标时刻（如「18:00 下班」，下班后改「距上班 明天 09:00」），其余照常；第一张仍是步骤页，不与报时冲突；关闭后与未开启一致。
       </p>
 
       <div class="field row">
         <span class="label">上班时间</span>
-        <input class="time" type="time" :value="cfg.offworkStart" @change="onText('offworkStart', $event)" />
+        <TimeField :model-value="cfg.offworkStart" :clock12="clock12" @update:model-value="onTime('offworkStart', $event)" />
       </div>
       <!-- 跨日班说明并进「下班时间」行内：原先独立成段夹在「上下班时间」与「工作日」之间，
            读起来像工作日的一部分；它其实只解释「下班早于上班」这一种填法 -->
       <div class="field row">
         <span class="label">下班时间 <em>（早于上班按跨日班，如 22:00–次日 06:00）</em></span>
-        <input class="time" type="time" :value="cfg.offworkEnd" @change="onText('offworkEnd', $event)" />
+        <TimeField :model-value="cfg.offworkEnd" :clock12="clock12" @update:model-value="onTime('offworkEnd', $event)" />
       </div>
+
+      <div class="field row">
+        <span class="label">时间格式</span>
+        <select :value="clock12 ? '12' : '24'" @change="onClockChange">
+          <option value="24">24 小时制（18:00）</option>
+          <option value="12">12 小时制（下午 6:00）</option>
+        </select>
+      </div>
+      <p class="hint">
+        影响上下班时间输入框的显示（12 小时制为「6:00 下午」）、挂件倒计时页的目标时刻与本卡摘要；配置里始终按 24 小时制保存，切换不会改动已设的时间。
+      </p>
 
       <div class="field">
         <span class="label">工作日</span>
@@ -150,8 +181,13 @@ function toggleDay(d: number) {
       </label>
 
       <label class="field row check">
-        <span class="label">挂件外圈进度圈 <em>（关掉后外圈只给计时，工时进度看倒计时页的细进度条）</em></span>
+        <span class="label">挂件外圈进度圈 <em>（关掉只看倒计时页细条）</em></span>
         <input type="checkbox" :checked="cfg.offworkRing" @change="onCheck('offworkRing', $event)" />
+      </label>
+
+      <label class="field row check">
+        <span class="label">上班倒计时圈 <em>（需开外圈；仅假期末与上班当天亮；绿色，最后 10 分钟转琥珀）</em></span>
+        <input type="checkbox" :checked="cfg.offworkBeforeRing" @change="onCheck('offworkBeforeRing', $event)" />
       </label>
 
       <label class="field row check">
@@ -177,7 +213,7 @@ function toggleDay(d: number) {
 </template>
 
 <style scoped>
-/* 上下班时刻（HH:MM），与提醒卡的 .time 同一视觉口径 */
+/* 时薪输入框沿用 .time 的宽度 / 边框口径（上下班时间已改用 TimeField 自定义控件） */
 .time {
   width: 96px;
   padding: 5px 6px;

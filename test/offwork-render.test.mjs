@@ -45,7 +45,7 @@ test('倒计时不接管金额：金额与说明始终来自余额状态', () =>
   assert.match(page, /amountEl\.textContent = amount;/)
   // 三行元素仍然建好并且每轮都写：标题 / 金额 / 说明一个都不少
   assert.match(renderer, /textBox\.appendChild\(labelEl\); textBox\.appendChild\(amountEl\); textBox\.appendChild\(hintEl\);/)
-  assert.match(page, /var ovHint = baseHintText !== null && offworkCanRender\(\) \? offworkState\(\) : null;\n\s*setHint\(ovHint \? fitOffworkHint\('', ovHint\) : hint\);/)
+  assert.match(page, /var ovHint = baseHintText !== null && offworkCanRender\(\) \? offworkState\(\) : null;\n\s*setHint\(ovHint \? fitOffworkHint\(\(ovHint && ovHint\.clock\) \|\| '', ovHint\) : hint\);/)
 })
 
 test('标题行归属：倒计时页由倒计时占位，其余页 报时 > 「DeepSeek 余额」（两者不再互斥）', () => {
@@ -64,8 +64,9 @@ test('第一张气泡的任何位置都不含倒计时：第一页说明行仍�
   assert.doesNotMatch(page, /offworkHintCountdown/)
   assert.doesNotMatch(pagesSrc, /offworkHintCountdown/)
   assert.doesNotMatch(page, /距下班' \+ ov\.main/)
-  // 判重 key 只拼附加项（倒计时页的说明行没有「今日已用」底稿），没有任何倒计时片段
-  assert.match(page, /var hintText = baseHintText === null \? '' : offworkHintParts\(ov\)\.join\('，'\);/)
+  // 判重 key 拼「目标时刻底稿 + 附加项」（倒计时页的说明行没有「今日已用」底稿），没有任何倒计时片段
+  assert.match(page, /var base = \(ov && ov\.clock\) \|\| '';/)
+  assert.match(page, /var hintText = baseHintText === null \? '' : \(parts\.length \? \(base \? base \+ '，' : ''\) \+ parts\.join\('，'\) : base\);/)
   // 步骤页（= 第一页）根本不渲染三行：渲染器把标题 / 金额 / 说明一起 display:none，
   // 所以无论首行文案是什么，第一页都不可能看见倒计时
   assert.match(renderer, /labelEl\.style\.display = 'none';\s*amountEl\.style\.display = 'none';\s*hintEl\.style\.display = 'none';/)
@@ -127,7 +128,8 @@ test('设置页与菜单都不再因倒计时置灰报时：改成可同时勾�
   assert.doesNotMatch(lookView, /v-if="bubbleModelOn \|\| cfg\.offworkOn === true"/)
   assert.doesNotMatch(lookView, /倒计时优先，报时不再显示/)
   // 倒计时开着时的说明文字要讲清分工：倒计时只在最后一张独立页，第一页是步骤页
-  assert.match(lookView, /<p v-else-if="cfg\.offworkOn === true" class="hint">已开启「下班倒计时」，两者可同时生效/)
+  // 极简下这整段（含报时开关）都被隐藏，条件里多带一个 !cfg.liteMode
+  assert.match(lookView, /<p v-else-if="!cfg\.liteMode && cfg\.offworkOn === true" class="hint">已开启「下班倒计时」，两者可同时生效/)
   assert.doesNotMatch(lookView, /倒计时改到说明行/)
   assert.doesNotMatch(lookView, /距下班01:02:10/)
   // 右键菜单里的报时开关也不再置灰（曾经置灰是因为首行被倒计时占用）
@@ -142,7 +144,7 @@ test('说明行：最多一项附加项（周末 / 发薪 → 今日已赚），
   assert.match(page, /if \(earned !== null && !list\.length\) list\.push\(hideAmounts \? '今日已赚 \*\*\*' : '今日已赚 ≈ ' \+ fmt\(earned, 'CNY'\)\);/)
   // 接在「今日已用」之后（倒计时页渲染时底稿被换成空串，只留附加项）
   assert.match(page, /baseHintText = note \? null : usedTodayText\(usedText\)/)
-  assert.match(page, /var ovHint = baseHintText !== null && offworkCanRender\(\) \? offworkState\(\) : null;\n\s*setHint\(ovHint \? fitOffworkHint\('', ovHint\) : hint\);/)
+  assert.match(page, /var ovHint = baseHintText !== null && offworkCanRender\(\) \? offworkState\(\) : null;\n\s*setHint\(ovHint \? fitOffworkHint\(\(ovHint && ovHint\.clock\) \|\| '', ovHint\) : hint\);/)
   assert.doesNotMatch(page, /var ov2 = /)
   // 倒计时页不显示「今日已用」：底稿一律传空串（用户 2026-11-09 要求）
   assert.doesNotMatch(page, /fitOffworkHint\(baseHintText/)
@@ -228,12 +230,12 @@ test('鲸鱼外的进度圈：计时未跑时改画当日工时进度，计时�
     page,
     /return offworkRing && !!OFFWORK_CORE && offworkCanRender\(\) && !timerRunning && !timerPaused;/,
   )
-  // 剩余比例 = 1 − 当日工时进度；配色随剩余工时由蓝转琥珀，最后 30 分钟橙红 + 呼吸；
-  // 进度算不出来就收圈；已下班（phase 'after'，进度恒 100%）也收整只圈 —— 否则填充画到 0、
-  // 灰色轨道还留着，看起来就是「圈没消失」
-  assert.match(page, /if \(!p \|\| p\.phase === 'after'\) \{ setRing\(false\); return; \}\s*var ov = offworkState\(\);/)
-  // 剩余比例 / 圈色 / 呼吸三件事只在 rings 里算一次（workFrame），页面不再自己拼 setRing 参数
-  assert.match(page, /var f = WHALE_RINGS\.workFrame\(\{ s: p, near: !!\(ov && ov\.near\) \}, ringTheme\(\)\);\s*setRing\(true, f\.color, f\.pct, f\.hot\);/)
+  // 上班中画当日工时剩余；上班前 / 下班后 / 休息日只在「上班倒计时圈」开着且进了窗口时才画，
+  // 窗口外（含休息日）beforeRing 返回 null，由 rings.offworkFrame 判为收起
+  assert.match(page, /var b = offworkBeforeRing && typeof OFFWORK_CORE\.beforeRing === 'function' && \(!p \|\| p\.phase !== 'work'\)\s*\? OFFWORK_CORE\.beforeRing\(Date\.now\(\), offworkCfgObj\(\)\) : null;/)
+  // 剩余比例 / 圈色 / 呼吸三件事只在 rings 里算一次（offworkFrame），页面不再自己拼 setRing 参数；
+  // 拿不到帧（工时进度不可用且上班倒计时不在窗口内）就收整只圈，不留灰色轨道
+  assert.match(page, /var f = WHALE_RINGS\.offworkFrame\(\{ p: p, b: b, near: !!\(ov && ov\.near\) \}, ringTheme\(\)\);\s*if \(!f\) \{ setRing\(false\); return; \}\s*setRing\(true, f\.color, f\.pct, f\.hot\);/)
   assert.match(page, /var p = OFFWORK_CORE\.dayProgress\(Date\.now\(\), offworkCfgObj\(\)\);/)
   // 逐秒重画挂在 applyOffworkView 上（不受文本判重影响），气泡收起时由 offworkStep 续画
   assert.match(page, /if \(offworkOwnsRing\(\)\) updateOffworkRing\(\);/)
@@ -241,7 +243,7 @@ test('鲸鱼外的进度圈：计时未跑时改画当日工时进度，计时�
   // 计时同理：归属判定与原始量留在页面，口径与配色走 rings.timerFrame
   assert.match(page, /var f = WHALE_RINGS\.timerFrame\(\{[\s\S]*?\}, ringTheme\(\)\);\s*setRing\(true, f\.color, f\.pct, f\.hot\);/)
   // 绘制与计时进度计算在 floating-rings.js：专注蓝与三种计时的进度口径都钉在那
-  assert.match(rings, /window\.WhaleRings = \{\s*setRing: setRing, setWidth: setWidth, timerColor: timerColor, timerPct: timerPct, workColor: workColor,\s*timerFrame: timerFrame, workFrame: workFrame, previewColor: previewColor, RING_WIDTHS: RING_WIDTHS,\s*PREVIEW_PCT: PREVIEW_PCT,\s*\};/)
+  assert.match(rings, /window\.WhaleRings = \{\s*setRing: setRing, setWidth: setWidth, timerColor: timerColor, timerPct: timerPct, workColor: workColor,\s*timerFrame: timerFrame, workFrame: workFrame, beforeFrame: beforeFrame, offworkFrame: offworkFrame,\s*previewColor: previewColor, RING_WIDTHS: RING_WIDTHS,\s*PREVIEW_PCT: PREVIEW_PCT,\s*\};/)
   assert.match(rings, /if \(s\.totalSec > 0\) \{\s*pct = s\.remain \/ \(s\.totalSec \* 1000\);/)
   // 圈色阶段：过半前专注蓝、最后 30 分钟橙红；呼吸只动 stroke-opacity（svg 的 opacity 归 active 淡入）
   assert.match(rings, /if \(near\) return ringColor\(HOT_RED, theme\);\s*s = Math\.max\(0, Math\.min\(1, Number\(s\) \|\| 0\)\);\s*if \(s >= 0\.5\) return ringColor\(BLUE, theme\);/)
@@ -329,6 +331,20 @@ test('改气泡配色的预览：圈色跟随开着时连同圈色一起亮，�
   assert.match(page, /WHALE_RINGS\.previewColor\(ringTheme\(\)\)/)
 })
 
+test('上下班时间用自定义 TimeField：显示 12 / 24 小时制，配置仍存 24h', () => {
+  const field = fs.readFileSync(new URL('../src/components/TimeField.vue', import.meta.url), 'utf8')
+  const view = fs.readFileSync(new URL('../src/views/OffworkView.vue', import.meta.url), 'utf8')
+  // 原生 time input 的显示格式跟系统走，插件无法强制 12 / 24 小时制 —— 卡里不能再有它
+  assert.doesNotMatch(view, /type="time"/)
+  assert.match(view, /<TimeField :model-value="cfg\.offworkStart" :clock12="clock12"/)
+  assert.match(view, /<TimeField :model-value="cfg\.offworkEnd" :clock12="clock12"/)
+  // 12 小时制换算：0 点与 12 点都显示 12；上午 / 下午由 h < 12 判
+  assert.match(field, /parsed\.value\.h % 12 === 0 \? 12 : parsed\.value\.h % 12/)
+  assert.match(field, /parsed\.value\.h < 12 \? 'am' : 'pm'/)
+  // 对外契约始终是 24h 'HH:MM'（宿主配置与 normHm 都按 24h 存）
+  assert.match(field, /emit\('update:modelValue', pad2\(hh\) \+ ':' \+ pad2\(mm\)\)/)
+})
+
 test('进度圈可自由开关：关掉后圈只归计时，工时进度改看倒计时页里的细进度条', () => {
   const offworkCore = fs.readFileSync(new URL('../public/preload/lib/offwork.js', import.meta.url), 'utf8')
   const store = fs.readFileSync(new URL('../public/preload/lib/store.js', import.meta.url), 'utf8')
@@ -351,6 +367,34 @@ test('进度圈可自由开关：关掉后圈只归计时，工时进度改看�
   // 设置页有对应勾选框，文案说清关掉后怎么看进度
   assert.match(offworkView, /挂件外圈进度圈/)
   assert.match(offworkView, /@change="onCheck\('offworkRing', \$event\)"/)
+})
+
+test('上班倒计时圈：默认关、四处同步，开着只在假期最后一天与上班当天上班前画', () => {
+  const offworkCore = fs.readFileSync(new URL('../public/preload/lib/offwork.js', import.meta.url), 'utf8')
+  const store = fs.readFileSync(new URL('../public/preload/lib/store.js', import.meta.url), 'utf8')
+  const offworkView = fs.readFileSync(new URL('../src/views/OffworkView.vue', import.meta.url), 'utf8')
+  const R = loadRings()
+  // 默认关：老配置里没有这个键时行为与之前一致（上班前一律不画圈）；新旧键名都认
+  assert.match(offworkCore, /beforeRing: false,/)
+  assert.match(offworkCore, /beforeRing: pick\('beforeRing', 'offworkBeforeRing'\) === true,/)
+  // 落盘三处缺一不可：默认值 / 读入 / patch 白名单
+  assert.match(store, /offworkBeforeRing: p\.offworkBeforeRing === true,/)
+  assert.match(store, /offworkBeforeRing: cfg\.offworkBeforeRing === true,/)
+  assert.match(store, /if \(p\.offworkBeforeRing !== undefined\) cfg\.offworkBeforeRing = p\.offworkBeforeRing === true/)
+  // 挂件页：兜底默认关、状态变量、收到配置后同步
+  assert.match(page, /showSec: true, beforeRing: false, weekendOn: false,/)
+  assert.match(page, /var offworkBeforeRing = OFFWORK_DEFAULTS\.beforeRing === true;/)
+  assert.match(page, /if \(cfg\.offworkBeforeRing !== undefined\) \{[\s\S]*?offworkBeforeRing = br;/)
+  // 设置页勾选框（文案讲清只在什么时候亮、与下班圈如何区分）
+  assert.match(offworkView, /上班倒计时圈/)
+  assert.match(offworkView, /绿色/)
+  assert.match(offworkView, /@change="onCheck\('offworkBeforeRing', \$event\)"/)
+  // 帧口径：上班中走工时剩余，其余时段走上班倒计时（从满到空），b 为 null 就收起整只圈。
+  // 上/下班的圈刻意分色：上班前绿 #2fa24c → 最后 10 分钟琥珀 #e8a317；下班圈蓝 → 琥珀 → 橙红
+  assert.deepEqual(R.offworkFrame({ p: { pct: 25, phase: 'work' }, b: null, near: false }, null), { pct: 0.75, color: '#4a90d9', hot: false })
+  assert.deepEqual(R.offworkFrame({ p: { pct: 0, phase: 'before' }, b: { pct: 0.5, remainMs: 3600000 }, near: false }, null), { pct: 0.5, color: '#2fa24c', hot: false })
+  assert.deepEqual(R.offworkFrame({ p: { pct: 100, phase: 'after' }, b: { pct: 0.1, remainMs: 5 * 60000 }, near: true }, null), { pct: 0.1, color: '#e8a317', hot: true })
+  assert.equal(R.offworkFrame({ p: null, b: null, near: false }, null), null)
 })
 
 test('外圈画法两键（粗细 / 跟随主题）：默认值不变、四处同步、样式走变量', () => {
@@ -448,20 +492,22 @@ test('改气泡配色后挂件按新主题临时亮几秒：只换渲染主题�
 test('逐秒刷新：说明行直写不走淡入淡出，重排前复位字号', () => {
   // setHint 的淡入淡出每秒跑一次会一直闪；倒计时改走 setHintDirect
   assert.match(page, /function setHintDirect\(text\) \{[\s\S]*?hintEl\.textContent = text;/)
-  // 倒计时页的说明行只有附加项，底稿传空串
-  assert.match(page, /if \(hintText\) fitOffworkHint\('', ov\);/)
+  // 倒计时页的说明行 = 目标时刻底稿 + 附加项（附加项按两行高度从尾巴丢，底稿优先保留）
+  assert.match(page, /if \(hintText\) fitOffworkHint\(base, ov\);/)
   // fitText 的缩放会累积进 dataset.k（只缩不放），逐秒重排前必须复位；
   // 量两行高度也必须在复位之后，否则会沿用收缩后的字号低估行数
-  assert.match(page, /resetBubbleFont\(\);\s*(?:\/\/[^\n]*\n\s*)?if \(hintText\) fitOffworkHint\('', ov\);/)
+  assert.match(page, /resetBubbleFont\(\);\s*(?:\/\/[^\n]*\n\s*)?if \(hintText\) fitOffworkHint\(base, ov\);/)
   // 余额行紧随其后按秒复核（fitBubbleText 之前）
-  assert.match(page, /if \(hintText\) fitOffworkHint\('', ov\);[\s\S]*?amountEl\.style\.display = amtDisplay;\s*fitBubbleText\(\);/)
+  assert.match(page, /if \(hintText\) fitOffworkHint\(base, ov\);[\s\S]*?amountEl\.style\.display = amtDisplay;\s*fitBubbleText\(\);/)
   // key 相同不碰 DOM
   assert.match(page, /if \(!force && key === offworkLastKey\) return;/)
 })
 
 test('与临时接管互斥：自定义步骤与倒计时页同队列共存', () => {
-  // 四种临时接管压过整个队列；自定义泡泡（bubbleModelOn）不在其中 —— 它只是队列里的后续页
-  for (const flag of ['bubbleTimerActive', 'bubbleRemindActive', 'bubblePreviewActive', 'bubbleRandomActive']) {
+  // 三种临时接管压过整个队列；试播不算临时接管 —— 它是「顶替整条队列」（bubblePreviewItems，
+  // 不含倒计时页），靠 bubbleActive + 当前页非倒计时页判否，故不再有独立的 preview 排除项。
+  // 自定义泡泡（bubbleModelOn）也不在其中 —— 它只是队列里的后续页
+  for (const flag of ['bubbleTimerActive', 'bubbleRemindActive', 'bubbleRandomActive']) {
     assert.match(page, new RegExp(`!${flag}`), `offworkCanRender 少了 ${flag} 的排除`)
   }
   assert.doesNotMatch(page, /return !!offworkOn && !bubbleModelOn/)

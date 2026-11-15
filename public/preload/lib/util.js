@@ -376,6 +376,58 @@ async function readBodyWithProgress(res, onChunk) {
   return Buffer.concat(chunks)
 }
 
+// ── 并发调度 ──
+// 限并发：items 逐个交给 task，任一时刻最多 limit 个在跑，结果**按原顺序**返回（与完成先后无关）。
+// 用于「N 个互相独立的请求」：串行是 N 个往返相加，全并发又容易撞供应商限流，取中间值。
+// task 抛错与 Promise.all 同语义（立刻拒绝）；只让单条失败就在 task 里自己 catch。
+async function mapLimit(items, limit, task) {
+  const list = Array.isArray(items) ? items : []
+  const out = new Array(list.length)
+  const n = Math.max(1, Math.min(Math.round(Number(limit)) || 1, list.length || 1))
+  let next = 0
+  const worker = async () => {
+    while (next < list.length) {
+      const i = next++
+      out[i] = await task(list[i], i)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(n, list.length) }, worker))
+  return out
+}
+
+// 串行队列 + 合并：run(task) 同一时刻只跑一个；跑的过程中 submit 进来的请求合并成
+// 「最多一轮补跑」，由 merge(排队中的 task, 新 task) 原地合并。
+// 每个 submit 的 Promise 在**自己那一轮真正跑完**后才 settle —— 不能提前 resolve：
+// 调用方拿它去推新数据，早 resolve 会让用户看到补跑前的旧值。
+// 宁可补跑一轮也不丢弃请求：刷新带 force 升级语义，丢掉会变成「点了刷新没反应」。
+function serialQueue(run, merge) {
+  let busy = false
+  let next = null
+  let tail = Promise.resolve()
+  const submit = (task) => {
+    if (next) {
+      merge(next.task, task)
+      return next.p
+    }
+    if (!busy) {
+      busy = true
+      const p = Promise.resolve().then(() => run(task)).finally(() => { busy = false })
+      tail = p.then(() => {}, () => {})
+      return p
+    }
+    const slot = { task, p: null }
+    const p = tail.then(() => {
+      next = null
+      return submit(slot.task)
+    })
+    slot.p = p
+    next = slot
+    tail = p.then(() => {}, () => {})
+    return p
+  }
+  return submit
+}
+
 // atomicTmpPath 保持原样导出：主写是**按调用时从 module.exports 取**，
 // 所以测试替换 `require('util').atomicTmpPath` 会紧接着影响下一次主写。
 module.exports = {
@@ -396,6 +448,8 @@ module.exports = {
   normalizePath,
   isIpv4,
   readBodyWithProgress,
+  mapLimit,
+  serialQueue,
   insideRect,
   shouldForcePass,
   reassertDue,

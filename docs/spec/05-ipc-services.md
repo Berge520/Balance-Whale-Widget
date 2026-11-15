@@ -13,7 +13,7 @@
 | 设置页→宿主 | `services.holidayUpdate()` | — | **联网更新节假日表**（`holidays.update()` 直通）。拉当年 + 次年放假日子（多源回退、总预算 8s），与内置表并集后落 `whale:cnHolidays`，返回 `{ok, added, total, years, sources, failed, error?}`，**失败不抛**。**默认零网络**：只有点「更新节假日表」才发请求。**宿主直返，不新增 IPC 通道** |
 | 设置页→宿主 | `services.holidayClear()` | — | **清除联网覆盖层、回到纯内置表**（`holidays.clear()` 直通），删 `whale:cnHolidays`。返回 `{ok:true}` |
 | 设置页→宿主 | `services.todoGet()` | — | 待办快照只读（`store.readTodo()` 直通），返回 `{items,focusId}`；设置页打开 / 切回该卡时重拉 |
-| 设置页→宿主 | `services.todoLimits()` | — | 返回 `{textMax:TODO_TEXT_MAX(60), max:TODO_MAX(200)}`。**避免设置页复制常量副本**：拿不到（老宿主）时 `limits` 为 `null`、不加 `maxlength`，不写死数字 |
+| 设置页→宿主 | `services.todoLimits()` | — | 返回 `{textMax:TODO_TEXT_MAX(200), max:TODO_MAX(200)}`。**避免设置页复制常量副本**：拿不到（老宿主）时 `limits` 为 `null`、不加 `maxlength`，不写死数字 |
 | 设置页→宿主 | `services.todoAdd(text)` | — | 新增（`normTodoText` 折叠空白 + trim + 截断到 `TODO_TEXT_MAX`，空则 `{ok:false,error:'内容为空'}`），插入**最前**、`done:false`；成功后推快照 + 广播，返回 `{ok,todo?,error?}` |
 | 设置页→宿主 | `services.todoRename(id, text)` | — | 行内改名（同口径归一化），`id` 不存在时不动，返回 `{ok,todo?,error?}` |
 | 设置页→宿主 | `services.todoSetDone(id, done)` | — | 勾选 / 取消（`done` 只认 `=== true`）；标记完成时若正是 `focusId` 一并清空专注标记，返回 `{ok,todo?,error?}` |

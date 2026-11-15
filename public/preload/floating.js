@@ -8,7 +8,7 @@
  *              / whale:models / whale:todo / whale:focus-stats / whale:focus-session
  *              / whale:bubble-preview（设置页按压气泡试播）
  *              （另有本地推送 dark：preload 轮询 utools.isDarkColors() 检测 uTools 深浅色变化）
- *  - 向宿主上报：whale:ready / whale:show / whale:refresh / whale:config / whale:timer / whale:timer-done
+ *  - 向宿主上报：whale:ready / whale:show / whale:refresh / whale:config / whale:timer / whale:timer-state / whale:timer-done
  *              / whale:todo / whale:focus
  *              / whale:drag-begin / whale:drag-move / whale:drag-end / whale:ignore-mouse
  *              / whale:probe-cursor（问一次光标位置，答复走本地推送 whale:cursor）
@@ -17,6 +17,7 @@
  *              / whale:models-refresh / whale:set-main-model / whale:hide-widget / whale:open-external
  *              / whale:widget-visibility（页面可见态上报，宿主据此跳过隐藏态的光标采样）
  *              / whale:remind-tick（可见时每 30s 向宿主补一拍到点扫描，兜住主窗被节流后的 60s）
+ *              / whale:bubble-preview-reject（试播放不出时回原因，避免「已发送却没反应」）
  *
  * 页面侧统一通过 window.whale 调用，不直接碰 electron / utools。
  */
@@ -213,9 +214,24 @@ const api = {
   show() { send('whale:show') },
   refresh(manual) { send('whale:refresh', { manual: !!manual }) },
   saveConfig(patch) { send('whale:config', patch || {}) },
-  // 计时状态落库（state 传 null 表示清除）；宿主 pushInit 时回推给页面恢复
-  saveTimer(state) { send('whale:timer', state || null) },
-  // 计时到点通知（channels = 计时页的「系统通知 / 邮件」两个开关；宿主再叠渠道总开关）
+  // 计时状态落库（仅「计时保存」开启时页面才调）：宿主据此写 whale:timer，重建挂件后回推恢复
+  saveTimer(state) { send('whale:timer', state || {}) },
+  // 计时运行态回推（仅内存、不落库）：持久化关闭时宿主 readTimer() 读不到计时，
+  // 靠这份判断设置页试播该不该置灰；finished = 已到点未处理（落库态里没有这个语义）；
+  // occupy = 气泡此刻被谁占着（''/timer/remind/drag/preview），宿主用来把试播并成「就地重播」
+  timerState(state) {
+    const s = state && typeof state === 'object' ? state : null
+    send('whale:timer-state', s ? {
+      running: s.running === true,
+      paused: s.paused === true,
+      finished: s.finished === true,
+      occupy: typeof s.occupy === 'string' ? s.occupy : '',
+    } : null)
+  },
+  // 试播拒绝回执：页面放不出（计时气泡 / 提醒 / 气泡收起 / 总开关关）时回一句原因
+  bubblePreviewReject(msg) {
+    send('whale:bubble-preview-reject', typeof msg === 'string' ? msg.slice(0, 120) : '')
+  },
   notifyTimerDone(text, channels) {
     const ch = channels && typeof channels === 'object' ? channels : null
     const payload = { text: String(text || '') }

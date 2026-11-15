@@ -397,6 +397,10 @@ const OFFWORK_VIEW = 'src/views/OffworkView.vue'
 // 计时到点留言的上限副本随「到点提醒」控件一起从 App.vue 搬进了 NotifyView
 // （设置页输入框 maxLength 在那边，父级不再下传）
 const NOTIFY_VIEW = 'src/views/NotifyView.vue'
+// 挂件待办编辑面板（改名输入框 + 提交截断的长度副本）已从 floating-page.js 抽出
+const FLOATING_TODO_EDIT = 'public/floating-todo-edit.js'
+// 专注会话文本截断副本（focus.js 刻意不引 constants，保留纯函数叶子）
+const FOCUS_JS = 'public/preload/lib/focus.js'
 
 const CHECKS = process.env.CS_CHECKS
   ? JSON.parse(process.env.CS_CHECKS).map((c) => ({
@@ -705,6 +709,18 @@ const CHECKS = process.env.CS_CHECKS
       { file: CONSTANTS, pick: jsNumber('const TIMER_NOTE_MAX') },
       { file: FLOATING_PAGE, pick: jsNumber('var TIMER_NOTE_MAX') },
       { file: NOTIFY_VIEW, pick: jsNumber('const TIMER_NOTE_MAX') },
+    ],
+  },
+  // 待办单条字数上限四处副本：宿主 constants（清洗截断）、挂件页添加框、挂件页改名面板、
+  // 专注会话文本（focus.js）。改一处忘另一处会「界面能敲进去、宿主悄悄截掉」，或专注明细里
+  // 标题被截得比待办本身还短。
+  {
+    name: '待办字数上限 TODO_TEXT_MAX',
+    parts: [
+      { file: CONSTANTS, pick: jsNumber('const TODO_TEXT_MAX') },
+      { file: FLOATING_PAGE, pick: jsNumber('todoAddInput.maxLength') },
+      { file: FLOATING_TODO_EDIT, pick: jsNumber('nameInput.maxLength') },
+      { file: FOCUS_JS, pick: jsNumber('const SESSION_TEXT_MAX') },
     ],
   },
   // FOCUS_STATS_DAYS / FOCUS_KEEP_DAYS 的校验已于 v1.16 移除：专注统计层（柱图、明细、

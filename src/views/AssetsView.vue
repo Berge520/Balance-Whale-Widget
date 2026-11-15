@@ -13,12 +13,13 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch, nextTick } from 'vue'
 import { msgCls, useFlash, type Flash } from '../composables/useFlash'
 import { useFold } from '../composables/useFold'
-import { assetSize, failText, fetchAsDataUrl, fmtBytes, pad2, sharedSkinThumb } from '../utils/format'
+import { useSkinDownloads } from '../composables/useSkinDownloads'
+import { assetSize, failText, fmtBytes, pad2, sharedSkinThumb } from '../utils/format'
 import SoundRow from '../components/SoundRow.vue'
 import DownloadBox from '../components/DownloadBox.vue'
 import type {
   AssetsApplyResult, AssetsExportResult, AssetsPreviewResult, BubbleMeta, DownloadProgress,
-  MediaItem, SharedSkinList, SharedSoundItem, SharedSoundList, SkinGallery, SkinMeta, SkinPackList,
+  MediaItem, SharedSoundItem, SharedSoundList, SkinGallery, SkinMeta,
   SoundMeta, SoundRole, AlertRole, WhaleServices,
 } from '../types/services'
 
@@ -58,6 +59,8 @@ const props = defineProps<{
   // 「展开形象卡」指令：新手引导的「去挑形象」会把它 +1。折叠态是本组件私有（galleryFolds），
   // 父级改不了，故用自增计数器当一次性指令（父级只写、这里 watch 后展开）
   browseSkinsTick: number
+  // 「外部改了素材」信号：父级清空某个音效槽位后自增，本组件据此重拉共享库 / 下载清单
+  assetRev?: number
   // 读打包缩略图转 data URL（下共享角色时一并落盘）：LookView 域的 backfillMissingThumbs 也用，父级唯一来源
   sharedSkinThumbDataUrl: (id: string) => Promise<string>
   // —— 父级常量（值来自父级，避免容器双写） ——
@@ -65,6 +68,9 @@ const props = defineProps<{
   legacyBuiltinSkins: string[]
   // 共享角色的 id + 展示名（清单里没 name，靠这份常量把 id 翻成中文名）
   sharedSkinPackSkins: Array<{ id: string; name: string }>
+  // 每个实播槽位被哪些「共享库段」勾着（父级按 meta 的 roles 派生）。
+  // 池段自身的 roles 不随实播槽位下发，缺了它就会把「池里还有段在用」当成闲置
+  soundsSharedMeta?: Record<string, string[]>
   // 置顶卡 key 列表（来自父级 cfg.pinnedCards）：本组 4 张卡的置顶标记只能在这里挂 class ——
   // 它们的根节点在本组件模板里，父级 :class 透传只会落到外层容器，够不到单张卡。
   // 位置搬运由父级 syncPinned() 在 DOM 层统一做（在这 4 张卡仍是 .pin-scope 的祖先下）
@@ -109,6 +115,8 @@ const emit = defineEmits<{
   (e: 'refresh-sounds'): void
   (e: 'refresh-skin'): void
   (e: 'refresh-bubbles'): void
+  // 共享音效池段勾了哪些实播槽位（闲置判定用）：清单在本卡里，父级只拿去算 unusedSoundRoles
+  (e: 'shared-sounds-meta', meta: Record<string, string[]>): void
 }>()
 
 // 卡片置顶标记：与父级 cardCls() 同口径（只负责竖条样式，位置由父级的 syncPinned 搬）
@@ -282,13 +290,18 @@ function assetAtShort(m: { at?: number } | null | undefined) {
 
 // 未使用统计：磁盘上有、但按当前设置不会播放 / 显示的素材
 const unusedSkinIds = computed(() => {
-  const cur = props.cfg.skin === 'custom' ? props.skinGallery.current : ''
-  return props.skinGallery.items.filter((it) => it.id !== cur).map((it) => it.id)
+  // 选了画廊里的某张 / 内置 / 历史 / 共享角色时，正在用的就是 cfg.skin 本身；
+  // 只有 custom 才看画廊 current。早先只认 custom，其它情况正在用的那张也会被算进来
+  const keep = props.cfg.skin === 'custom' ? props.skinGallery.current : props.cfg.skin
+  return props.skinGallery.items.filter((it) => it.id !== keep).map((it) => it.id)
 })
 const unusedSoundRoles = computed(() => {
   const out: SoundRole[] = []
   for (const r of SOUND_ROLES) {
+    // 这个槽位「在用」的东西 = 自己导入的段 + 勾到它的共享库段；只有自己那段会被清，
+    // 但它还被池里的段顶着的时候，清掉等于什么都没变（勾选态也没了），所以整槽一起跳过
     if (!(props.soundsMeta[r] || []).length) continue
+    if ((props.soundsSharedMeta?.[r] || []).length && props.cfg.soundOn) continue
     if (!props.cfg.soundOn) { out.push(r); continue }
     if (r === 'press' || r === 'release') { if (props.cfg.soundSet !== 'custom') out.push(r); continue }
     if (r === 'low' ? !props.cfg.lowAlertOn
@@ -817,225 +830,43 @@ function doRemoveBubble(id: string) {
   emit('remove-bubble', id)
 }
 
-// —— 内置资源 / 形象包 ——
+// —— 内置资源 / 形象包（两批可下载形象的状态与动作见 composables/useSkinDownloads.ts） ——
+// 下载源输入框的最大长度：与宿主 store.normSkinPackPrefix 的上限同值（超长一律被宿主丢弃）
 const SKIN_PACK_PREFIX_MAX = 200
-function skinPackThumb(id: string) {
-  return './whale-pack/thumbs/' + encodeURIComponent(id) + '.webp'
-}
-// 把打包好的「随包内置」缩略图（whale-pack/thumbs/<id>.webp）读成 data URL 交给宿主落盘。
-// 与父级 sharedSkinThumbDataUrl 同源（同走 utils/format.ts 的 fetchAsDataUrl）：
-// 宿主定位不到插件目录，缩略图必须由渲染进程给；下载内置形象时若不带缩略图，
-// 画廊只能回落读原图（MB 级），很快耗尽回落预算变「无预览」。
-function skinPackThumbDataUrl(id: string) {
-  return fetchAsDataUrl(skinPackThumb(id))
-}
-
-const skinPackList = ref<SkinPackList | null>(null)
-const skinPackBusy = ref(false)
-const skinPackFlash: Flash = useFlash()
-const skinPackInstalled = computed<Record<string, boolean>>(() => {
-  const out: Record<string, boolean> = {}
-  for (const it of (skinPackList.value?.items || [])) out[it.id] = it.installed === true
-  return out
+const {
+  skinPackThumb, skinPackFlash, skinPackInstalled, skinPackItems, skinPackInstalledCount,
+  skinPackLabel, refreshSkinPacks, doSkinPackCell,
+  sharedSkinFlash, sharedSkinInstalled, sharedSkinItems, sharedSkinInstalledCount,
+  sharedSkinNames, refreshSharedSkins, doSharedSkinCell,
+  remoteSkinCount, remoteSkinInstalledCount, skinRemainCount, skinRemainBytes, skinAnyBusy,
+  doDownloadAllSkins,
+} = useSkinDownloads({
+  cfg: props.cfg,
+  services: () => services.value,
+  sharedSkinPackSkins: () => props.sharedSkinPackSkins,
+  sharedSkinThumbDataUrl: (id: string) => props.sharedSkinThumbDataUrl(id),
+  dlTickStart,
+  doUseSkin,
+  refreshSkin: () => emit('refresh-skin'),
+  openDl,
 })
-const skinPackItems = computed(() => skinPackList.value?.items || [])
-const skinPackInstalledCount = computed(() => skinPackItems.value.filter((it) => it.installed).length)
-const skinPackRemainBytes = computed(() => skinPackItems.value.reduce((n, it) => n + (it.installed ? 0 : Number(it.size) || 0), 0))
-// 可下载形象的展示名。清单里没有 name 字段（DSniang02 是「DS 娘」的 id，中文名无意义），
-// 于是各处一律走它回落成 id —— 全卡统一，免得标题用 name、缩略图用 id，两处对不上
-// （曾踩：一面写「内置形象」一面标 id，用户以为点错了卡）。
-function skinPackLabel(id: string) {
-  return id
-}
-// 「正在使用的形象当前拿不到」：配置里选的是历史内置形象，但本地还没下载回来（静默降级）
-const skinInUseMissing = computed<boolean>(() => {
+// 「正在使用的形象这台电脑上没有」：换电脑后 dbStorage 同步了配置、userData/whale-skins 没同步
+// （共享角色 id 也一样）。此时挂件静默回退默认形象，必须提示「补下载」或「换回默认」。
+// 能否补下载看两批可下载清单（skinPack 随包 / shared 共享角色）
+const skinInUseMissing = computed(() => {
   const s = props.cfg.skin
-  if (!s || s === 'custom') return false
-  if (props.builtinSkins.includes(s)) return false
-  if (!props.legacyBuiltinSkins.includes(s)) return false
-  return skinPackInstalled.value[s] !== true
+  return !!s && s !== 'custom' && !props.builtinSkins.includes(s) && !props.skinGallery.items.some((it) => it.id === s)
 })
-const missingSkinName = computed(() => (skinInUseMissing.value ? props.cfg.skin : ''))
-// 首次判定出缺失时自动展开「形象」折叠区（否则提示藏在收起区里等于没有）。
-// 只在「从未展开过」时替用户展开一次，之后尊重他的手动收起（不反复弹开）。
-// 合并前这里 emit('toggle-builtin-fold') 交给父级的 assetFolds.builtin；现在这张卡自己管折叠态，
-// 直接开本地 galleryFolds.skins 即可（父级那份 assetFolds.builtin 已随「内置资源」卡一并删掉）。
-const builtinFoldAutoOpened = ref(false)
-watch(skinInUseMissing, (v) => {
-  if (v && !builtinFoldAutoOpened.value) {
-    builtinFoldAutoOpened.value = true
-    galleryFolds.skins = true
-    openDl('skins') // 「找回缺失形象」的入口就在「可下载形象」段里，收起时提示等于没有
-  }
-}, { immediate: true })
-function refreshSkinPacks() {
-  const r = services.value.listSkinPacks?.()
-  skinPackList.value = r && Array.isArray(r.items) ? r : null
+const missingSkinDownloadable = computed(() => skinInUseMissing.value
+  && (skinPackInstalled.value[props.cfg.skin] !== undefined || sharedSkinInstalled.value[props.cfg.skin] !== undefined))
+// 父级改了素材（如清空某个音效槽位后，池里那些段的勾选态也要跟着变）时由它自增下发，这里重拉一遍
+watch(() => props.assetRev, () => { refreshSkinPacks(); refreshSharedSkins(); refreshSharedSounds() })
+// 只在「不能补下载」时才给「改用默认」入口 —— 可下载时把选择改掉属于误导
+function useDefaultSkin() {
+  emit('use-skin', 'DSniang1')
 }
-// 整包下载：卡头「下载剩余 N 张」里属于随包内置那部分（一次 Release，含整包 sha256 校验）。
-async function doDownloadSkinPacks() {
-  if (skinPackBusy.value) return
-  skinPackFlash.msg = ''
-  skinPackFlash.err = false
-  skinPackBusy.value = true
-  dlTickStart()
-  try {
-    const r = await services.value.downloadSkinPacks?.(props.cfg.skinPackSrc || '')
-    emit('refresh-skin')
-    refreshSkinPacks()
-    if (!r || !r.ok) {
-      skinPackFlash.msg = (r && r.error) || '下载失败，请稍后重试'
-      skinPackFlash.err = true
-      return
-    }
-    const n = (r.installed || []).length
-    skinPackFlash.msg = n ? `已下载 ${n} 张形象`
-      : (r.errors && r.errors.length ? `部分形象未能写入：${r.errors[0]}` : '形象已是最新，无需重复下载')
-    skinPackFlash.err = !!(r.errors && r.errors.length)
-  } finally {
-    skinPackBusy.value = false
-  }
-}
-async function doSkinPackCell(id: string) {
-  if (skinPackInstalled.value[id]) { doUseSkin(id); return }
-  if (skinPackBusy.value) return
-  skinPackFlash.msg = ''
-  skinPackFlash.err = false
-  skinPackBusy.value = true
-  dlTickStart()
-  try {
-    // 单张下载（链路与「下载全部」不同）：宿主按 id 取那一张的原始图，逐张 sha256 校验后落盘。
-    // 早期这里是「点任意一张 = 下整包」，但本批只剩 1 张，整包与单张等价、单张失败面更小，
-    // 且与共享角色（点一张下一张）语义一致，用户不必记「这张卡点缩略图会连带下别的」。
-    // 缩略图先读成 data URL 一并传下去，否则画廊只能回落读原图（MB 级）。
-    const thumb = await skinPackThumbDataUrl(id)
-    const r = await services.value.downloadSkinPackItem?.(id, props.cfg.skinPackSrc || '', thumb)
-    emit('refresh-skin')
-    refreshSkinPacks()
-    if (!r || !r.ok) {
-      skinPackFlash.msg = (r && r.error) || '下载失败，请稍后重试'
-      skinPackFlash.err = true
-      return
-    }
-    skinPackFlash.msg = `已下载「${skinPackLabel(id)}」`
-    skinPackFlash.err = false
-    doUseSkin(id)
-  } finally {
-    skinPackBusy.value = false
-  }
-}
-
-// —— 共享角色 ——
-// sharedSkinThumb 与父级同源，已收进 utils/format.ts（此处直接引用）
-// sharedSkinThumbDataUrl（读打包缩略图转 data URL）留在父级：LookView 域的
-// backfillMissingThumbs 也要用它补老数据缺的缩略图，父级唯一来源，这里用 prop 收。
-const sharedSkinList = ref<SharedSkinList | null>(null)
-const sharedSkinBusy = ref(false)
-const sharedSkinFlash: Flash = useFlash()
-const sharedSkinInstalled = computed<Record<string, boolean>>(() => {
-  const out: Record<string, boolean> = {}
-  for (const it of (sharedSkinList.value?.items || [])) out[it.id] = it.installed === true
-  return out
-})
-const sharedSkinItems = computed(() => sharedSkinList.value?.items || [])
-const sharedSkinInstalledCount = computed(() => sharedSkinItems.value.filter((it) => it.installed).length)
-const sharedSkinRemainBytes = computed(() => Number(sharedSkinList.value?.totalSize || 0)
-  - sharedSkinItems.value.reduce((n, it) => n + (it.installed ? (Number(it.size) || 0) : 0), 0))
-const sharedSkinNames = computed<Record<string, string>>(() => {
-  const out: Record<string, string> = {}
-  for (const s of props.sharedSkinPackSkins) out[s.id] = s.name
-  return out
-})
-function refreshSharedSkins() {
-  const r = services.value.listSharedSkins?.()
-  sharedSkinList.value = r && Array.isArray(r.items) ? r : null
-}
-// 共享角色下载不适合 await：36 张串行、单张失败不中断（见上方说明）。
-// 调方（卡头「下载剩余」/ 点缩略图）只关心「把请求发出去」，这里的错误由 sharedSkinFlash 回显。
-async function doDownloadSharedSkins() {
-  if (sharedSkinBusy.value) return
-  sharedSkinFlash.msg = ''
-  sharedSkinFlash.err = false
-  sharedSkinBusy.value = true
-  dlTickStart()
-  try {
-    const todo = sharedSkinItems.value.filter((it) => !it.installed)
-    const failed: string[] = []
-    for (const it of todo) {
-      const r = await services.value.downloadSharedSkin?.(it.id, props.cfg.skinPackSrc || '',
-        await props.sharedSkinThumbDataUrl(it.id))
-      if (!r || !r.ok) failed.push(it.name + '：' + ((r && r.error) || '下载失败'))
-      refreshSharedSkins()
-      emit('refresh-skin')
-    }
-    const okCount = todo.length - failed.length
-    if (failed.length) {
-      sharedSkinFlash.msg = `已下载 ${okCount} 张，${failed.length} 张失败 —— ${failText(failed)}`
-      sharedSkinFlash.err = true
-      return
-    }
-    sharedSkinFlash.msg = todo.length ? `已下载 ${todo.length} 张共享角色` : '共享角色已是最新，无需重复下载'
-    sharedSkinFlash.err = false
-  } finally {
-    sharedSkinBusy.value = false
-  }
-}
-// 点共享角色缩略图：已下载 → 直接选用；未下载 → 只下这一张（不是整批）。
-// 不加 async：内层用 .then 在下载完的回调里选用，避免 await 让本函数返回的 Promise
-// 被「进度条/按钮禁用」等场景反复等待（同一张重复点也不会串行排队）。
-function doSharedSkinCell(id: string) {
-  if (sharedSkinInstalled.value[id]) { doUseSkin(id); return }
-  if (sharedSkinBusy.value) return
-  sharedSkinFlash.msg = ''
-  sharedSkinFlash.err = false
-  sharedSkinBusy.value = true
-  dlTickStart()
-  // 缩略图 data URL 由父级提供（读打包资源），是 async；这里用 .then 串起来而不是 await，
-  // 好让本函数仍是非 async —— 否则「点一张」会被调用处 await，和整批下载的 busy 守卫互相卡住。
-  props.sharedSkinThumbDataUrl(id).then((thumb) => {
-    const p = services.value.downloadSharedSkin?.(id, props.cfg.skinPackSrc || '', thumb)
-    // 老宿主（无该 API）时 p 为 undefined，退回一个立即失败的结果，走同一套提示
-    return p && typeof p.then === 'function' ? p : { ok: false, error: '当前版本不支持单张下载' }
-  }).then((r) => {
-    emit('refresh-skin')
-    refreshSharedSkins()
-    if (!r || !r.ok) {
-      sharedSkinFlash.msg = (r && r.error) || '下载失败，请稍后重试'
-      sharedSkinFlash.err = true
-      return
-    }
-    sharedSkinFlash.msg = `已下载「${r.name || id}」`
-    sharedSkinFlash.err = false
-    doUseSkin(id)
-  }).catch((err) => {
-    sharedSkinFlash.msg = String((err && err.message) || err || '未知错误')
-    sharedSkinFlash.err = true
-  }).finally(() => {
-    sharedSkinBusy.value = false
-  })
-}
-
-// —— 合并卡的「可下载形象」汇总（随包内置 + 共享角色两批并成一个口径） ——
-// 两批的下载链路不同（整包 Release / 单张 raw 直链），但在卡内是同一个语义：
-// 「上游有、还没落盘，点缩略图就下一张」。卡头的「下载剩余 N 张」与收回态摘要都按这个合计走，
-// 用户不必分别数「内置剩几张 + 共享剩几张」。
-const remoteSkinCount = computed(() => skinPackItems.value.length + sharedSkinItems.value.length)
-const remoteSkinInstalledCount = computed(() => skinPackInstalledCount.value + sharedSkinInstalledCount.value)
-const skinRemainCount = computed(() =>
-  (skinPackItems.value.length - skinPackInstalledCount.value)
-  + (sharedSkinItems.value.length - sharedSkinInstalledCount.value))
-const skinRemainBytes = computed(() => skinPackRemainBytes.value + sharedSkinRemainBytes.value)
-const skinAnyBusy = computed(() => skinPackBusy.value || sharedSkinBusy.value)
-// 卡头的「下载剩余 N 张」= 把两批里还没下来的整批补齐。
-// 顺序上**先补共享角色**（36 张，逐张串行、每张都有独立失败反馈，是「大头」），
-// 再补随包内置（一次整包 Release，失败会写进 skinPackFlash）。
-// 两批各自的 flash 与进度条分别亮，用户看得到此刻在补哪一批。
-async function doDownloadAllSkins() {
-  if (skinAnyBusy.value) return
-  openDl('skins') // 进度条与 flash 都在「可下载形象」段内，收起时用户看不到下载feedback
-  if (sharedSkinItems.value.some((it) => !it.installed)) await doDownloadSharedSkins()
-  if (skinPackItems.value.some((it) => !it.installed)) await doDownloadSkinPacks()
-}
+// sharedSkinThumbDataUrl（读打包缩略图转 data URL）留在父级：LookView 域的 backfillMissingThumbs
+// 也要用它补老数据缺的缩略图，父级唯一来源，这里经 composable 转用。
 // 新手引导「去挑形象」：父级把 browseSkinsTick +1，这里展开「形象」卡。
 // 与 builtinFoldAutoOpened 同理 —— 折叠态是本组件私有，父级只能靠这种一次性指令驱动。
 // 「可下载形象」段也一并展开：引导的落点是「挑一张形象」，「我的形象」为空时能挑的恰恰在下载段里。
@@ -1110,6 +941,13 @@ function doDownloadAllSounds() {
 function refreshSharedSounds() {
   const r = services.value.listSharedSounds?.()
   sharedSoundList.value = r && Array.isArray(r.items) ? r : null
+  // 池段勾了哪些槽位只在这份清单里；父级只拿去做闲置判定（不持副本）
+  const meta: Record<string, string[]> = {}
+  for (const k of SOUND_ROLES) meta[k] = []
+  for (const it of sharedSoundList.value?.items || []) {
+    for (const k of it.roles || []) if (meta[k]) meta[k].push(it.file)
+  }
+  emit('shared-sounds-meta', meta)
 }
 async function doDownloadSharedSounds() {
   if (sharedSoundBusy.value) return
@@ -1714,7 +1552,11 @@ defineExpose({ refreshSkinPacks, refreshSharedSkins, refreshSharedSounds })
         <DownloadBox v-if="dlProgress && dlProgress.pack === 'shared-skins'"
                      :progress="dlProgress" :percent="dlPercent" :amount="dlAmountText" />
         <p v-if="skinInUseMissing" class="msg err">
-          正在使用的形象「{{ missingSkinName }}」不在随包清单里，挂件暂用默认形象；点下方它的缩略图可下载找回。
+          正在使用的形象「{{ cfg.skin }}」这台电脑上还没有，挂件暂用默认形象。
+          <template v-if="missingSkinDownloadable">点下方它的缩略图即可下载找回（下完自动切回这张）。</template>
+          <template v-else>它已不在可下载清单里：请在上方画廊另选一张，或
+            <button class="link-btn" type="button" @click="useDefaultSkin">改用默认形象</button>
+          </template>
         </p>
         <!-- 内置（随包声明、可下载）：未装灰底 + 「下载」角标；已装则与本卡上段共用一套展示（可选用 / 可删）。
              已装的项也在上段画廊里（同一份数据），这里同时列出是为了「一个入口看全所有可选形象」 -->
@@ -1762,7 +1604,8 @@ defineExpose({ refreshSkinPacks, refreshSharedSkins, refreshSharedSounds })
                 <span v-else class="skin-cell-broken">预览加载失败</span>
               </button>
               <span v-if="!sharedSkinInstalled[s.id]" class="skin-cell-badge">下载</span>
-              <span class="skin-cell-tag">{{ sharedSkinNames[s.id] || s.id }}</span>
+              <span v-if="skinInUseMissing && s.id === cfg.skin" class="skin-cell-tag warn">正在使用 · 未下载</span>
+              <span v-else class="skin-cell-tag">{{ sharedSkinNames[s.id] || s.id }}</span>
               <span v-if="sharedSkinInstalled[s.id]" class="skin-cell-ops">
                 <button class="skin-op danger" type="button"
                         :title="removeConfirmId === 'skin:' + s.id ? '再点一次确认删除（3 秒后自动取消）' : '从本地删除这张（可重新下载）'"

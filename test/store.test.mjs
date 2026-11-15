@@ -958,13 +958,13 @@ test('readFocus：老形状明细无迁移升级（补 id/s/k），天表改由�
     { d: '2026-10-26', t: 0, m: 25 }, // 非法时间
     { d: '2026-10-26', t: 2000, m: 0 }, // 非法时长
     'nope',
-    { d: '2026-10-26', t: 1500, m: 9999, todoText: 'x'.repeat(80) }, // 分钟夹到 1440、文案限长
+    { d: '2026-10-26', t: 1500, m: 9999, todoText: 'x'.repeat(260) }, // 分钟夹到 1440、文案限长
   ] })
   const s = readFocus()
   assert.equal(s.sessions.length, 3)
   assert.equal(s.sessions[0].t, 1000)
   assert.equal(s.sessions[1].m, 1440)
-  assert.equal(s.sessions[1].todoText, 'x'.repeat(60))
+  assert.equal(s.sessions[1].todoText, 'x'.repeat(200))
   assert.equal(s.sessions[2].todoId, 'b')
   assert.equal(s.sessions[2].todoText, '写 周报')
   for (const one of s.sessions) {

@@ -31,7 +31,7 @@ export interface WhaleConfig {
   bubbleOn: boolean
   // 金额遮蔽：开启后挂件上的金额显示为 ***（只影响显示，不改真实余额）
   hideAmounts: boolean
-  menuBtn: boolean
+  menuBtn: boolean; /** 极简模式：只保留余额与形象，宿主强制关掉气泡 / 菜单按钮 / 音效 / 计时 / 待办 / 倒计时与动画 */ liteMode: boolean
   onTop: boolean
   lowAlertOn: boolean
   lowAlertAmount: number
@@ -88,8 +88,7 @@ export interface WhaleConfig {
   bgZoom: number
   // 设置页启动片头：每次插件进程启动后首次打开设置页自动播一次；默认关闭，挂件不参与
   bootIntroOn: boolean
-  // 片头来源：auto 跟随背景（有视频就用）/ media 指定片头视频 / css 纯 HUD
-  // 纯净播放：片头期间隐藏所有 Tab 与卡片，只留动画层
+  // 片头来源：auto 跟随背景（有视频就用）/ media 指定片头视频 / css 纯 HUD；纯净播放期间隐藏所有 Tab 与卡片
   bootIntroClean: boolean
   bootIntroSource: 'auto' | 'media' | 'css'
   bootIntroMediaId: string
@@ -179,8 +178,7 @@ export interface WhaleConfig {
   // IP 获取来源开关：doh = DoH 实时解析、community = 社区源表、manual = 手填/现有 IP 表。
   // 三者默认全开（= 升级前的固定候选链行为）；全关时拒绝开启并提示。
   // 来源开关 + 两段顺序：order 是来源层的候选链顺序（doh / community / manual 谁在前，
-  // 空数组 = 用内置默认顺序），sources 是社区源表内部的源顺序（'community:<url>' 前缀），
-  // 两者互不影响、各自独立落盘
+  // 空数组 = 用内置默认顺序），sources 是社区源表内部的源顺序（'community:<url>' 前缀），两者互不影响
   ghAccelSrc: { doh: boolean; community: boolean; manual: boolean; sources: string[]; order: string[] }
   // 通知渠道：系统通知（默认开）+ 邮件通知（默认关，需先在「提醒与通知」卡里配好 SMTP）
   notifySystemOn: boolean
@@ -196,14 +194,14 @@ export interface WhaleConfig {
   // 待办与计时：唯一开关（v1.15 起 focusOn 与 todoOn 合并）。关着时挂件不显示待办分组，也不把
   // 计时上报成 whale:focus；编辑面始终在设置页。旧配置里的 focusOn 由宿主 readConfig 兜底读进来
   todoOn: boolean
-  // 下班倒计时（v1.14.0）：独立可开关的挂件展示形态。offworkDays 用 Date.getDay() 编号
-  // （0 = 周日 … 6 = 周六），默认 [1,2,3,4,5]；跨日班由「下班时间 <= 上班时间」判定
+  // 下班倒计时（v1.14.0）：独立可开关的挂件展示形态。offworkDays 用 Date.getDay() 编号（0 = 周日 … 6 = 周六），默认 [1,2,3,4,5]；跨日班由「下班时间 <= 上班时间」判定
   offworkOn: boolean
   offworkStart: string
   offworkEnd: string
   offworkDays: number[]
-  offworkShowSec: boolean
+  offworkShowSec: boolean; /** 倒计时页时钟用 12 小时制（默认 false = 24 小时制） */ offworkClock12: boolean
   /** 外圈工时进度环；关掉后圈只给计时用，工时进度改看倒计时页的细进度条 */ offworkRing: boolean
+  /** 上班前画「上班倒计时圈」（默认关）；关掉时上班前一律不画圈，开着只在假期最后一天与上班当天上班前亮 */ offworkBeforeRing: boolean
   offworkWeekendOn: boolean
   offworkPaydayOn: boolean
   offworkPaydayDay: number
@@ -2223,7 +2221,7 @@ export interface WhaleServices {
   pickSoundFile(): SoundPickResult
   importSoundFromData(role: SoundRole, name: string, dataUrl: string): SoundImportResult
   // 不给 file 时清空整个槽位
-  removeSound(role: SoundRole, file?: string): { ok: boolean; role: string; error?: string }
+  removeSound(role: SoundRole, file?: string): { ok: boolean; role: string; removed?: number; error?: string }
   // —— 自定义挂件形象画廊（多张图片；文件复制进 userData/whale-skins） ——
   // 画廊列表：元信息 + 缩略图 data URL（current = 挂件当前用的那张的 id）
   listSkins(): SkinGallery
@@ -2456,6 +2454,9 @@ export interface WhaleServices {
   // 读取指令当前绑定的全局快捷键（uTools 8.0 起；未绑定或旧版本返回空串）
   getCmdHotKey(cmdLabel?: string): string
   isWidgetVisible(): boolean
+  // 挂件计时运行态（落库态 ∪ 页面回推）：finished = 已到点未处理；occupy = 气泡占用者（''/timer/remind/drag/preview）
+  getWidgetTimerState(): { running: boolean; paused: boolean; finished: boolean; active: boolean; occupy: string }
+  onBubblePreviewReject(cb: (msg: string) => void): () => void // 订阅挂件页试播拒绝回执（真正放不出气泡的原因只有页面知道），返回退订
   // 预览类：看效果不落盘（ringPreview 亮 3/4 圈、themePreview 换主题色）；bubblePreview 试播泡泡队列
   bubblePreview(payload: { items: unknown[] }): { ok: boolean; error?: string }
   ringPreview(payload?: { ms?: number }): { ok: boolean; error?: string }
@@ -2469,15 +2470,13 @@ export interface WhaleServices {
   todoRename(id: string, text: string): TodoMutateResult
   todoSetDone(id: string, done: boolean): TodoMutateResult
   todoRemove(id: string): TodoMutateResult
-  // 撤回最近一次 todoRemove：宿主只保留最近删除的一条内存快照（原位置 / 全部字段 / 是否专注目标）。
-  // 过期后（又删了一条 / 插件重启）返回 ok:false，error 给用户看的说明
+  // 撤回最近一次 todoRemove：宿主只保留最近删除的一条内存快照（原位置 / 全部字段 / 是否专注目标）。过期后（又删了一条 / 插件重启）返回 ok:false，error 给用户看的说明
   todoUndoRemove(id: string): TodoMutateResult
   // 清掉全部已完成条目（专注目标若指向已完成条目会一并清空）
   todoClearDone(): TodoMutateResult
   // 设为 / 取消当前专注目标（id 传空串 = 直接取消）；start=true 时顺带让挂件按该条的 tm / mins 起计时
   todoFocus(id: string, start?: boolean): TodoMutateResult
-  // 设置待办条目的预估番茄轮数（est）：0 = 未设置，1–99 有效。
-  // 设置页入口 v1.15 已移除（保留接口与字段，旧脚本 / 备份仍可读写），UI 不再调用
+  // 设置待办条目的预估番茄轮数（est）：0 = 未设置，1–99 有效。设置页入口 v1.15 已移除（保留接口与字段，旧脚本 / 备份仍可读写）
   todoSetEst(id: string, est: number): TodoMutateResult
   // 设置待办条目自己的计时方式与倒计时分钟数（挂件点「开始」按它启动）
   todoSetTimer(id: string, tm: 'down' | 'up' | '', mins: number): TodoMutateResult

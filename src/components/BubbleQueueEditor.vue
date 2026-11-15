@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
   BUBBLE_CHOICE_W_MAX, BUBBLE_ITEM_MAX, BUBBLE_MOD_TYPES,
   addStep, isChoiceStep, moveStep, moveStepTo, pairSteps, removeStep, replaceChoiceSide,
@@ -90,6 +90,9 @@ const dropIdx = ref(-1)
 const dropZone = ref<'' | 'before' | 'after' | 'pairL' | 'pairR'>('')
 // 替换并列侧的行内确认条（与 ModelsView 的删除确认同款交互，不用 window.confirm）
 const swapConfirm = ref<{ from: number; to: number; side: number } | null>(null)
+// 队列一变（任何编辑 / 撤销重做 / 宿主回填）旧下标就不可信了：确认条必须收掉，
+// 否则用户可能对着一条「指向别的步」的确认条点下去，替换错内容
+watch(() => props.items, () => { swapConfirm.value = null })
 
 function dragReset() {
   dragFrom.value = -1
@@ -157,6 +160,8 @@ function onStepDrop(i: number, e: DragEvent) {
   // 新拖拽动作作废未确认的替换条 —— 行号可能已变，旧 from/to 不可再信
   swapConfirm.value = null
   if (from < 0 || !zone) return
+  // 整步拖回自己身上（上/下半）= 原地不动：不 emit，否则会白压一条等值撤销记录
+  if (side < 0 && from === i) return
   if (side >= 0) {
     // A/B 侧拖出：拆分插入 / 拖回本步调换 A/B 次序（from === i 时后者）
     emit('change', splitChoiceSide(props.items, from, side, i, zone as 'before' | 'after'))

@@ -195,6 +195,40 @@ test('落盘编号复用最小空位（删掉中间一段后，下一段填回�
   assert.equal(fs.existsSync(path.join(dir(), 'shared-4.mp3')), false)
 })
 
+test('removeSound：返回 removed 计数；没命中回 0 且不删文件；写元信息失败时不动文件', () => {
+  clearAll()
+  installBuiltin('n1.mp3', 'mp3', Buffer.alloc(4))
+  installBuiltin('n2.mp3', 'mp3', Buffer.alloc(4))
+  const first = readMeta().shared[0].file
+
+  // 没命中：回 ok 但 removed=0 —— 设置页据此提示「已经不在库里了」，而不是误报「已删除」
+  const miss = removeSound('shared', 'shared-99.mp3')
+  assert.equal(miss.ok, true)
+  assert.equal(miss.removed, 0)
+  assert.equal(readMeta().shared.length, 2)
+
+  // 同一段被多个槽位引用时按段计数整体摘除
+  const hit = removeSound('shared', first)
+  assert.equal(hit.ok, true)
+  assert.equal(hit.removed, 1)
+  assert.equal(readMeta().shared.length, 1)
+
+  // 写元信息失败：必须回 ok:false，且文件还在（宁可多留一个孤儿文件，也不能「元信息还在、声音没了」）
+  const raw = globalThis.utools.dbStorage.setItem
+  globalThis.utools.dbStorage.setItem = () => { throw new Error('disk full') }
+  try {
+    const left = readMeta().shared[0].file
+    const bad = removeSound('shared', left)
+    assert.equal(bad.ok, false)
+    assert.match(bad.error, /删除失败/)
+    globalThis.utools.dbStorage.setItem = raw
+    assert.equal(fs.existsSync(path.join(dir(), left)), true)
+    assert.equal(readMeta().shared.length, 1)
+  } finally {
+    globalThis.utools.dbStorage.setItem = raw
+  }
+})
+
 // ──────────────────────────────────────────────
 // isRoleFile / 归一化：白名单与命名空间是安全边界
 // ──────────────────────────────────────────────

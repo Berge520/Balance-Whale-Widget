@@ -15,6 +15,8 @@ const { notifyTimer } = require('./notify')
 // 到点扫描的共用装配（与 services.js 的主窗表共用同一个去抖实例）。
 // 本模块只被它引用，绝不反向 require ipc.js，无环。
 const { runRemindTick } = require('./remind-tick')
+// 挂件计时运行态缓存（纯内存叶，零依赖）：本模块写、settings.js 读，避免两者互相 require
+const { setWidgetTimerState, resetWidgetTimerState } = require('./widget-timer-state')
 // dsh 一族（dsh / dsh-market / dsh-export / dsh-backup / dsh-usage / ...）合计 300KB+。
 // 顶层 require 会把它压进每次 preload 加载的求值阶段（本模块在启动路径上必加载），
 // 而这里对 dsh 的引用全在运行时（菜单操作、状态广播），没有一处是模块求值期。
@@ -137,6 +139,8 @@ function registerIpc() {
   ipcRenderer.on('whale:ready', () => {
     log('[whale][widget] 收到 whale:ready（子窗已就绪）')
     widgetPageReady = true
+    // 页面重载后旧页面的运行态已失效：先清空，等新页面 init 恢复计时后再回推
+    resetWidgetTimerState()
     pushInit()
     getBalance().then((payload) => {
       sendToWidget('whale:balance', payload)
@@ -458,6 +462,14 @@ function registerIpc() {
       reported: state.reported === true,
       notified: state.notified === true,
     })
+  })
+
+  // 挂件计时运行态（仅内存，不落库）：页面每次状态变更回推一次，供设置页试播闸门使用。
+  // 不能并进 whale:timer —— 那条在 timerPersistOn 关闭时根本不会发。
+  ipcRenderer.on('whale:timer-state', (event, state) => { setWidgetTimerState(state) })
+  // 试播拒绝回执：页面放不出时把原因转交设置页（设置窗没开就没订阅者，emit 内部会直接返回）
+  ipcRenderer.on('whale:bubble-preview-reject', (event, msg) => {
+    try { require('./settings').emitBubblePreviewReject(typeof msg === 'string' ? msg : '') } catch (e) { logErr('转交试播拒绝回执失败', e && e.message) }
   })
 
   // 计时到点通知：页面把这一轮的 timerNotifyOn / timerMailOn 一起带上来，

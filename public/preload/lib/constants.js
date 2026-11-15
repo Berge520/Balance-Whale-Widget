@@ -434,11 +434,15 @@ const MODEL_AUTHS = ['bearer', 'raw']
 // 单次查询超时与「打开菜单后多久算过期」的懒加载间隔
 const MODEL_FETCH_TIMEOUT_MS = 15000
 const MODEL_STALE_MS = 5 * 60 * 1000
+// 批量刷新模型时的并发度：串行是「N 个往返相加」，全并发又容易撞供应商限流（429 还会重试一次），
+// 3 是「明显变快、又不会自己把自己限流」的折中值
+const MODEL_REFRESH_CONCURRENCY = 3
 // 计时到点留言的长度上限。宿主清洗、菜单输入框 maxLength（floating-page.js 的 TIMER_NOTE_MAX）
 // 与设置页输入框三处同值，改要一起改
 const TIMER_NOTE_MAX = 60
-// 待办单条文本长度上限（与 TIMER_NOTE_MAX 同值，输入框 maxLength 与宿主清洗两处同值）
-const TODO_TEXT_MAX = 60
+// 待办单条文本长度上限。真源只此一处：宿主清洗、挂件页输入框（floating-page.js / floating-todo-edit.js 的
+// 60 字面量副本）、专注会话文本（focus.js 的 SESSION_TEXT_MAX）三处副本由 check-shared 钉住，改要一起改
+const TODO_TEXT_MAX = 200
 // 待办条数上限：只是防「整段粘贴/脚本灌库」的兜底，正常手写远到不了
 const TODO_MAX = 200
 // 专注轮次统计保留天数（固定 90 天，刻意不跟 historyKeepDays）：
@@ -645,6 +649,7 @@ module.exports = {
   MODEL_AUTHS,
   MODEL_FETCH_TIMEOUT_MS,
   MODEL_STALE_MS,
+  MODEL_REFRESH_CONCURRENCY,
   TIMER_NOTE_MAX,
   TODO_TEXT_MAX,
   TODO_MAX,

@@ -402,6 +402,8 @@
      逐个置 0 后行宽回到面板宽度，行内 .dshwv-dsh-state / .dshwv-dsh-cmd 的
      text-overflow:ellipsis 才有机会生效 */
   .dshwv-group { border-top: 1px solid rgba(32,49,112,.1); min-width: 0; }
+  /* 极简模式：菜单只留余额条与底部「打开设置 / 隐藏挂件」，所有功能组收起（右键仍能打开菜单） */
+  .dshwv-menu.dshwv-lite .dshwv-group { display: none; }
   .dshwv-group:first-child { border-top: none; }
   .dshwv-group-head {
     display: flex; align-items: center; gap: 6px; width: 100%; padding: 7px 6px;

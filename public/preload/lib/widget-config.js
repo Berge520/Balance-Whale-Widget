@@ -22,5 +22,22 @@ module.exports = function configForWidget() {
     cfg.bubble = Object.assign({}, cfg.bubble, { dft: normBubble(null).items })
   }
   delete cfg.focusGoal
+  // 极简模式（低配机）：只保留余额与形象。这里**只改下发给挂件页的视图、不落盘**，
+  // 所以退出极简后用户原来的开关原样回来，不需要备份/还原。
+  // 强制关掉的是「要秒级刷新 / 要网络 / 要动画」的几类能力；页面再按 cfg.lite 停掉
+  // 两处定时器、共享素材预取与金额滚动动画（见 floating-page.js 的 syncLiteTimers）。
+  // 菜单按钮关掉后右键仍能开菜单（只留余额条 + 打开设置 / 隐藏挂件），保留逃生口。
+  if (cfg.liteMode === true) {
+    cfg.lite = true
+    cfg.bubbleOn = false
+    cfg.menuBtn = false
+    cfg.soundOn = false
+    cfg.timeBubbleOn = false
+    cfg.timerMode = 'off'
+    cfg.todoOn = false
+    cfg.offworkOn = false
+    // 气泡关掉后自定义气泡图没人取，别再随 init 搬一遍 base64（页面回落到内置图）
+    cfg.bubbles = []
+  }
   return cfg
 }

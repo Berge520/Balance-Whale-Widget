@@ -388,3 +388,93 @@ test('readBodyWithProgress 无 body 流时退回一次性读取，total 缺失�
   assert.equal(buf.length, 3)
   assert.deepEqual(seen, [[3, 0]]) // chunked 响应拿不到 length → total 0
 })
+
+// ── mapLimit ──
+// 多模型余额刷新的并发取数靠它：结果必须按**原顺序**回填（合并阶段按下标对回模型），
+// 并发度必须受控（打满会撞供应商限流）。
+const tick = () => new Promise((r) => setTimeout(r, 0))
+
+test('mapLimit 保持结果顺序，并发峰值不超过上限', async () => {
+  const items = [1, 2, 3, 4, 5, 6, 7]
+  let active = 0
+  let peak = 0
+  const out = await util.mapLimit(items, 3, async (n) => {
+    active++
+    peak = Math.max(peak, active)
+    await tick()
+    active--
+    return n * 2
+  })
+  assert.deepEqual(out, [2, 4, 6, 8, 10, 12, 14])
+  assert.equal(peak, 3) // 7 条任务、限 3：三条 worker 都会先各取一条
+})
+
+test('mapLimit 空数组直接返回空数组；limit 非法或大于条数时全部跑完', async () => {
+  assert.deepEqual(await util.mapLimit([], 3, async () => 1), [])
+  const two = await util.mapLimit(['a', 'b'], 99, async (x) => x + '!')
+  assert.deepEqual(two, ['a!', 'b!'])
+  // limit 传 0 / NaN / 负数都按 1 处理（至少跑一条，不会静默丢任务）
+  assert.deepEqual(await util.mapLimit(['x', 'y'], 0, async (x) => x), ['x', 'y'])
+})
+
+test('mapLimit 单条任务抛错时整体拒绝（调用方需自行兜住每条）', async () => {
+  await assert.rejects(
+    util.mapLimit([1, 2], 2, async (n) => { if (n === 2) throw new Error('boom') }),
+    /boom/,
+  )
+})
+
+// ── serialQueue ──
+test('serialQueue 同一时刻只跑一批，排队期间的提交合并成一轮补跑', async () => {
+  const runs = []
+  const gates = []
+  const q = util.serialQueue(
+    async (t) => { runs.push(t.slice()); await new Promise((r) => gates.push(r)) },
+    (a, b) => { for (const x of b) if (a.indexOf(x) < 0) a.push(x) },
+  )
+  const p1 = q(['a'])
+  await tick()
+  assert.deepEqual(runs, [['a']]) // 第一轮已在跑
+  const p2 = q(['b'])
+  const p3 = q(['c'])
+  assert.equal(runs.length, 1) // 第一批没结束，不会并行开第二批
+  gates[0]()
+  await p1
+  await tick()
+  assert.deepEqual(runs, [['a'], ['b', 'c']]) // 两次排队合并成一轮，且去重
+  gates[1]()
+  await Promise.all([p2, p3])
+  assert.equal(runs.length, 2)
+})
+
+test('serialQueue 的 merge 可升级排队任务（force 只升不降），且提交方等到自己那轮跑完才 resolve', async () => {
+  const runs = []
+  const gates = []
+  const q = util.serialQueue(
+    async (t) => { runs.push(Object.assign({}, t)); await new Promise((r) => gates.push(r)) },
+    (a, b) => { a.force = a.force || b.force },
+  )
+  const p1 = q({ force: false })
+  await tick()
+  const p2 = q({ force: false })
+  const p3 = q({ force: true })
+  let p2Done = false
+  p2.then(() => { p2Done = true })
+  gates[0]()
+  await p1
+  await tick()
+  assert.equal(runs.length, 2)
+  assert.deepEqual(runs[1], { force: true }) // 合并后 force 升级，不会漏掉用户点的那次强制刷新
+  assert.equal(p2Done, false) // 补跑没结束前不能提前 settle，否则调用方会推旧值
+  gates[1]()
+  await Promise.all([p2, p3])
+  assert.equal(p2Done, true)
+})
+
+test('serialQueue 首轮失败不阻塞后续任务', async () => {
+  let n = 0
+  const q = util.serialQueue(async () => { n++; if (n === 1) throw new Error('boom') }, () => {})
+  await assert.rejects(q('first'), /boom/)
+  await q('second')
+  assert.equal(n, 2)
+})

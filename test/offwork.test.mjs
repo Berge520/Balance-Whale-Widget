@@ -159,6 +159,31 @@ test('说明行附加项：周末 / 发薪（含短月按月末截断）', () =>
   assert.match(O.display(at(11, 30, 10, 0), cfg({ paydayOn: true, paydayDay: 31 })).hint, /· 发薪 就是今天/)
 })
 
+test('12 / 24 小时制：clock 与 hint 的时钟部分跟随开关，配置里仍存 24h', () => {
+  // 默认 24 小时制（与旧行为一致）
+  const h24 = O.display(at(11, 4, 10, 0), cfg())
+  assert.equal(h24.clock, '18:00 下班')
+  assert.equal(h24.hint, '18:00 下班')
+  // 12 小时制：上午 / 下午 + 去掉前导 0
+  const h12 = O.display(at(11, 4, 10, 0), cfg({ clock12: true }))
+  assert.equal(h12.clock, '下午 6:00 下班')
+  assert.equal(O.display(at(11, 4, 8, 30), cfg({ clock12: true })).clock, '上午 9:00 上班')
+  assert.equal(O.display(at(11, 4, 18, 30), cfg({ clock12: true })).clock, '距上班 明天 上午 9:00')
+  assert.equal(O.display(at(11, 7, 12, 0), cfg({ clock12: true })).clock, '距上班 周一 上午 9:00')
+  // 跨日班「次日」前缀与 12h 组合
+  const night = cfg({ start: '22:00', end: '06:00', clock12: true })
+  assert.equal(O.display(at(11, 4, 23, 0), night).clock, '次日 上午 6:00 下班')
+  // 中午 / 午夜边界：12:00 是下午 12:00、00:05 是上午 12:05
+  assert.equal(O.fmtClock(0, 5, true), '上午 12:05')
+  assert.equal(O.fmtClock(12, 0, true), '下午 12:00')
+  assert.equal(O.fmtClock(12, 0, false), '12:00')
+  assert.equal(O.fmtHm('09:00', true), '上午 9:00')
+  // normCfg 同时吃短名（页面）与长名（配置），默认 24h
+  assert.equal(O.normCfg({ clock12: true }).clock12, true)
+  assert.equal(O.normCfg({ offworkClock12: true }).clock12, true)
+  assert.equal(O.normCfg({}).clock12, false)
+})
+
 test('关闭开关不渲染：页面侧有 offworkOn 守卫，默认配置为关闭', () => {
   const page = readFileSync(new URL('../public/floating-page.js', import.meta.url), 'utf8')
   const storeSrc = readFileSync(new URL('../public/preload/lib/store.js', import.meta.url), 'utf8')
@@ -168,7 +193,7 @@ test('关闭开关不渲染：页面侧有 offworkOn 守卫，默认配置为关
   // 所有展示路径都先过 offworkCanRender()（offworkOn 为 false 时恒假）
   assert.match(page, /function offworkCanRender\(\)/)
   // 自定义泡泡不再整体压掉倒计时：只有临时接管 / 翻到自定义页才隐藏（同队列共存，见 floating-bubble-queue.test.mjs）
-  assert.match(page, /return !!offworkOn && !bubbleTimerActive && !bubbleRemindActive && !bubblePreviewActive && !bubbleRandomActive &&/)
+  assert.match(page, /return !!offworkOn && !bubbleTimerActive && !bubbleRemindActive && !bubbleRandomActive &&/)
   assert.match(page, /\(!bubbleActive \|\| bubbleQueue\(\)\[bubbleIdx\] === OFFWORK_PAGE\)/)
   // tick 复用既有每秒巡检；计时在跑时它同时是计时圈的每秒刷新入口，不能只按 offworkOn 跳
   assert.match(page, /function bubbleTtlSweep\(\) \{[\s\S]*?if \(offworkOn \|\| timerRunning\) offworkStep\(\)/)
@@ -201,6 +226,43 @@ test('dayProgress：休息日 / 跨日班 / 非法时间返回 null', () => {
   assert.equal(O.dayProgress(at(11, 5, 2, 0), night), null)
   // 非法时间戳
   assert.equal(O.dayProgress(new Date('x'), cfg()), null)
+})
+
+// 「上班倒计时圈」：窗口 = 下一次上班当天 00:00 往前 24h 起，到上班时刻止；pct 从 1 降到 0。
+// 上班中（含跨日班）返回 null —— 那段时间圈归当日工时进度。
+test('beforeRing：只在假期最后一天 + 上班当天上班前给进度，从满到空', () => {
+  // 11-09 周一 09:00 上班：11-08 周日 00:00 整刚进窗口，满圈；窗口总长 33 小时
+  const sun0 = O.beforeRing(at(11, 8, 0, 0), cfg())
+  assert.equal(sun0.pct, 1)
+  assert.equal(sun0.remainMs, 33 * 3600 * 1000)
+  // 周日 18:00：剩 15 小时 → 15 / 33
+  const sun18 = O.beforeRing(at(11, 8, 18, 0), cfg())
+  assert.ok(Math.abs(sun18.pct - 15 / 33) < 1e-9)
+  // 周一 08:00：只剩 1 小时，越接近上班圈越空
+  const mon8 = O.beforeRing(at(11, 9, 8, 0), cfg())
+  assert.ok(Math.abs(mon8.pct - 1 / 33) < 1e-9)
+  // 窗口之前一律不亮：周六 23:00 / 周六白天 / 周五下班后（最近的「前一天」是周日）
+  assert.equal(O.beforeRing(at(11, 7, 23, 0), cfg()), null)
+  assert.equal(O.beforeRing(at(11, 7, 9, 0), cfg()), null)
+  assert.equal(O.beforeRing(at(11, 6, 20, 0), cfg()), null)
+  // 上班中 / 到点后：null（圈归当日工时进度）
+  assert.equal(O.beforeRing(at(11, 9, 9, 0), cfg()), null)
+  assert.equal(O.beforeRing(at(11, 9, 17, 0), cfg()), null)
+  // 下班后接着算下一次上班：周一 18:30 → 周二 09:00，窗口仍是周一 00:00 起
+  const mon1830 = O.beforeRing(at(11, 9, 18, 30), cfg())
+  assert.ok(Math.abs(mon1830.pct - 14.5 / 33) < 1e-9)
+  // 非法时间戳
+  assert.equal(O.beforeRing(new Date('x'), cfg()), null)
+})
+
+test('beforeRing：跨日班上班中不画（凌晨仍算昨天那一班）', () => {
+  const night = cfg({ start: '22:00', end: '06:00', days: [0, 1, 2, 3, 4, 5, 6] })
+  // 周二 02:00 仍在周一的夜班上 → null
+  assert.equal(O.beforeRing(at(11, 10, 2, 0), night), null)
+  // 周二 07:00 已下班 → 开始算当天 22:00 那一班（窗口从周一 00:00 起）
+  const t = O.beforeRing(at(11, 10, 7, 0), night)
+  assert.ok(t)
+  assert.ok(Math.abs(t.pct - 15 / 46) < 1e-9)
 })
 
 // 「今日已赚」= 时薪 × 今日已工作小时数；时间段判定必须与 dayProgress 同口径。

@@ -65,11 +65,13 @@ test('宿主：watchTick 每拍都先跑光标兜底，且不依赖「自动避�
 test('宿主：定时器启动只要求窗口活着（避让开关只决定跑不跑避让部分）', () => {
   const at = widget.indexOf('function syncTaskbarWatch()')
   assert.ok(at >= 0, '找不到 syncTaskbarWatch')
-  const block = widget.slice(at, at + 900)
-  assert.match(block, /const alive = winAlive\(\)/)
-  assert.match(block, /const on = readConfig\(\)\.avoidTaskbar !== false/)
+  const block = widget.slice(at, at + 1100)
+  assert.match(block, /alive = winAlive\(\)/)
+  assert.match(block, /on = c\.avoidTaskbar !== false/)
   assert.match(block, /watchTaskbarOn = on/)
-  assert.match(block, /if \(alive && !watchTimer\)/, '定时器不能再看避让开关')
+  assert.match(block, /if \(!alive\) return/, '定时器不能再看避让开关')
+  // 极简模式把这一拍从 250ms 降到 1s：仍要跑（穿透兜底不能停），只是降频
+  assert.match(block, /lite \? LITE_WATCH_MS : WATCH_MS/, '极简模式应降频而不是停表')
 })
 
 test('宿主：兜底只强制穿透、绝不下发「可交互」', () => {

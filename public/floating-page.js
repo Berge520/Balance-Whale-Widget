@@ -18,7 +18,7 @@
   function snapNum(s) {
     return Math.max(1, Math.min(SCALE_STEPS, scaleToNum(s)));
   }
-  var REFRESH_MS = 60000, CHANGE_MS = 900, ANIM_MS = 700, BUBBLE_MS = 5000;
+  var REFRESH_MS = 60000, LITE_REFRESH_MS = 20000, CHANGE_MS = 900, ANIM_MS = 700, BUBBLE_MS = 5000;
   // 出厂默认气泡停留时长（5s）。BUBBLE_MS 保留为「出厂常量」，运行期实际取值走 bubbleDwellMs，
   // 由设置页 cfg.bubbleDwell（3–60 整数）覆盖；所有「按默认口径收起」的引用点都改读它
   var bubbleDwellMs = BUBBLE_MS;
@@ -40,7 +40,9 @@
   // v1.7.x 起只留默认这一张随包（约 39KB），其余改为用户按需下载 ——
   // 下载回来的形象落进自定义画廊、走 data URL 推送（见 lib/skin-packs.js），不进本表：
   // 本表是**相对路径**表，读不到 userData 下的文件（见 lib/skins.js 文件头记的坑）。
-  // 用户导入的自定义形象仍是 PNG，同样走 data URL，与本表无关。
+  // 页面不可见（锁屏 / 最小化 / 显示桌面）时只落数据、不碰 DOM：刷新变慢但每次仍触发样式重算与重排，
+  // 用户又看不到；恢复可见时 visibilitychange 会补一次 refresh(false)，拿到的是最新值。
+  var pageHidden = function () { return document.visibilityState === 'hidden'; };
   var BUILTIN_SKINS = {
     DSniang1: './whale/DSniang1.webp',
   };
@@ -74,7 +76,7 @@
     onBubblePreview: function () {}, onTodo: function () {}, onTodoDue: function () {}, onFocusStats: function () {}, onFocusSession: function () {}, onCmd: function () {}, onCursor: function () {}, onForcePass: function () {},
     isDark: function () { return false; }, copyText: function () { return false; },
     ready: function () {}, refresh: function () {}, saveConfig: function () {},
-    saveTimer: function () {}, notifyTimerDone: function () {},
+    saveTimer: function () {}, timerState: function () {}, bubblePreviewReject: function () {}, notifyTimerDone: function () {},
     todoSend: function () {}, todoDueAck: function () {}, focusSession: function () {},
     dragBegin: function () {}, dragMove: function () {}, dragEnd: function () {}, setIgnoreMouse: function () {}, setInputFocus: function () {},
     probeCursor: function () {}, requestRandimg: function () {},
@@ -428,10 +430,7 @@
     refreshMenuSummaries();
   });
 
-  // 到点通知 / 提醒停留 / 气泡常驻 / 只显计时 / 留言 / 休息档：全是「设一次、长期生效」的配置，
-  // 菜单里不再各摆一份开关（两处入口两套回填，最容易出现「这边关了那边还开着」）。
-  // 页面保留本地副本（到点通知、气泡停留与「休息 N 分钟」按钮要用），由 applyConfig 回推；
-  // 想改去设置页「计时」卡，菜单底部留了一个直达入口。
+  // 到点通知 / 提醒停留 / 气泡常驻 / 只显计时 / 留言 / 休息档：全是「设一次、长期生效」的配置，菜单里不再各摆一份开关；页面保留本地副本，由 applyConfig 回推，想改去设置页。
 
   var volInput = document.createElement('input');
   volInput.type = 'range';
@@ -944,7 +943,7 @@
   todoAddInput.title = '添加待办，回车保存';
   todoAddInput.setAttribute('aria-label', '添加待办');
   // 同宿主 constants.js 的 TODO_TEXT_MAX（悬浮页拿不到宿主常量）：宿主也会按同一上限截断
-  todoAddInput.maxLength = 60;
+  todoAddInput.maxLength = 200;
   // 待办条数上限：由宿主随 init 下发（单一来源仍是 constants.js 的 TODO_MAX，页面不抄副本）。
   // 满额时宿主会**直接丢弃** add 且不回任何消息 —— 页面若不先拦一下，用户打完字按回车，
   // 输入框清空、清单里却没有这条，看起来就是「加了但没生效」。拦在前面给一句气泡，并保留输入内容
@@ -1518,11 +1517,6 @@
       try { whaleApi.openExternal(linkEl.dataset.url); } catch (err) { logErr('[whale][page] 打开链接失败', err && err.message); }
       return;
     }
-    // 设置页试播会话进行中：点挂件气泡翻下一条（末条再点收起），不与随机台词互相干扰
-    if (bubblePreviewActive) {
-      if (!previewSessionNext()) hideBubble();
-      return;
-    }
     // 按压气泡模型：气泡正显示队列某一页时，点气泡翻下一页（末页再点收起；停留时长由 bubbleNext 布防）
     if (bubbleActive) { if (!bubbleNext()) hideBubble(); return; }
     if (bubbleRandomActive || bubbleTimerActive) {
@@ -1569,14 +1563,14 @@
   var animDelayTimer = null, drag = null, shown = null, animId = null;
   var flashTimer = null; // 余额变动动效定时器（1.3s 后移除 flash 类名）
   var bubbleShown = false, bubbleTimer = null, bubbleRandomActive = false, bubbleRandomLines = null;
-  // 设置页「挂件气泡试播」会话 {steps, idx}：优先级低于计时/提醒，点挂件气泡才顺序翻条（点鲸鱼本体不抢）
-  var bubblePreviewActive = false, previewSession = null;
   // —— 按压气泡（v3 自定义泡泡模型）：设置页下发整份 bubble 配置，bubble.on 决定用哪份步骤 ——
   // 队列 = 步骤 + 倒计时页（开启时，排在最后），见 floating-pages.js；没有常规页 / 概览页。
   //   bubbleItems  —— 用户自定义的点击序列（bubble.on 开启时用）
   //   bubbleDefaultItems —— 宿主下发的出厂默认序列（bubble.on 关闭时用，与默认配置的渲染完全一致）
   //   bubbleIdx    —— 当前页在队列里的下标；bubbleActive = 当前内容来自队列（点击推进走 bubbleNext）
   var bubbleOn = false;
+  // 极简模式（低配机）：宿主强制关掉重功能，这里再停掉重定时器 / 素材预取 / 金额动画（见 syncLiteTimers）
+  var liteMode = false;
   // 金额遮蔽：为「旁边有人看屏幕」准备的一键隐私态。true 时所有金额类文本统一显示 ***，
   // 只影响显示层，state / 账本 / 复制按钮取到的仍是真实值（见 withRealAmounts）
   var hideAmounts = false;
@@ -1611,18 +1605,20 @@
   var OFFWORK_CORE = window.OffworkCore || null;
   var OFFWORK_DEFAULTS = (OFFWORK_CORE && OFFWORK_CORE.DEFAULTS) || {
     start: '09:00', end: '18:00', days: [1, 2, 3, 4, 5],
-    showSec: true, weekendOn: false, paydayOn: false, paydayDay: 10,
+    showSec: true, beforeRing: false, weekendOn: false, paydayOn: false, paydayDay: 10,
   };
   var offworkOn = false;
   var offworkStart = OFFWORK_DEFAULTS.start;
   var offworkEnd = OFFWORK_DEFAULTS.end;
   var offworkDays = OFFWORK_DEFAULTS.days.slice();
   var offworkShowSec = OFFWORK_DEFAULTS.showSec;
-  // 下班倒计时的外圈工时进度环（设置页「下班倒计时 → 显示进度圈」可关）。
-  // 关掉后圈只归计时，倒计时改由进度条表示（见 updateOffworkProgress）
+  // 倒计时页时钟用 12 小时制（默认 24h）：只影响文案，配置里始终存 'HH:MM'
+  var offworkClock12 = false;
+  // 外圈工时进度环：可关。关掉后圈只归计时，倒计时改由细进度条表示（见 updateOffworkProgress）
   var offworkRing = OFFWORK_DEFAULTS.ring !== false;
-  // 外圈画法（只影响两种用途共用的那一圈，不影响进度口径）：
-  //   ringWidth 细 / 标准 / 粗；ringFollowTheme = 圈色是否随气泡主题明暗换一档
+  // 上班前改画「上班倒计时圈」（默认关）：关掉时上班前一律不画圈，见 OffworkCore.beforeRing
+  var offworkBeforeRing = OFFWORK_DEFAULTS.beforeRing === true;
+  // 外圈画法：ringWidth 细 / 标准 / 粗；ringFollowTheme = 圈色是否随气泡主题明暗换一档
   var ringWidth = 'normal';
   var ringFollowTheme = true;
   var offworkWeekendOn = OFFWORK_DEFAULTS.weekendOn;
@@ -1840,12 +1836,12 @@
     bubbleTimerActive = false; bubbleActive = false; // 提醒压过整条队列：点击交给提醒自己的分支，不再翻页
     bubbleRemindActive = true;
     bubbleRemindLines = lines;
-    bubblePreviewActive = false; // 提醒优先级高于试播：接管后整段作废
-    previewSession = null; bubblePreviewItems = null;
+    bubblePreviewItems = null;
     restoreBubbleLines();
     applyBubbleLines(lines);
     bubbleBox.classList.add('dshwv-bubble-open');
     setRemindAutoHide(keepTimerBubble);
+    pushTimerState(); // 占用态 = remind：此时点试播会就地重播（提醒让路）
     return true;
   }
   // 穿透开关切换的一次性说明气泡（穿透只影响输入、不影响绘制，气泡照常可见）。
@@ -1871,7 +1867,6 @@
   var menuBtnEnabled = true; // 挂件右上角菜单按钮开关（设置页可关）
   var lowAlertOn = true, lowAlertAmount = 10; // 低余额预警（余额低于阈值时数字变红）
   var budgetOn = false, budgetAmount = 0; // 今日预算：用量超过预算额时提醒（0 = 未设置）
-  var tapAdvance = false; // 点挂件本体是否也推进依次播放（默认关；见 endDrag 的 wasClick 分支）
   // 计时中「双击鲸鱼看一眼余额」的连击判定（见 endDrag / showBalancePeek）。
   // 取 500ms = Windows 默认双击间隔：取 320ms 时手慢一点（350~450ms）就会被当成两次单击，
   // 用户只看到「双击没反应」，而且没有任何提示能告诉他差在哪
@@ -2028,8 +2023,7 @@
   // 首帧后空闲预取：在字节预算内把本地尽量填满（预算装不下下一张才停，SHARED_PREFETCH 是下限）。
   // 没这一步的话「打开挂件后第一次按压」大概率没图（要一张、回一张十几毫秒，那一泡早就收起来了）。
   // 预取的是**随机**几张而不是「清单前几张」：前几张永远是先下载的那几张，用户会以为随机池坏了。
-  // 为什么按预算而不是固定 4 张：池子可能有 36 张，只留 4 张的话 randimg 永远在那几个角色里打转 ——
-  // 「抽到不同的共享角色」正是这个模块的看点。预算封顶 ≈10 张，仍然是整池的四分之一不到。
+  // 按预算而不是固定 4 张：整池可能有 36 张，只留 4 张会让随机永远在那几个角色里打转 ——「抽到不同的共享角色」正是这模块的看点，预算封顶约 10 张。
   var sharedPrefetchTimer = null;
   function prefetchSharedImgs() {
     if (sharedPrefetchTimer) { clearTimeout(sharedPrefetchTimer); sharedPrefetchTimer = null; }
@@ -2061,6 +2055,7 @@
   // 收到清单（首推 / 设置页下载或删除后重推）：本体缓存里已经不在池中的那几张当场丢掉，
   // 删一张共享角色不该在挂件里留 1.5MB 尸体。死链标记一并清掉 —— 重新下载过的图要能再试。
   function applySharedPool(data) {
+    if (liteMode) return; // 极简：宿主不推清单、气泡也关着，整池登记 / 预取都没有意义
     var list = toList(data), next = [];
     for (var i = 0; i < list.length; i++) {
       var e = list[i];
@@ -2078,7 +2073,7 @@
     sharedDead = {};
     sharedPending = {};
     rebuildSharedReady();
-    prefetchSharedImgs();
+    if (!liteMode) prefetchSharedImgs();
   }
   // —— 按压气泡模块取值（渲染器 modText / modImageSrc 回调）——
   // 模板占位符与旧台词同一套（renderLinePlaceholders）；另加四个上游专属 token：
@@ -2254,13 +2249,13 @@
         bubbleBox.classList.add('dshwv-bubble-open');
       }
       bubbleArm(DRAG_QUOTE_MS, hideBubble);
+      pushTimerState(); // 占用态 = drag：拖拽台词也是临时接管，同样会让试播看不到
       return;
     }
     var lines = singleCenter('A', pickOne(DRAG_LINES), '', true);
     bubbleActive = false; bubbleRandomActive = true; // 临时接管：按随机台词口径，点气泡收起
     bubbleRandomLines = lines;
-    bubblePreviewActive = false; // 拖拽台词接管内容，试播会话整段作废
-    previewSession = null; bubblePreviewItems = null;
+    bubblePreviewItems = null;
     if (bubbleSwapTimer) { clearTimeout(bubbleSwapTimer); bubbleSwapTimer = null; }
     if (bubbleTimer) { clearTimeout(bubbleTimer); bubbleTimer = null; }
     renderer.cancelGifFade();
@@ -2275,6 +2270,7 @@
     }
     // 拖拽台词比随机台词多停 2 秒：玩拖拽是主动逗鱼，收太快扫兴（随机台词 5s 是被动阅读节奏）
     bubbleArm(DRAG_QUOTE_MS, hideBubble);
+    pushTimerState(); // 同上：占用态 = drag
   }
   // 提醒文案模板：内置默认值（与宿主 store.js 的 ALERTS_DEFAULT 保持一致，浮动页没有 require 读不到宿主常量）。
   // 四类提醒（低余额 / 今日预算 / 峰谷切换 / 鼠标穿透）共用这一份，气泡与系统通知取同一套文案。
@@ -2543,36 +2539,6 @@
     var picked = lines[idx];
     return typeof picked === 'string' ? picked : (picked && picked.t) || '';
   }
-  // 试播会话推进：展示 steps[idx+1]，重挂自动收起；末条返回 false 由调用方收起气泡。
-  // 该屏带停留秒数（step.dwell）时另布自动翻页定时器——到点没被点就走下一屏（参考外部
-  // 「泡泡队列」交互：每泡可设停留时长，无人点击也能自己推进），点击翻页会清掉它重来
-  function previewSessionNext() {
-    if (!previewSession) return false;
-    if (previewSession.idx + 1 >= previewSession.steps.length) return false;
-    previewSession.idx += 1;
-    var step = previewSession.steps[previewSession.idx];
-    swapBubbleContent(function () { applyBubbleLines(step); });
-    previewArmDwell(step);
-    bubbleArmFor(step && step.dwell, hideBubble);
-    return true;
-  }
-  // 试播会话的停留翻页定时器：一屏一个，到点推进；会话结束/被点击重布时清掉
-  var previewDwellTimer = null;
-  function previewArmDwell(step) {
-    if (previewDwellTimer) { clearTimeout(previewDwellTimer); previewDwellTimer = null; }
-    if (!previewSession || !step) return;
-    var d = Number(step && step.dwell);
-    if (!isFinite(d) || d < 1 || d > 120) return; // 没配停留秒数：维持纯点击翻页
-    previewDwellTimer = setTimeout(function () {
-      previewDwellTimer = null;
-      if (!bubblePreviewActive || !previewSession) return;
-      if (!previewSessionNext()) hideBubble(); // 末屏到点也自动收，与点击语义一致
-    }, Math.round(d * 1000));
-  }
-  function previewDwellClear() {
-    if (previewDwellTimer) { clearTimeout(previewDwellTimer); previewDwellTimer = null; }
-  }
-
   // —— 按压气泡（v3 自定义泡泡模型）——
   // 挂件常规气泡内容的产出路径：bubble.on 开启时由这里产出。
   // 每一步（item）是一个「泡」：单选 {kind:'custom', modules} 或并列 {kind:'choice', options:[{w,item}]}；
@@ -2606,8 +2572,10 @@
       var real = [];
       for (var i = 0; i < opts.length; i++) { if (!exclude || exclude.indexOf(i) < 0) real.push(i); }
       if (!real.length) return null;
-      // 在「未试过」的候选里按权重抽：把候选下标映射成临时数组交给 bubblePickOptionIdx
-      var pick = bubblePickOptionIdx(real.map(function (k) { return { w: opts[k].w, item: opts[k].item }; }), -1);
+      // 在「未试过」的候选里按权重抽：把候选下标映射成临时数组交给 bubblePickOptionIdx，
+      // 避重下标也要跟着换算（bubbleLastOptionIdx 是原下标，real 里的位置才是临时数组下标）
+      var avoid = real.indexOf(bubbleLastOptionIdx);
+      var pick = bubblePickOptionIdx(real.map(function (k) { return { w: opts[k].w, item: opts[k].item }; }), avoid);
       var idx = pick >= 0 ? real[pick] : real[0];
       bubbleLastOptionIdx = idx;
       var opt = opts[idx];
@@ -2643,36 +2611,42 @@
     bubbleArm(PAGES.isCustom(step) ? bubbleModelDwellMs : bubbleDwellMs, hideBubble); // 停留时长按目标页口径
     return true;
   }
-  // 设置页「按压气泡试播」：把当前编辑的整份 items 发来挂成会话，点挂件气泡顺序翻条，
-  // 末条再点收起；停留时长走 bubble.dwell（无人点击也能自动推进）
+  // 设置页「按压气泡试播」的拒绝回执：本页放不出时把原因回给宿主，
+  // 免得上游只能回「已发送」而用户眼前什么都没发生（静默丢弃是这类 bug 的老根子）
+  function bubblePreviewReject(msg) {
+    try { whaleApi.bubblePreviewReject(msg); } catch (e) { logErr('试播拒绝回执失败', e && e.message); }
+  }
+  // 设置页「按压气泡试播」：把当前编辑的整份 items 临时顶替队列弹一屏，点气泡按
+  // bubbleNext 翻下一条（末条再点收起）；停留时长走 bubbleModelDwellMs，到点只收起、不自动翻页
   function showBubblePreviewBubble(payload) {
-    if (!bubbleOn || timerActive()) return;
+    if (!bubbleOn) { bubblePreviewReject('按压气泡总开关已关闭，先在设置页打开再试播'); return; }
+    if (timerActive()) { bubblePreviewReject('正在计时 / 刚到点，先停掉计时再试播'); return; }
     var data = payload && typeof payload === 'object' ? payload : {};
     var items = Array.isArray(data.items) ? data.items : [];
     if (!items.length) return;
+    // 试播期间本页的拒绝（计时气泡 / 提醒 / 气泡收起 / 总开关关）都经 bubblePreviewReject 回执，
+    // 否则上游只能回「已发送」，用户点了眼前什么都没发生 —— 这正是老 bug 的形态。
+    // 提醒先让路：它是被动通知，用户主动点试播的意图更强（到点气泡 / 计时里仍有休息按钮，不让）
+    if (bubbleTimerActive) { bubblePreviewReject('计时气泡正显示着，先关掉再到回「按压气泡」试播'); return; }
+    if (bubbleRemindActive) { bubbleRemindLines = null; bubbleRemindActive = false; clearTimeout(bubbleTimer); bubbleTimer = null; }
+    if (!bubbleBox.classList.contains('dshwv-bubble-open')) { bubblePreviewReject('气泡当前是收起的，点一下小鲸鱼打开气泡再试播'); return; }
     if (bubbleTimer) { clearTimeout(bubbleTimer); bubbleTimer = null; }
     renderer.cancelGifFade();
+    // 只设标志、不先推状态：占用态以「画面真的切过去」为准，否则换内容失败会留下假的 occupy
     bubbleActive = true;
     bubbleRandomActive = false;
     bubbleRandomLines = null;
-    bubbleRemindActive = false;
-    bubbleRemindLines = null;
     bubbleTimerActive = false;
-    bubblePreviewActive = false;
-    previewSession = null;
     bubbleLastOptionIdx = -1;
     // 试播只临时顶替队列，不写 bubbleItems / bubbleIdx（那是正式队列的依据，会被翻错页）
     bubblePreviewItems = items.slice();
     bubbleIdx = 0;
     var first = items[0];
-    if (bubbleShown) {
-      swapBubbleContent(function () { bubbleRenderStep(first); });
-    } else {
-      bubbleShown = true;
-      restoreBubbleLines();
+    swapBubbleContent(function () {
       bubbleRenderStep(first);
-      bubbleBox.classList.add('dshwv-bubble-open');
-    }
+      // 占用态以「画面真的切过去」为准：提前推会让换内容失败时留下假的 occupy
+      pushTimerState(); // 队列已换成试播内容：占用态变为 preview，宿主下次点试播走「就地重播」
+    });
     bubbleArm(bubbleModelDwellMs, hideBubble);
   }
 
@@ -3193,14 +3167,12 @@
     // 菜单开着时同步读数行（关着就不写 DOM，打开那一刻由 toggleMenu 补一次）
     if (menuOpen) updateTimerStatus();
   }
-  // 环形进度条的绘制与计时进度计算收在独立小文件（floating-rings.js），免得这两段
-  // 继续撑大本文件的行数棘轮；这里只留两种用途的归属判定与秒级调度
+  // 环形进度条的绘制与计时进度计算收在 floating-rings.js（免得继续撑大本文件的行数棘轮），这里只留归属判定与秒级调度
   var WHALE_RINGS = window.WhaleRings;
   // 粗细档位写在 svg 的 CSS 变量上，与画不画无关：圈收起时也先写好，亮起那一刻不会先弹一帧旧粗细
   function syncRingWidth() { WHALE_RINGS.setWidth(ringSvg, ringWidth); }
   function setRing(on, color, pct, hot) { syncRingWidth(); WHALE_RINGS.setRing(ringSvg, ringFill, RING_CIRCUM, on, color, pct, hot); }
-  // —— 外圈样式临时预览：设置页改「粗细 / 圈色跟随主题」时圈平时收着、改了看不见，
-  // 收到 ring-preview 亮几秒再收起；计时 / 倒计时在画圈时以它们为准（见 updateTimerRing）
+  // —— 外圈样式临时预览：设置页改「粗细 / 圈色跟随主题」时圈平时收着、改了看不见，收到 ring-preview 亮几秒再收起（有计时 / 倒计时在画圈时以它们为准）
   var ringPreviewState = null;
   function ringPreviewEnd() {
     if (!ringPreviewState) return;
@@ -3237,24 +3209,22 @@
     }, ringTheme());
     setRing(true, f.color, f.pct, f.hot);
   }
-  // 下班倒计时接管圈的条件：倒计时开着且该渲染它，同时没有在跑的计时（计时在进行/暂停时圈归计时）。
-  // 「时间到」展示态不占圈 —— 计时已结束，圈让给下班倒计时，到点提醒只占气泡。
-  // 用户在设置页关掉「显示进度圈」时整个不接管：圈只给计时用，进度改由细进度条表示
+  // 下班倒计时接管圈的条件：倒计时开着且该渲染它，同时没有在跑的计时（计时进行/暂停时圈归计时）；「时间到」展示态不占圈；用户关掉「显示进度圈」时整个不接管，圈只给计时用
   function offworkOwnsRing() {
     return offworkRing && !!OFFWORK_CORE && offworkCanRender() && !timerRunning && !timerPaused;
   }
-  // 下班倒计时的圈：剩余比例 = 1 − 当日工时进度（同计时倒计时的「从满到空」语义），
-  // 配色随剩余工时由蓝转琥珀，最后 30 分钟橙红并呼吸（见 rings.workColor）；
-  // 进度拿不到（跨日班 / 非工作日 / 休息日）就收起圈，不画一个错误的环
+  // 下班倒计时的圈：上班中画「当日工时剩余」，其余时段画「离上班还剩多少」（须开上班倒计时圈开关）
   function updateOffworkRing() {
     // 圈被用户关掉时这里什么都不画；工时进度改由倒计时页里的细进度条表示（见 updateOffworkProgress）
     if (!offworkOwnsRing()) { setRing(false); return; }
     if (typeof OFFWORK_CORE.dayProgress !== 'function') { setRing(false); return; }
     var p = OFFWORK_CORE.dayProgress(Date.now(), offworkCfgObj());
-    // 已下班（phase 'after'，进度恒 100%）：填充画到 0 但灰色轨道还在，看着就是圈没消失，整只圈收起
-    if (!p || p.phase === 'after') { setRing(false); return; }
     var ov = offworkState();
-    var f = WHALE_RINGS.workFrame({ s: p, near: !!(ov && ov.near) }, ringTheme());
+    // 上班中（含跨日班）不画上班倒计时；其余时段开关开着且进了窗口才取它，窗口外（含休息日）为 null
+    var b = offworkBeforeRing && typeof OFFWORK_CORE.beforeRing === 'function' && (!p || p.phase !== 'work')
+      ? OFFWORK_CORE.beforeRing(Date.now(), offworkCfgObj()) : null;
+    var f = WHALE_RINGS.offworkFrame({ p: p, b: b, near: !!(ov && ov.near) }, ringTheme());
+    if (!f) { setRing(false); return; }
     setRing(true, f.color, f.pct, f.hot);
   }
   function startTimerTick() {
@@ -3336,6 +3306,7 @@
   }
   // 重建挂件后恢复计时（仅在「计时保存」开启时宿主才会回推 timer）
   function restoreTimer(t) {
+    if (liteMode) return; // 极简模式不恢复计时（功能已关，恢复出来只会白跑一个每秒定时器）
     if (!t || !timerPersistOn) return;
     if (t.mode !== 'up' && t.mode !== 'down' && t.mode !== 'at') return;
     timerMode = t.mode;
@@ -3733,6 +3704,24 @@
     if (pendingTimerDiscard) updateTimerConfirmText();
     syncTimerQuick();
   }
+  // 把计时运行态 + 气泡占用者回推宿主（仅内存）：关掉「计时保存」后计时只在页面内存里，宿主读不到，
+  // 设置页试播会被本页 timerActive() 静默丢弃；提醒 / 计时 / 拖拽又会把试播队列整段作废。
+  // 所有改这两类状态的入口都直接调本函数（改气泡外形的地方不一定经过 syncTimerMenu），
+  // 按「三元组 + 占用者」签名去重，只有真的变了才发，不会随每秒 tick 刷屏。
+  var lastTimerSig = null;
+  function bubbleOccupy() {
+    if (bubbleRemindActive) return 'remind';
+    if (bubbleTimerActive) return 'timer';
+    if (bubblePreviewItems) return 'preview';
+    if (bubbleRandomActive) return 'drag';
+    return '';
+  }
+  function pushTimerState() {
+    var sig = (timerRunning ? 'r' : '') + (timerPaused ? 'p' : '') + (timerFinished ? 'f' : '') + '|' + bubbleOccupy();
+    if (sig === lastTimerSig) return;
+    lastTimerSig = sig;
+    try { whaleApi.timerState({ running: timerRunning, paused: timerPaused, finished: timerFinished, occupy: bubbleOccupy() }); } catch (e) { logErr('回推计时状态失败', e && e.message); }
+  }
   function syncTimerMenu() {
     // 计时中收到的「默认时长」变更：回到空闲再落到目标输入框（理由见 applyConfig 的 timerSec 分支）
     if (pendingTimerSec !== null && !timerRunning && !timerPaused) {
@@ -3766,6 +3755,7 @@
     updateTimerActions();
     // 「双击看余额」提示只在「只显计时开着 + 计时中/暂停」时出现（见 rowTimerPeekHint）
     syncTimerPeekHint();
+    pushTimerState();
   }
 
   // —— 放弃本轮的内联确认 ——
@@ -4026,14 +4016,14 @@
     bubbleRandomActive = false;
     bubbleRemindActive = false;
     bubbleRemindLines = null;
-    bubblePreviewActive = false; // 点鲸鱼本体 = 常规内容接管，试播会话整段作废
-    previewSession = null; bubblePreviewItems = null;
+    bubblePreviewItems = null; // 点鲸鱼本体 = 常规内容接管，试播队列作废
     var q = bubbleQueue(); // 队列 = 倒计时页（开启时）+ 本队列步骤；收起后重开回到第一页
     if (!bubbleActive || bubbleIdx >= q.length) { bubbleIdx = 0; bubbleLastOptionIdx = -1; } // 已在放某一页则保留当前页
     bubbleActive = q.length > 0;
     restoreBubbleLines(); // render() 已按当前页画好：倒计时页走常规三行，自定义步骤走模块结构
     bubbleBox.classList.add('dshwv-bubble-open');
     bubbleArm(PAGES.isCustom(q[bubbleIdx]) ? bubbleModelDwellMs : bubbleDwellMs, onExpire || hideBubble);
+    pushTimerState(); // 常规内容接管：占用态清空（试播队列已作废）
   }
   // 计时中双击鲸鱼：临时看一眼余额，停留 bubbleDwell 秒后自己切回计时气泡。
   // 「计时中只显示计时」开着时（默认），单击永远只给计时气泡 —— 这个手势是不改设置也能看余额的入口
@@ -4069,8 +4059,7 @@
     bubbleRemindActive = false;
     bubbleRemindLines = null;
     bubbleTimerActive = true; bubbleActive = false; // 计时压过整条队列：点击交给计时气泡自己的分支
-    bubblePreviewActive = false; // 计时优先级最高：接管后试播会话整段作废
-    previewSession = null; bubblePreviewItems = null;
+    bubblePreviewItems = null; // 计时优先级最高：接管后试播队列作废
     restoreBubbleLines();
     applyBubbleLines(timerLines());
     timerClockText = timerFinished ? '' : fmtClock(timerRemainMs());
@@ -4078,6 +4067,7 @@
     updateTimerActions(); // 到点后把「休息 / 再来一轮 / 知道了」摆到气泡下缘
     if (autoHideMs) bubbleArm(autoHideMs, thenNormal ? timerPeekDone : hideBubble);
     else bubbleDisarm();
+    pushTimerState(); // 占用态 = timer：到点气泡里的休息按钮不能被试播冒失顶掉
   }
   // 峰/谷时段切换提醒：独立于随机台词，内容多一行时段表
   function showPeakRemind(isPeak) {
@@ -4099,9 +4089,8 @@
     bubbleRemindLines = null;
     bubbleTimerActive = false;
     timerClockText = '';
-    // 试播会话与气泡同生共死：自动收起 / 手动点收都整段作废
-    bubblePreviewActive = false; previewSession = null; bubblePreviewItems = null;
-    previewDwellClear();
+    // 试播队列与气泡同生共死：自动收起 / 手动点收都整段作废
+    bubblePreviewItems = null;
     // 按压气泡模型与气泡同生共死：收起即退出该模型的显示态（下次点开重新从第 1 泡起）
     bubbleActive = false;
     // 「时间到」提示收起后回到普通状态（计时已结束，模式保留便于重新开始）；
@@ -4113,6 +4102,7 @@
     bubbleBox.classList.remove('dshwv-bubble-open');
     // gif 靠 CSS opacity 淡出；display:none 会跳过过渡，等淡出完成再隐藏
     renderer.fadeOutGif(240);
+    pushTimerState(); // 收起 = 占用态清空，设置页的试播按钮随之解除置灰
   }
 
   // —— 气泡 TTL 补收（参考 DSH 网页版同类方案）——
@@ -4125,14 +4115,6 @@
     bubbleTtlDeadline = Date.now() + ttlMs;
     bubbleTtlAction = onExpire;
     bubbleTimer = setTimeout(function () { bubbleTimer = null; onExpire(); }, ttlMs);
-  }
-  // 行级停留秒数（r.d 秒）→ TTL：与默认停留同一布防入口，只是时长按行覆盖。
-  // dwell 非法（0/负数/超大/非数值）时回全局默认停留（bubbleDwellMs），d 上限 120s 由宿主 normRow 把关，这里只兜底
-  function bubbleArmFor(dwellSec, onExpire) {
-    var ms = bubbleDwellMs;
-    var d = Number(dwellSec);
-    if (isFinite(d) && d >= 1 && d <= 120) ms = Math.round(d * 1000);
-    bubbleArm(ms, onExpire);
   }
   // 常驻 / 内容切换等场景：只清定时器不动气泡
   function bubbleDisarm() {
@@ -4155,13 +4137,12 @@
   document.addEventListener('visibilitychange', function () { if (!document.hidden) bubbleTtlSweep(); });
   window.addEventListener('focus', bubbleTtlSweep);
   window.addEventListener('pageshow', bubbleTtlSweep);
-  setInterval(bubbleTtlSweep, 1000);
 
   // —— 数字渲染 / 滚动动画 ——
   function animateAmount(from, to, currency, duration) {
     if (animId) cancelAnimationFrame(animId);
     if (from === null || !isFinite(from)) from = to;
-    if (from === to) { shown = to; amountEl.textContent = fmt(to, currency); return; }
+    if (liteMode || from === to) { shown = to; amountEl.textContent = fmt(to, currency); return; }
     var startTime = null;
     function step(ts) {
       if (startTime === null) startTime = ts;
@@ -4264,7 +4245,7 @@
     return {
       start: offworkStart, end: offworkEnd, days: offworkDays,
       showSec: offworkShowSec, ring: offworkRing, weekendOn: offworkWeekendOn,
-      paydayOn: offworkPaydayOn, paydayDay: offworkPaydayDay,
+      paydayOn: offworkPaydayOn, paydayDay: offworkPaydayDay, clock12: offworkClock12,
     };
   }
   function offworkState() {
@@ -4284,7 +4265,7 @@
   }
   // 只有停在倒计时页才由它接管标题行、给说明行追加附加项；自定义步骤以及临时接管时全部隐藏
   function offworkCanRender() {
-    return !!offworkOn && !bubbleTimerActive && !bubbleRemindActive && !bubblePreviewActive && !bubbleRandomActive &&
+    return !!offworkOn && !bubbleTimerActive && !bubbleRemindActive && !bubbleRandomActive &&
       (!bubbleActive || bubbleQueue()[bubbleIdx] === OFFWORK_PAGE);
   }
   // 刷新「今日已过」细进度：只在倒计时可渲染时显示（细条不占文字高度，故不参与三行测高；口径见 offwork.dayProgress）。
@@ -4339,10 +4320,12 @@
     var ov = offworkState();
     if (!ov) { applyOffworkNear(null); return; }
     applyOffworkNear(ov.near);
-    // 首行统一问 defaultLabelText；说明行只有附加项（周末 / 发薪 / 今日已赚）
+    // 首行统一问 defaultLabelText；说明行 = 目标时刻（上班 / 下班 / 距上班）+ 附加项
     var title = defaultLabelText();
-    // key 与实际渲染同一套拼法（底稿空串 + 「，」），余额显隐也算进去：切页 / 接管后翻回来必须重新复核
-    var hintText = baseHintText === null ? '' : offworkHintParts(ov).join('，');
+    // key 与实际渲染同一套拼法（目标时刻底稿 + 「，」），余额显隐也算进去：切页 / 接管后翻回来必须重新复核
+    var base = (ov && ov.clock) || '';
+    var parts = offworkHintParts(ov);
+    var hintText = baseHintText === null ? '' : (parts.length ? (base ? base + '，' : '') + parts.join('，') : base);
     var hideAmt = offworkHidesAmount();
     var key = title + '|' + hintText + '|' + (ov.near || '') + '|' + (hideAmt ? 1 : 0);
     if (!force && key === offworkLastKey) return;
@@ -4351,7 +4334,7 @@
     // 复位字号：缩放累积进 dataset.k（只缩不放），秒数进位会越缩越小
     resetBubbleFont();
     // 说明行直写、不走 setHint 的淡入淡出：按秒刷新，每秒淡一次会一直闪
-    if (hintText) fitOffworkHint('', ov);
+    if (hintText) fitOffworkHint(base, ov);
     var amtDisplay = hideAmt ? 'none' : ''; // 余额行同进同退
     if (amountEl.style.display !== amtDisplay) amountEl.style.display = amtDisplay;
     fitBubbleText();
@@ -4411,6 +4394,14 @@
     if (cfg.offworkRing !== undefined) {
       var rg = cfg.offworkRing !== false;
       if (rg !== offworkRing) { offworkRing = rg; changed = true; }
+    }
+    if (cfg.offworkBeforeRing !== undefined) {
+      var br = cfg.offworkBeforeRing === true;
+      if (br !== offworkBeforeRing) { offworkBeforeRing = br; changed = true; }
+    }
+    if (cfg.offworkClock12 !== undefined) {
+      var c12 = cfg.offworkClock12 === true;
+      if (c12 !== offworkClock12) { offworkClock12 = c12; changed = true; }
     }
     if (cfg.ringWidth !== undefined) {
       var rw = cfg.ringWidth === 'thin' || cfg.ringWidth === 'thick' ? cfg.ringWidth : 'normal';
@@ -4478,9 +4469,6 @@
       timerClockText = timerFinished ? '' : fmtClock(timerRemainMs());
     } else if (bubbleRemindActive && bubbleRemindLines) {
       applyBubbleLines(bubbleRemindLines);
-    } else if (bubblePreviewActive && previewSession) {
-      // 试播会话兜底：render() 被余额刷新等高频路径触发时保持会话当前步内容
-      applyBubbleLines(previewSession.steps[previewSession.idx]);
     } else if (PAGES.isCustom(curPage)) {
       // 自定义步骤兜底：余额刷新 / 配置推送会把模型内容顶回常规三行；只在被顶掉时重画
       if (modsBox.style.display === 'none') bubbleRenderStep(curPage);
@@ -4494,7 +4482,7 @@
       labelEl.textContent = defaultLabelText();
       // 倒计时页不显示「今日已用」与余额：底稿换空串（baseHintText 仍保留「这页有说明行」的语义）
       var ovHint = baseHintText !== null && offworkCanRender() ? offworkState() : null;
-      setHint(ovHint ? fitOffworkHint('', ovHint) : hint);
+      setHint(ovHint ? fitOffworkHint((ovHint && ovHint.clock) || '', ovHint) : hint);
       // 余额行同理：只藏、不碰 textContent（计时与别的页靠它写大字）
       amountEl.style.display = offworkHidesAmount() ? 'none' : '';
       // 报时/余额文案过长时同样等比缩小，避免超出气泡（与计时/随机台词走同一套适配）
@@ -4536,8 +4524,10 @@
     if (manual || state.balance === null) { state.status = 'loading'; render(); }
     if (manual) setRefreshing(true);
     whaleApi.refresh(manual);
-    // 主显示不是内置 DeepSeek 时另外刷该模型：force 让它与 DeepSeek 同频（60s 一次）
-    if (mainModelId !== 'deepseek') whaleApi.refreshModels([mainModelId], true);
+    // 主显示不是内置 DeepSeek 时另外刷该模型：force 让它与 DeepSeek 同频（60s 一次）。
+    // 极简模式不刷：切模型后那次手动刷新已经带出了数字，后续轮询只走 DeepSeek 一路，
+    // 少一条网络与一条 IPC（极简下不打开菜单，也就没处切模型）
+    if (!liteMode && mainModelId !== 'deepseek') whaleApi.refreshModels([mainModelId], true);
   }
   function handleBalance(data, manual) {
     // 主显示不是内置 DeepSeek 时，DeepSeek 的余额变动、峰谷/预算/低余额提醒都不该出现：
@@ -4615,9 +4605,9 @@
         }
         if (!manual && !firstBalance) {
           // 自动刷新发现余额变动：气泡弹出，0.3s 后数字滚动
-          // 峰谷提醒优先，避免被余额气泡覆盖；用户正在看随机/拖拽/试播台词时也不顶掉
+          // 峰谷提醒优先，避免被余额气泡覆盖；用户正在看随机 / 拖拽台词时也不顶掉
           // （那是显式交互，余额变动不紧急，点一下鲸鱼随时能看），数字滚动照常进行
-          if (!bubbleRemindActive && !bubbleRandomActive && !bubblePreviewActive) showBubble();
+          if (!bubbleRemindActive && !bubbleRandomActive) showBubble();
           state.status = 'changing';
           if (animDelayTimer) clearTimeout(animDelayTimer);
           animDelayTimer = setTimeout(function () {
@@ -4825,7 +4815,7 @@
     timeToggle.checked = timeBubbleOn;
     saveCfg({ timeBubbleOn: timeBubbleOn });
     // 报时来回切会改首行（倒计时页归属也随之变化），必须整体重排而不是只换首行
-    if (bubbleShown && !bubbleRandomActive && !bubblePreviewActive) render();
+    if (bubbleShown && !bubbleRandomActive) render();
   }
   function setPeakRemindOn(v) {
     peakRemindOn = !!v;
@@ -4930,6 +4920,7 @@
       peakMode = (cfg.peakMode === 'liangwen' || cfg.peakMode === 'qiangqiang') ? cfg.peakMode : 'default';
       peakSelect.value = peakMode;
     }
+    if (typeof cfg.lite === 'boolean') { liteMode = cfg.lite === true; menuBox.classList.toggle('dshwv-lite', liteMode); if (liteMode && (timerRunning || timerPaused || timerFinished)) resetTimer('off'); syncLiteTimers(); } // 立即停计时 + 停重定时器
     if (typeof cfg.bubbleOn === 'boolean') {
       bubbleOn = cfg.bubbleOn;
       bubbleToggle.checked = bubbleOn;
@@ -4964,7 +4955,6 @@
       state.budgetOver = budgetOverAmount() !== null;
       if (!bubbleShown) render();
     }
-    if (typeof cfg.tapAdvance === 'boolean') tapAdvance = cfg.tapAdvance;
     // 全局默认气泡停留时长（秒）：3–60 整数才覆盖，其余（缺省/脏值）回落出厂 5s。
     // 宿主 normConfig 已把非法值摘键，这里只做运行期兜底
     if (typeof cfg.bubbleDwell === 'number' && isFinite(cfg.bubbleDwell)
@@ -4986,7 +4976,7 @@
       timeBubbleOn = cfg.timeBubbleOn;
       timeToggle.checked = timeBubbleOn;
       // 与倒计时共用首行 / 说明行：只在值真变时整体重排（不能只换首行）
-      if (bubbleShown && !bubbleRandomActive && !bubblePreviewActive) render();
+      if (bubbleShown && !bubbleRandomActive) render();
     }
     if (typeof cfg.peakRemindOn === 'boolean') {
       peakRemindOn = cfg.peakRemindOn;
@@ -5068,11 +5058,11 @@
     }
     // 挂件形象与气泡配色：值没变时 applySkin/applyTheme 内部自己短路，不必先比对
     if (typeof cfg.skin === 'string') {
-      // 认不出的值（老配置里的历史内置 id、或形象已从包里移出）不能直接落回默认形象：
-      // 那些图都在「自定义画廊」里，宿主 current 就指着它 —— 落回默认会让挂件先闪一下内置形象。
-      // 与宿主 store.normSkin 的「不打回默认」同口径，改用宿主推来的 current 那张。
-      // 注意只能回 'custom'（而不是 DEFAULT_SKIN）：否则 img.src 会先切到内置相对路径，
-      // 紧接着下面 customSkin 被赋值、onSkin 回调又换一次图，同样闪一下
+      // 认不出的值（老配置里的历史内置 id、共享角色 id 而本机还没下载、或形象已从包里移出）
+      // 不能直接落回默认形象：那些图都在「自定义画廊」里，宿主 current 就指着它 ——
+      // 落回默认会让挂件先闪一下内置形象。与宿主 store.normSkin 的「不打回默认」同口径，
+      // 改用宿主推来的 current 那张。本机确实没有这张图（换电脑后只同步了配置）时，
+      // 这里仍回默认（customSkin 为空），但 cfg.skin 原值保留在设置页，用户能在资源卡里补下
       skinId = (cfg.skin === 'custom' || BUILTIN_SKIN_IDS.indexOf(cfg.skin) >= 0) ? cfg.skin
         : (customSkin ? 'custom' : DEFAULT_SKIN);
       applySkin();
@@ -5368,7 +5358,7 @@
       positionMenu();
       menuBox.scrollTop = 0; // 小尺寸挂件上菜单可滚动：重开时回到顶部，否则停在上次滚到的位置
       // 模型列表懒加载：宿主侧有 5 分钟节流，反复开菜单不会一直打网络
-      whaleApi.refreshModels(null, false);
+      if (!liteMode) whaleApi.refreshModels(null, false);
       // 菜单里的数字不该是几分钟前的。余额侧有 25s 缓存 + 请求去重（见 preload/lib/api.js），
       // 这个补充很便宜；走的是与轮询同一条路径，所以不会切到 loading 态
       refresh(false);
@@ -5860,13 +5850,10 @@
     if (wasClick) {
       // 点挂件本体推进（tapAdvance，默认关）：气泡已在队列某一页（倒计时 / 自定义）时，点本体等同点气泡翻下一页。
       // 首点开泡、计时 peek、「只显计时」等语义完全不变 —— 只有「气泡已开着且有可推进内容」才拦走；
-      // 开关仍是 bubbleTapAdvanceOn，与顶层 tapAdvance 各管各。
+      // 开关是 bubbleTapAdvanceOn（cfg.bubble.tapAdvance），与顶层老键 tapAdvance 无关（后者已无消费点）。
       if (bubbleActive && bubbleTapAdvanceOn) {
         if (!bubbleNext()) hideBubble();
         try { whaleApi.dragEnd(); } catch (err) {} hoverAt(e); return;
-      }
-      if (tapAdvance && bubbleShown) {
-        if (bubblePreviewActive) { if (!previewSessionNext()) hideBubble(); try { whaleApi.dragEnd(); } catch (err) {} hoverAt(e); return; }
       }
       // 计时中双击鲸鱼 = 临时看一眼余额（单击仍是计时气泡，行为完全不变）。
       // 只在「计时气泡正占着气泡」时接管，其它状态双击仍走两次单击的原逻辑
@@ -5979,18 +5966,15 @@
     if (wheelCommitTimer) clearTimeout(wheelCommitTimer);
     wheelCommitTimer = setTimeout(function () {
       wheelCommitTimer = null;
-      // 落库要传档位（setScale 的参数是档位 1–SCALE_STEPS），不能传倍率 curScale
+      // 落库传档位（setScale 参数是 1–SCALE_STEPS），不能传倍率
       setScale(target, false, true);
     }, 260);
   }, { passive: false });
-
-  // —— 宿主消息 ——
-  // 60s 轮询：窗口隐藏（win.hide / 最小化 / 切走虚拟桌面）时暂停，重新可见时立即刷新再恢复，
-  // 避免挂件在后台空跑网络请求。
+  // 60s 轮询（隐藏时暂停）；极简 20s——余额是模式里唯一功能
   var pollTimer = null;
   function startPolling() {
     if (pollTimer) return;
-    pollTimer = setInterval(function () { refresh(false); }, REFRESH_MS);
+    pollTimer = setInterval(function () { refresh(false); }, liteMode ? LITE_REFRESH_MS : REFRESH_MS);
   }
   function stopPolling() {
     if (!pollTimer) return;
@@ -6046,11 +6030,12 @@
     if (!document.hidden) startPolling();
   });
   whaleApi.onBalance(function (data) {
+    if (pageHidden()) return; // 不可见时不渲染（见 pageHidden）
     handleBalance(data, pendingManual);
     pendingManual = false;
   });
   whaleApi.onConfig(function (cfg) { applyConfig(cfg); });
-  whaleApi.onModels(function (data) { handleModels(data); });
+  whaleApi.onModels(function (data) { if (!pageHidden()) handleModels(data); });
   // 待办整份回推（勾选 / 设专注 / 设置页增删改都走这里）：本地只读，不改状态
   whaleApi.onTodo(function (data) {
     todoState = data || { items: [], focusId: '' };
@@ -6113,6 +6098,18 @@
       startTodoTimer(target);
       // 菜单可能正开着（用户从设置页回来时挂件没关），刷新一下行内按钮的三态
       if (menuOpen) renderTodoMenu();
+    } else if (data.cmd === 'todo-add-focus') {
+      // 「快速添加待办」指令（搜「添加待办」或绑全局快捷键）：唤出挂件并把光标直接放进输入框。
+      // 走 toggleMenu 而不是自己拼「打开」流程：关着就开、开着就收起 —— 指令重复按两次不该越开越乱；
+      // toggleMenu 里「每次打开一律全折叠」会顺手收起刚展开的待办组，所以展开要放在它之后
+      if (!menuOpen) toggleMenu();
+      if (menuOpen && !todoFoldOpen) {
+        todoFoldOpen = true;
+        applyTodoFold();
+      }
+      // 输入框在折叠组里，展开后菜单高度变了，得按新高度重摆一次（方向 / 最大高度）
+      try { positionMenu(); } catch (err) {}
+      try { todoAddInput.focus(); } catch (err) {}
     } else if (data.cmd === 'ring-preview') {
       startRingPreview(data.payload && data.payload.ms); // 改外圈样式后临时亮几秒看效果
     } else if (data.cmd === 'theme-preview') { // 改气泡配色后按新主题亮几秒
@@ -6147,8 +6144,9 @@
     applySharedPool(data);
   });
   if (whaleApi.onRandimgData) whaleApi.onRandimgData(function (data) {
-    // 单张本体的回包（要那张就回那张，取不到时 url 为空串）。挂到 randimg 段上是异步的：
-    // 这一泡多半已经按「没图」画完了，落地后下一次按压才用得上 —— 所以不必重画气泡
+    // 单张本体的回包（要那张就回那张，取不到时 url 为空串）。挂到 randimg 段上是异步的：这一泡多半已经按「没图」画完了，落地后下一次按压才用得上 —— 所以不必重画气泡。
+    // 极简：气泡已关、宿主也不推单张图，先判再校验 id（省一次 clone）
+    if (liteMode) return;
     if (!data || typeof data.id !== 'string' || !data.id) return;
     takeSharedImg(data.id, data.url);
   });
@@ -6260,7 +6258,9 @@
     if (document.hidden) return;
     try { whaleApi.probeCursor(); } catch (err) {}
   }
-  setInterval(probeCursorSoon, 2500);
+  // 极简模式的定时器调度：lite 时一个都不留，否则按表重建（运行中切换立即生效）
+  function syncLiteTimers() { if (window.WhaleLite) window.WhaleLite.sync(liteMode, [[bubbleTtlSweep, 1000], [probeCursorSoon, 2500]]); }
+  syncLiteTimers();
   try {
     window.addEventListener('focus', probeCursorSoon);
     window.addEventListener('blur', probeCursorSoon);

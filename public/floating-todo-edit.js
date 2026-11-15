@@ -248,11 +248,11 @@
     var nameInput = document.createElement('input');
     nameInput.type = 'text';
     nameInput.className = 'dshwv-todo-add dshwv-todo-edit-name';
-    nameInput.maxLength = 60; // 同 constants.js 的 TODO_TEXT_MAX（宿主也会按同一上限截断）
+    nameInput.maxLength = 200; // 同 constants.js 的 TODO_TEXT_MAX（宿主也会按同一上限截断）
     nameInput.value = it.text;
     nameInput.setAttribute('aria-label', '改名');
     function commitRename() {
-      var next = String(nameInput.value == null ? '' : nameInput.value).replace(/\s+/g, ' ').trim().slice(0, 60);
+      var next = String(nameInput.value == null ? '' : nameInput.value).replace(/\s+/g, ' ').trim().slice(0, 200);
       if (!next) {
         // 宿主侧也会把空文本拒掉，这里先拦一下给个说法
         o.warn('名字不能为空');

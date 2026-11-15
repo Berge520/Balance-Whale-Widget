@@ -26,7 +26,7 @@ const DAY_MS = 86400000
 // 明细条数兜底：90 天 × 每天十几次也远不到这个量级；上限只防脏数据把存储撑爆。
 const SESSION_MAX = 2000
 // 与 constants.js 的 TODO_TEXT_MAX / 待办 id 限长同值（这里不引常量，保持纯函数叶子）
-const SESSION_TEXT_MAX = 60
+const SESSION_TEXT_MAX = 200
 const SESSION_ID_MAX = 40
 const MODES = { down: 1, up: 1, at: 1 }
 // 一轮最长 1440 分钟（24h）：跨零点的长轮也够用，再长的一定是脏数据

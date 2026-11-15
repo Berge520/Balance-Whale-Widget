@@ -24,6 +24,7 @@ const DEFAULTS = Object.freeze({
   days: Object.freeze([1, 2, 3, 4, 5]),
   showSec: true,
   ring: true,
+  beforeRing: false,
   weekendOn: false,
   paydayOn: false,
   paydayDay: 10,
@@ -78,9 +79,13 @@ function normCfg(raw) {
     days: normDays(pick('days', 'offworkDays')),
     showSec: pick('showSec', 'offworkShowSec') !== false,
     ring: pick('ring', 'offworkRing') !== false, // 外圈工时进度环：默认开，关掉后圈只归计时
+    // 上班前改画「上班倒计时圈」：默认关（关掉时上班前一律不画圈），见 beforeRing
+    beforeRing: pick('beforeRing', 'offworkBeforeRing') === true,
     weekendOn: pick('weekendOn', 'offworkWeekendOn') === true,
     paydayOn: pick('paydayOn', 'offworkPaydayOn') === true,
     paydayDay: normPayday(pick('paydayDay', 'offworkPaydayDay')),
+    // 12 / 24 小时制：只影响展示文案（hint / clock），配置里始终存 24h 的 'HH:MM'
+    clock12: pick('clock12', 'offworkClock12') === true,
   }
 }
 
@@ -134,6 +139,20 @@ function nextStartAfter(now, cfg) {
   return null
 }
 
+// 时钟文本：24 小时制保持「18:00」；12 小时制用「下午 6:00」（中文语境比 AM/PM 直观，
+// 也不用额外解释 12:00 是中午还是午夜）。只在展示层用，配置里始终存 24h 的 'HH:MM'。
+function fmtClock(h, m, clock12) {
+  if (!clock12) return pad2(h) + ':' + pad2(m)
+  const hh = h % 12 === 0 ? 12 : h % 12
+  return (h < 12 ? '上午 ' : '下午 ') + hh + ':' + pad2(m)
+}
+
+// 'HH:MM' → 展示用时钟文本（按 clock12 切换）
+function fmtHm(hm, clock12) {
+  const t = parseHm(hm)
+  return fmtClock(t.h, t.m, clock12)
+}
+
 // 秒级倒计时文本：showSec 关时只到分钟；小时不折成「天」，跨日班直接显示 63:00:00
 function fmtDuration(ms, showSec) {
   const total = Math.max(0, Math.floor(Number(ms) / 1000)) || 0
@@ -182,6 +201,34 @@ function dayProgress(nowMs, raw) {
   return { pct: Math.min(100, Math.max(0, pct)), phase: 'work' }
 }
 
+/*
+ * 「上班倒计时圈」（设置页开关 offworkBeforeRing，默认关）：
+ * 只在「下一次上班的前一天整天 + 上班当天上班前」返回进度，其余时段返回 null（调用方收起圈）。
+ *   · pct 是「离上班的剩余比例」：刚进窗口 = 1（满圈），到点 = 0（空圈），从满到空。
+ *   · 窗口 = [下一次上班当天 00:00 往前 24 小时, 下一次上班时刻)，即假期最后一天 00:00 起。
+ *   · 上班中（含跨日班当晚）一律 null：这段时间圈归「当日工时进度」画。
+ *   · 窗口外的休息日 null（例：周一上班 → 只有周日整天 + 周一 00:00–09:00 有圈）。
+ * 返回 { pct: 0–1, remainMs, startMs } 或 null。
+ */
+function beforeRing(nowMs, raw) {
+  const cfg = normCfg(raw)
+  const now = nowMs instanceof Date ? new Date(nowMs.getTime()) : new Date(nowMs)
+  if (!Number.isFinite(now.getTime())) return null
+  // 还在昨天的跨日班上：算上班中，不画上班倒计时
+  if (carryShift(now, cfg)) return null
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  const tr = shiftOf(today, cfg)
+  const t = now.getTime()
+  // 今日班次区间内（上班中）也收起；只排掉「今天上班且已到上班点」，下班后照常算到明天上班
+  if (isWorkday(today, cfg.days) && t >= tr.start.getTime() && t < tr.end.getTime()) return null
+  const next = nextStartAfter(now, cfg)
+  if (!next) return null
+  const startMs = next.getTime()
+  const from = atTime(next, '00:00').getTime() - 86400000
+  if (t < from) return null
+  return { pct: (startMs - t) / (startMs - from), remainMs: startMs - t, startMs: startMs }
+}
+
 // 时薪上限（元/小时）：纯防误填，不参与任何折算。设置页与宿主共用同一个数。
 const WAGE_MAX = 100000
 /*
@@ -227,9 +274,9 @@ function todayEarned(nowMs, raw, wage) {
   return Math.round(shiftHours * (p.pct / 100) * w * 100 + 1e-6) / 100
 }
 
-// 「今天 09:00」/「明天 09:00」/「周一 09:00」/「11 月 10 日 09:00」
-function dayDesc(target, now) {
-  const clock = pad2(target.getHours()) + ':' + pad2(target.getMinutes())
+// 「今天 09:00」/「明天 09:00」/「周一 09:00」/「11 月 10 日 09:00」（时钟部分跟随 12 / 24 小时制）
+function dayDesc(target, now, clock12) {
+  const clock = fmtClock(target.getHours(), target.getMinutes(), clock12)
   if (sameDay(target, now)) return '今天 ' + clock
   const tomorrow = addDays(now, 1)
   if (sameDay(target, tomorrow)) return '明天 ' + clock
@@ -302,20 +349,24 @@ function display(nowMs, raw) {
   let hint = ''
   // 标签只写「上班 / 下班」两个字：标题行是「下班 02:15:30 · 18:00」，
   // 前面的数字本身就是倒计时，「距离」二字只是每个字都在挤标题行的宽度（用户 2026-11-09 要求简洁明了）
+  // clockText = 目标时刻（上班 / 下班 / 距上班），挂件倒计时页的说明行用它，
+  // 12 / 24 小时制只在这里生效（配置里始终存 24h）
+  let clockText = ''
   if (phase === 'before') {
     label = '上班'
-    hint = cfg.start + ' 上班'
+    clockText = fmtHm(cfg.start, cfg.clock12) + ' 上班'
   } else if (phase === 'work') {
     label = '下班'
     // 「次日」按实际下班日期判（凌晨仍在昨天的跨日班上时，下班其实是今天，不是次日）
-    hint = (sameDay(target, now) ? '' : '次日 ') + cfg.end + ' 下班'
+    clockText = (sameDay(target, now) ? '' : '次日 ') + fmtHm(cfg.end, cfg.clock12) + ' 下班'
   } else if (phase === 'after') {
     label = '已下班'
-    hint = '距上班 ' + dayDesc(target, now)
+    clockText = '距上班 ' + dayDesc(target, now, cfg.clock12)
   } else {
     label = '休息日'
-    hint = '距上班 ' + dayDesc(target, now)
+    clockText = '距上班 ' + dayDesc(target, now, cfg.clock12)
   }
+  hint = clockText
 
   const extras = []
   if (cfg.weekendOn) extras.push(weekendInfo(now))
@@ -332,6 +383,7 @@ function display(nowMs, raw) {
     phase: phase,
     label: label,
     main: fmtDuration(remain, cfg.showSec),
+    clock: clockText,
     hint: hint,
     near: near,
     remainMs: remain,
@@ -348,8 +400,11 @@ module.exports = {
   normPayday: normPayday,
   normCfg: normCfg,
   fmtDuration: fmtDuration,
+  fmtClock: fmtClock,
+  fmtHm: fmtHm,
   display: display,
   dayProgress: dayProgress,
+  beforeRing: beforeRing,
   normWage: normWage,
   todayEarned: todayEarned,
   WAGE_MAX: WAGE_MAX,

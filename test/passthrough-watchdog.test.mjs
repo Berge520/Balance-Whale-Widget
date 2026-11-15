@@ -16,7 +16,8 @@ const widget = read('public/preload/lib/widget.js')
 
 test('页面：光标探测不是一次性 —— 有低频看门狗', () => {
   assert.match(page, /function probeCursorSoon\(\)/)
-  assert.match(page, /setInterval\(probeCursorSoon,\s*\d+\)/, '缺少周期探测：卡死后再没人补 pointermove')
+  // 周期探测交给 WhaleLite 调度（极简模式会整组停掉，见 test/lite-mode.test.mjs）
+  assert.match(page, /\[probeCursorSoon, 2500\]/, '缺少周期探测：卡死后再没人补 pointermove')
 })
 
 test('页面：看门狗在「窗口该穿透」时都探头，不按穿透开关门槛', () => {
@@ -41,8 +42,8 @@ test('页面：按钮亮着但窗口可交互时也要放行探测（菜单关�
   assert.match(block, /menuBtn\.classList\.contains\('dshwv-menu-btn-visible'\)/,
     '看门狗没看按钮是否还亮着：可交互态的按钮残留无人清理')
   assert.match(block, /lastIgnoreSent === false/)
-  // 仍然是既有 2.5s 周期，不许为这条另起定时器
-  assert.match(page, /setInterval\(probeCursorSoon,\s*2500\)/)
+  // 仍然是既有 2.5s 周期，不许为这条另起定时器（周期由 WhaleLite 调度统一持有）
+  assert.match(page, /\[probeCursorSoon, 2500\]/)
 })
 
 test('页面：闲置态在两种穿透模式下都是穿透（看门狗门槛的依据）', () => {

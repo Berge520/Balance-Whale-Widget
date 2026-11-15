@@ -30,8 +30,7 @@ const ghAccelBusy = ref(false) // 防重入：UAC 弹窗或联网刷新期间按
 function ghAccelAgeText() {
   const t = props.cfg.ghAccelRefreshedAt
   if (!t) return '从未刷新'
-  // 用 nowTick 而不是 Date.now()：模板每次重渲染都会读到最新的 nowTick，
-  // 配合上面的 60s 心跳，表龄文案会自己往前走（否则停在进页面那一刻）
+  // 用 nowTick 而不是 Date.now()：配合下面的 60s 心跳，表龄文案会自己往前走（否则停在进页面那一刻）
   const min = Math.floor((nowTick.value - t) / 60000)
   if (min < 1) return '刚刚'
   if (min < 60) return min + ' 分钟前'
@@ -50,7 +49,8 @@ watch(
   (k) => {
     if (k === 'help') {
       nowTick.value = Date.now()
-      if (nowTimer === null) nowTimer = window.setInterval(() => { nowTick.value = Date.now() }, 60000)
+      // 页面隐藏时不刷新：隐藏期间的相对时间没人看，恢复可见后下一拍即跟上（误差 < 1 个间隔）
+      if (nowTimer === null) nowTimer = window.setInterval(() => { if (document.visibilityState !== 'hidden') nowTick.value = Date.now() }, 60000)
     } else if (nowTimer !== null) {
       window.clearInterval(nowTimer)
       nowTimer = null

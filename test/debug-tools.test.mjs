@@ -83,7 +83,8 @@ test('调试入口不是卡片：不进 SEARCH_INDEX（否则会出现在管理�
   assert.doesNotMatch(display, /debugTools/)
   // v1.18：整张卡只在 uTools 开发模式下渲染（devMode 现取 services.isDev()）；
   // 打包版连 DOM 都不建 —— 卡里有「注入旧数据」会真写库，对普通用户只有误点风险
-  assert.match(app, /v-if="devMode && !searchActive && activeTab === 'dev'"/)
+  // 极简模式（liteMode）再叠一层：调试入口与余额无关，开极简就不挂载
+  assert.match(app, /v-if="!liteOn && devMode && !searchActive && activeTab === 'dev'"/)
   assert.match(app, /const devMode = computed\(\(\) => \{[\s\S]{0,120}services\.isDev\?\.\(\)/)
   assert.match(settings, /isDev\(\) \{[\s\S]{0,120}utools\.isDev\(\)/)
   assert.doesNotMatch(app, /activeTab === 'dev'" class="card"/)

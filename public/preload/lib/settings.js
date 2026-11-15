@@ -8,12 +8,13 @@ const { PLUGIN_VERSION, K, MODEL_TEMPLATES, MODEL_MAX, DEFAULT_MAIN_MODEL, DSH_P
 const { log, logErr, LOG_FILE } = require('./log')
 const {
   clampNum, readConfig, patchConfig, readSecrets, writeSecrets, readLedger, historyKeepDays,
-  resetAnchorCache, mergeLedgerHistory, clearTimer, calibrateTodayUsage,
+  resetAnchorCache, mergeLedgerHistory, clearTimer, calibrateTodayUsage, readTimer,
   defaultAnchor, writeAnchor, normModelId, normModel, sanitizeKey, dropModelState,
   normBubble, defaultConfig,
   readTodo, writeTodo, clearTodo, normTodoText,
   readFocus, clearFocus, todayKey,
 } = require('./store')
+const { widgetTimerState } = require('./widget-timer-state') // 计时运行态（落库态 ∪ 页面回推），避免 settings ↔ ipc 成环
 const { summarize: summarizeFocus, listSessions } = require('./focus')
 const {
   fetchBalanceWith, fetchPlatformUsage, checkUpdate, resetBalanceCache,
@@ -2074,9 +2075,25 @@ function emitConfigChange() {
   }
 }
 
-// 待办变更订阅（设置页 ← 宿主）：挂件页勾选完成 / 设为专注后，宿主把整份清单回推过来。
-// 与 configListeners 同款：只在有订阅者时读一次存储，逐个子回调。
-const todoListeners = []
+// 试播拒绝回执订阅（设置页 ← 挂件页）：挂件放不出气泡时回一句原因（见 whale:bubble-preview-reject）
+const previewRejectListeners = []
+// 订阅某组回调并返回退订函数：onTodoChange / onFocusChange / onBubblePreviewReject 等共用，
+// 省掉每个订阅入口重复的 push / indexOf / splice 样板（回调异常一律吞掉并留痕，不打断其余订阅者）
+function subscribe(list, cb) {
+  if (typeof cb !== 'function') return function () {}
+  list.push(cb)
+  return function () {
+    const i = list.indexOf(cb)
+    if (i >= 0) list.splice(i, 1)
+  }
+}
+function emitBubblePreviewReject(msg) {
+  if (!previewRejectListeners.length) return
+  for (const cb of previewRejectListeners) {
+    try { cb(msg) } catch (err) { logErr('[whale][preview] 订阅回调异常', err && err.message) }
+  }
+}
+const todoListeners = [] // 待办变更订阅（设置页 ← 宿主）：挂件页勾选完成 / 设为专注后宿主回推整份清单
 function emitTodoChange() {
   if (!todoListeners.length) return
   const st = readTodo()
@@ -2486,45 +2503,18 @@ module.exports = {
     const n = Math.max(1, Math.min(366, Math.round(Number(days) || FOCUS_STATS_DAYS)))
     return listSessions(readFocus(), todayKey(), n)
   },
-  // 订阅待办变更，返回退订函数（设置页 onMounted 订阅、onUnmounted 退订）
-  onTodoChange(cb) {
-    if (typeof cb !== 'function') return function () {}
-    todoListeners.push(cb)
-    return function () {
-      const i = todoListeners.indexOf(cb)
-      if (i >= 0) todoListeners.splice(i, 1)
-    }
-  },
-  // 订阅专注统计变更（无载荷，收到后按当前窗口重算），返回退订函数
-  onFocusChange(cb) {
-    if (typeof cb !== 'function') return function () {}
-    focusListeners.push(cb)
-    return function () {
-      const i = focusListeners.indexOf(cb)
-      if (i >= 0) focusListeners.splice(i, 1)
-    }
-  },
+  // 订阅待办变更 / 专注统计变更 / 试播拒绝回执，均返回退订函数（设置页 onMounted 订阅、onUnmounted 退订）
+  onTodoChange(cb) { return subscribe(todoListeners, cb) },
+  onFocusChange(cb) { return subscribe(focusListeners, cb) },
+  onBubblePreviewReject(cb) { return subscribe(previewRejectListeners, cb) },
   emitTodoChange,
+  emitBubblePreviewReject,
   emitFocusChange,
   // 订阅配置变更，返回退订函数（设置页 onMounted 订阅、onUnmounted 退订）
-  onConfigChange(cb) {
-    if (typeof cb !== 'function') return function () {}
-    configListeners.push(cb)
-    return function () {
-      const i = configListeners.indexOf(cb)
-      if (i >= 0) configListeners.splice(i, 1)
-    }
-  },
+  onConfigChange(cb) { return subscribe(configListeners, cb) },
   emitConfigChange,
   // 订阅导航指令（挂件菜单「气泡设置」→ 设置页切 Tab 并展开目标卡），返回退订函数
-  onNavigate(cb) {
-    if (typeof cb !== 'function') return function () {}
-    navListeners.push(cb)
-    return function () {
-      const i = navListeners.indexOf(cb)
-      if (i >= 0) navListeners.splice(i, 1)
-    }
-  },
+  onNavigate(cb) { return subscribe(navListeners, cb) },
   emitNavigate,
   // 任务栏「当前」状态（设置页显示）：visible = 正在占位 / hidden = 已自动收起 / none = 未识别到
   getTaskbarState() {
@@ -3167,8 +3157,8 @@ module.exports = {
     }
     const prev = readConfig()
     const cfg = patchConfig(patch)
-    // 关掉「计时保存」时顺手清掉已落库的计时状态，避免下次重建挂件又恢复
-    if (cfg.timerPersistOn === false && prev.timerPersistOn !== false) clearTimer()
+    // 关掉「计时保存」或打开极简模式时顺手清掉已落库的计时状态，避免下次重建挂件又恢复
+    if ((cfg.timerPersistOn === false && prev.timerPersistOn !== false) || (cfg.liteMode === true && prev.liteMode !== true)) clearTimer()
     if (cfg.scale !== prev.scale) applyScaleToWindow(cfg.scale, true)
     // 「自动避让任务栏」或四边间距变了：按当前锚点重摆一次，立刻能看到效果
     if (cfg.avoidTaskbar !== prev.avoidTaskbar
@@ -3177,7 +3167,7 @@ module.exports = {
       || cfg.scrollGapOn !== prev.scrollGapOn || cfg.scrollGapPx !== prev.scrollGapPx) {
       repositionFromAnchor()
     }
-    if (cfg.avoidTaskbar !== prev.avoidTaskbar) syncTaskbarWatch()
+    if (cfg.avoidTaskbar !== prev.avoidTaskbar || cfg.liteMode !== prev.liteMode) syncTaskbarWatch()
     if (cfg.onTop !== prev.onTop) applyOnTop(cfg.onTop)
     if (cfg.usageMode !== prev.usageMode) resetBalanceCache()
     pushConfig()
@@ -4044,8 +4034,8 @@ module.exports = {
     }
   },
   // 读取指令当前绑定的全局快捷键（uTools 8.0 新增 API；7.x 上不存在，一律回空串）。
-  // 用途：设置页把「去 uTools 设置里绑一下」的说明升级成「当前绑定 Ctrl+Shift+A / 未检测到」，
-  // 用户不必自己翻设置确认。返回值归一成字符串（'' = 取不到，渲染层不用判 null；**不等于没绑**）。
+  // 用途：设置页把「去 uTools 设置里绑一下」的说明升级成「当前绑定 Ctrl+Shift+A / 未检测到」，用户不必自己翻设置确认。
+  // 返回值归一成字符串（'' = 取不到，渲染层不用判 null；**不等于没绑**）。
   getCmdHotKey(cmdLabel) {
     try {
       if (typeof utools.getCmdHotKey !== 'function') return ''
@@ -4055,27 +4045,29 @@ module.exports = {
       return ''
     }
   },
-  // 挂件此刻是否真的显示在屏幕上（供设置页判断「试播」等操作能否发出去）。判据分两层：
-  // 窗口不存在 → 一定没显示；窗口存活但被 uTools 连带 hide() → 存在 ≠ 可见。探不到可见性时按
-  // 「可见」处理（宁让用户点一下收到明确报错），与 bubblePreview 同口径。
+  // 挂件此刻是否真的显示在屏幕上（供设置页判断「试播」等操作能否发出去）：窗口不存在 → 一定没显示；
+  // 窗口存活但被 uTools 连带 hide() → 存在 ≠ 可见；探不到可见性时按「可见」处理
   isWidgetVisible() {
     if (!winAlive()) return false
     const w = getWindow()
     return w && typeof w.isVisible === 'function' ? !!w.isVisible() : true
   },
-  // 按压气泡试播：把设置页当前编辑的泡泡队列整份发去真弹一次（载荷走 normBubble 归一化，
-  // 与落库同口径；悬浮页按 tapAdvance/dwell/dragLines 推进）。未显示挂件时 ok:false 由页面提示
+  getWidgetTimerState() { return widgetTimerState(readTimer()) }, // 落库态 ∪ 页面回推：设置页据此置灰试播
+  // 按压气泡试播：把设置页当前编辑的队列整份发去真弹一次（载荷走 normBubble 归一化，与落库同口径）。
+  // 未显示挂件 / 计时中 / 到点未处理一律 ok:false（挂件页会静默丢弃）；其余页面侧的拒绝（总开关关 / 气泡收起 /
+  // 提醒占位）由页面经 whale:bubble-preview-reject 回执
   bubblePreview(payload) {
     const p = payload && typeof payload === 'object' ? payload : {}
-    const items = normBubble({ items: p.items }).items
-    if (!items.length) return { ok: false, error: '没有可预览的泡泡' }
-    if (!winAlive()) return { ok: false, error: '挂件未显示，先在设置页显示挂件再试播' }
-    // 窗口「存在 ≠ 可见」：hide 之后 sendToWidget 仍返回 true，用户会看到「已发送」却什么都没发生
-    let visible = true
-    try { visible = !!getWindow().isVisible() } catch (err) {} // 探不到就按可见处理，别把能用的路径也挡了
-    if (!visible) return { ok: false, error: '挂件未显示，先在设置页显示挂件再试播' }
+    const items = normBubble({ items: p.items }).items // 空数组 / null 会被回填出厂默认，恒非空
+    // 「存在 ≠ 可见」：hide 之后 sendToWidget 仍返回 true，用户会看到「已发送」却什么都没发生
+    if (!this.isWidgetVisible()) return { ok: false, error: '挂件未显示，先在设置页显示挂件再试播' }
+    const ts = widgetTimerState(readTimer())
+    if (ts.finished) return { ok: false, error: '计时刚到点还没处理，先关掉到点气泡再试播' }
+    if (ts.running || ts.paused) return { ok: false, error: '正在计时，先停掉计时再试播' }
+    // 计时气泡不能顶（hideBubble 会 clearTimerDone，丢掉到点结论与休息动作条）；提醒 / 拖拽 / 旧试播一律让路
+    if (ts.occupy === 'timer') return { ok: false, error: '计时气泡正显示着，先关掉再到回「按压气泡」试播' }
     const sent = sendToWidget('whale:bubble-preview', { items: items })
-    return sent ? { ok: true } : { ok: false, error: '发送失败，挂件窗口可能正在重建' }
+    return sent ? { ok: true } : { ok: false, error: '发送失败，挂件窗口可能正在重建或换画面，稍等再点' }
   },
   // theme-preview：在 ring-preview 基础上多带一个 theme（气泡配色 id），其余同口径
   ringPreview(p) { return this.cmdPreview({ cmd: 'ring-preview', ms: Math.round(Number(p && p.ms)) }) },

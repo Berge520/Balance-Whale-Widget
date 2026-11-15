@@ -10,10 +10,12 @@ import UsageChart from './components/UsageChart.vue'
 import DisplayManager from './components/DisplayManager.vue'
 import { msgCls, useFlash, useFlashShow, type Flash } from './composables/useFlash'
 import { useFold, setFoldPrefs } from './composables/useFold'
+import { useTabScroll } from './composables/useTabScroll' // 切分组记忆滚动位置（逻辑外置，见文件头注释）
+import { useDisplayManager } from './composables/useDisplayManager'
 import { useDebugSelfCheck } from './composables/useDebugSelfCheck'
 import { assetSize, fetchAsDataUrl, pad2, sharedSkinThumb } from './utils/format'
 // 自定义显示：Tab/卡片/依赖关系常量（供 DisplayManager.vue 等组件共享）
-import { TABS, SEARCH_INDEX, CORE_TABS, CORE_CARDS, sortByOrder, isCardHidden as cardHiddenByCfg, pinnedInTab as pinnedInTabOf, CARD_FOLDS, cardRootKey, type TabKey } from './constants/display'
+import { TABS, SEARCH_INDEX, CORE_TABS, CORE_CARDS, LITE_TABS, LITE_CARDS, sortByOrder, isCardHidden as cardHiddenByCfg, pinnedInTab as pinnedInTabOf, CARD_FOLDS, cardRootKey, type TabKey } from './constants/display'
 // uTools 功能指令名的唯一副本（构建期与 plugin.json 的 cmds 交叉校验）
 import { CMD_TOGGLE } from './constants/commands'
 // 卡片「全文」索引：scripts/gen-search-index.mjs 在构建期从模板提取每张卡的可见文本
@@ -144,7 +146,7 @@ function normOffworkWage(v: any) {
 }
 const OFFWORK_DEFAULTS = {
   start: '09:00', end: '18:00', days: [1, 2, 3, 4, 5],
-  showSec: true, weekendOn: false, paydayOn: false, paydayDay: 10, hourlyWage: 0,
+  showSec: true, beforeRing: false, weekendOn: false, paydayOn: false, paydayDay: 10, hourlyWage: 0,
 }
 
 // 随包内置形象 id（= public/whale/ 下的图片文件名），数组顺序即「形象」下拉的顺序。
@@ -268,15 +270,11 @@ const activeTab = ref<TabKey>(readLastTab() || 'look')
 // 写入失败（存储被禁 / 隐私模式）不影响使用，静默回默认即可
 watch(activeTab, (v) => { try { localStorage.setItem(LAST_TAB_KEY, v) } catch (err) {} })
 const activeTabDesc = computed(() => TABS.find((t) => t.key === activeTab.value)?.desc || '')
-// 自定义显示：过滤掉用户隐藏的 Tab，并按用户自定义顺序排列（空顺序 = TABS 默认顺序）。
-// devOnly 的 Tab 始终显示，因为它的显隐由其他逻辑控制
-const visibleTabs = computed(() =>
-  sortByOrder(TABS.filter((t) => !cfg.hiddenTabs.includes(t.key)), cfg.tabOrder, (t) => t.key),
-)
-
+// 极简模式（白名单见 constants/display.ts）：过滤用户隐藏的 Tab 并按自定义顺序排列（空顺序 = TABS 默认顺序），再按极简白名单收一层；`liteOn` 同时供卡片判定与模板使用
+const liteOn = computed(() => cfg.liteMode === true)
+const visibleTabs = computed(() => sortByOrder(TABS.filter((t) => !cfg.hiddenTabs.includes(t.key) && !(liteOn.value && !LITE_TABS.includes(t.key))), cfg.tabOrder, (t) => t.key))
 // —— 卡片搜索（跨 Tab 找卡片）——
-// 痛点：卡片按主题分了 7 组、共 20 余张，还大量用 .fold 折叠；找一项要「先猜在哪组、再翻折叠」。
-// 这里只做「卡片级」检索：命中哪张卡就跨 Tab 把这张卡单独渲染出来，不定位卡内控件（控件太多无稳定文本）。
+// 只做「卡片级」检索：命中哪张卡就跨 Tab 把这张卡单独渲染出来，不定位卡内控件（控件太多无稳定文本）。
 // 索引来源是**卡片可见文本**：每张卡在模板上挂 data-search（标题 + 同义词 + 栏目名），
 // 搜的是这份索引而不是实时 DOM —— 因为卡片是 v-if 渲染的，未激活的 Tab 根本没进 DOM，抓不到文本；
 // 且折叠区默认收起、DOM 里也读不到里面的字。索引与模板同处一文件，改卡片时顺手改这行，不会漂移。
@@ -360,6 +358,8 @@ const searchHits = computed(() => {
 function cardOn(tab: string, key: string) {
   // 隐藏的卡片始终不渲染（无论搜索态还是正常态）
   if (cfg.hiddenCards.includes(key)) return false
+  // 极简：白名单外的卡不渲染（含搜索结果）；timer 也挡 —— 它与待办是同一张合并卡
+  if (cfg.liteMode === true && (key === 'timer' || !LITE_CARDS.includes(key))) return false
   // Tab 被隐藏时，它下面的卡片一并隐藏（搜索命中仍会列出，但会标「已隐藏」并可一键取消）
   if (cfg.hiddenTabs.includes(tab)) return false
   if (searchActive.value) return searchHits.value.includes(key)
@@ -550,11 +550,11 @@ function clearSearch() {
 function scrollPageTop() {
   try { window.scrollTo({ top: 0, left: 0, behavior: 'auto' }) } catch (err) {}
 }
-// 点击 / 快捷键的统一入口：清搜索 → 切组 → 回顶。点当前组也回顶（顺手当「回到顶部」用）。
+// 点击 / 快捷键的统一入口：清搜索 → 切组 → 回顶；开了「记住滚动位置」则恢复该组上次的位置
+const tabScrollSwitch = useTabScroll(() => cfg.tabScrollKeep === true)
 function onTabClick(key: TabKey) {
   clearSearch()
-  activeTab.value = key
-  scrollPageTop()
+  tabScrollSwitch(activeTab.value, key, (k) => { activeTab.value = k as TabKey }, scrollPageTop)
 }
 // Alt+←/→ 切相邻分组；首尾不循环（按一下跳到另一头容易误操作）
 function switchAdjacentTab(delta: number) {
@@ -625,118 +625,6 @@ function saveHidden(patch: Record<string, any>) {
   // 用户是在「显示管理」弹层里勾选的，弹层盖住了页头那条失败条 —— 不在这里说一声，
   // 他会以为勾选成功了（界面回滚后勾选框会变回去，但容易被当成「点了没反应」）
   if (!patchCfg(patch)) showDisplayMsg('保存失败：这次勾选没存上，重开设置会恢复原样', true)
-}
-// 切换卡片显隐（由 DisplayManager 组件调用）
-function toggleCardVisibility(key: string, hidden: boolean) {
-  const current = new Set(cfg.hiddenCards)
-  if (hidden) current.add(key)
-  else current.delete(key)
-  saveHidden({ hiddenCards: [...current] })
-}
-// 切换 Tab 显隐（由 DisplayManager 组件调用）。隐藏当前 Tab 时由 watch(visibleTabs) 统一切走
-function toggleTabVisibility(tabKey: TabKey, hidden: boolean) {
-  const current = new Set(cfg.hiddenTabs)
-  if (hidden) current.add(tabKey)
-  else current.delete(tabKey)
-  saveHidden({ hiddenTabs: [...current] })
-}
-// 恢复默认：显示全放出来 + Tab / 卡片顺序复位 + 置顶清空 + 折叠默认值与记忆开关复位
-//（「恢复默认」对用户就是「回到刚装好时的样子」，只清隐藏、留着自定义顺序等于只恢复了一半；
-//  折叠默认值同属「显示内容」的自定义，留着不清同样只恢复一半）
-function resetDisplayToDefault() {
-  saveHidden({
-    hiddenTabs: [], hiddenCards: [], tabOrder: [], pinnedCards: [],
-    cardOrder: {}, foldDefaults: {}, foldRemember: true,
-  })
-}
-// Tab 上移 / 下移（由 DisplayManager 调用）。基于**完整顺序**（含已隐藏的 Tab）交换 ——
-// 隐藏某个 Tab 不该把它在顺序里的位置丢掉；换完把整份顺序落配置，空数组 = 默认顺序。
-function moveTab(key: string, delta: number) {
-  const order: string[] = sortByOrder(TABS, cfg.tabOrder, (t) => t.key).map((t) => t.key)
-  const i = order.indexOf(key)
-  const j = i + delta
-  if (i < 0 || j < 0 || j >= order.length) return
-  order[i] = order[j]
-  order[j] = key
-  saveHidden({ tabOrder: order })
-}
-// 搜索结果里点「已隐藏」的卡片 = 一键取消隐藏：卡片和它所属 Tab 一起放出来，
-// 否则只放卡片、Tab 还藏着，卡片仍然渲染不出来（README 里承诺的「一键取消」）
-function unhideCard(key: string) {
-  const patch: Record<string, any> = {}
-  if (cfg.hiddenCards.includes(key)) patch.hiddenCards = cfg.hiddenCards.filter((k) => k !== key)
-  const tab = SEARCH_INDEX[key]?.tab
-  if (tab && cfg.hiddenTabs.includes(tab)) patch.hiddenTabs = cfg.hiddenTabs.filter((k) => k !== tab)
-  if (Object.keys(patch).length) saveHidden(patch)
-}
-// DisplayManager 的变更统一入口：组件只按动作 emit('update', { type, key?, hidden?, delta? })，
-// 状态与落盘全在本层（组件不直接改 cfg，避免 props 被改写的反模式）
-type DisplayAction = {
-  type: 'tab' | 'card' | 'cards' | 'reset' | 'showAll' | 'tabMove' | 'pin' | 'cardOrder' | 'pinOrder' | 'foldDefault' | 'foldRemember'
-  key?: string
-  hidden?: boolean
-  delta?: number
-  pinned?: boolean
-  // type='foldDefault' / 'foldRemember' 时：true = 展开 / 开启记忆
-  open?: boolean
-  list?: string[]
-}
-// 某个 Tab 的模板默认卡片顺序（SEARCH_INDEX 组内声明序 == 模板卡片先后，由 test/display.test.mjs 钉死）。
-// 合并卡（focus/timer）按代表键去重 —— 它们共用一个卡根，顺序表里只该出现一次
-function defaultCardOrderOf(tab: string): string[] {
-  const out: string[] = []
-  for (const [k, v] of Object.entries(SEARCH_INDEX)) {
-    if (v.tab !== tab) continue
-    const root = cardRootKey(k)
-    if (!out.includes(root)) out.push(root)
-  }
-  return out
-}
-// 卡片顺序落配置：与模板默认顺序一致时删掉该 Tab 的键（避免存一份「等于默认」的冗余顺序，
-// 后续模板加卡时也不会被这份旧顺序顶到末尾）。
-// 置顶卡也要留在顺序表里：这份表记的是「用户拖出来的名次」，取消置顶时靠它回到原位置。
-// 若把置顶根剔掉，用户随后拖别的卡会把它的名次从配置里抹掉，取消置顶就只能补到组尾
-//（显示上置顶卡仍排组首，那是 syncPinned 另外写的负 order，与这份表无关）
-function applyCardOrder(tab: string, list: string[]) {
-  const valid: string[] = []
-  for (const k of list) {
-    if (typeof k !== 'string' || SEARCH_INDEX[k]?.tab !== tab) continue
-    const root = cardRootKey(k)
-    if (!valid.includes(root)) valid.push(root)
-  }
-  const next = { ...cfg.cardOrder }
-  const def = defaultCardOrderOf(tab)
-  if (valid.length && (valid.length !== def.length || valid.some((k, i) => k !== def[i]))) next[tab] = valid
-  else delete next[tab]
-  saveHidden({ cardOrder: next })
-}
-function onDisplayManagerUpdate(act: DisplayAction) {
-  if (!act) return
-  if (act.type === 'reset') { resetDisplayToDefault(); return }
-  // 全部显示：只清隐藏，不动自定义顺序（用户只是想把藏起来的都放出来，没说顺序也重来）
-  if (act.type === 'showAll') { saveHidden({ hiddenTabs: [], hiddenCards: [] }); return }
-  // 整组放出：组件已算好完整隐藏清单，这里原样落地（只做核心卡白名单过滤）
-  if (act.type === 'cards') {
-    saveHidden({ hiddenCards: (act.list || []).filter((k) => typeof k === 'string' && !CORE_CARDS.includes(k)) })
-    return
-  }
-  if (act.type === 'tabMove' && act.key) { moveTab(act.key, act.delta === 1 ? 1 : -1); return }
-  if (act.type === 'pin' && act.key) { togglePin(act.key, act.pinned === true); return }
-  // 普通区拖拽后的整份顺序（key = TabKey）
-  if (act.type === 'cardOrder' && act.key) { applyCardOrder(act.key, act.list || []); return }
-  // 置顶区内部拖拽后的整份置顶顺序（组件已按当前可见性算好）
-  if (act.type === 'pinOrder') {
-    saveHidden({ pinnedCards: (act.list || []).filter((k) => typeof k === 'string' && !!SEARCH_INDEX[k]) })
-    return
-  }
-  // 单张卡的默认展开态（key = 折叠键，见 CARD_FOLDS）
-  if (act.type === 'foldDefault' && act.key) {
-    saveHidden({ foldDefaults: { ...cfg.foldDefaults, [act.key]: act.open === true } })
-    return
-  }
-  if (act.type === 'foldRemember') { saveHidden({ foldRemember: act.open === true }); return }
-  if (act.type === 'tab' && act.key) { toggleTabVisibility(act.key as TabKey, act.hidden === true); return }
-  if (act.type === 'card' && act.key) toggleCardVisibility(act.key, act.hidden === true)
 }
 
 // 输入法组字守卫：组字期间按 Enter/Esc 是「确认候选词 / 取消组字」，不该触发输入框上挂的
@@ -1232,6 +1120,8 @@ const cfg = reactive({
   // 金额遮蔽（挂件上点数字或菜单眼睛切换）：只影响显示，不改任何真实金额
   hideAmounts: false,
   menuBtn: true,
+  // 极简：只留余额与形象（关气泡 / 菜单按钮 / 音效 / 计时 / 待办 / 倒计时 / 动画）
+  liteMode: false,
   onTop: true,
   lowAlertOn: true,
   lowAlertAmount: LOW_ALERT_DEFAULT.CNY,
@@ -1386,7 +1276,7 @@ const cfg = reactive({
   offworkStart: '09:00',
   offworkEnd: '18:00',
   offworkDays: [1, 2, 3, 4, 5],
-  offworkShowSec: true, offworkRing: true,
+  offworkShowSec: true, offworkRing: true, offworkBeforeRing: false, offworkClock12: false,
   ringWidth: 'normal' as 'thin' | 'normal' | 'thick',
   ringFollowTheme: true, // 外圈粗细 / 圈色跟随气泡主题（LookView 的 :value 直接读，缺了「外圈粗细」下拉框会空选）
   offworkWeekendOn: false, offworkPaydayOn: false,
@@ -1406,7 +1296,11 @@ const cfg = reactive({
   foldDefaults: {} as Record<string, boolean>,
   // 是否记忆每张卡上次的展开 / 收起状态。关掉 = 不读也不写 localStorage，永远回落到默认值
   foldRemember: true,
+  tabScrollKeep: false, // 切分组时是否恢复该组上次的滚动位置（默认关：老行为一律回顶）
 })
+// 切换卡片显隐（由 DisplayManager 组件调用）；逻辑见 composables/useDisplayManager.ts。
+// 必须在 cfg 声明之后：composable 在调用时就要拿到同一个 reactive 引用（不是 getter）
+const { onDisplayManagerUpdate, unhideCard } = useDisplayManager({ cfg, saveHidden, togglePin })
 // applyConfig 每次保存后都会再跑一遍；只有首屏那一次算「注入」，之后都算用户改了折叠默认值。
 // 两者对缓存的处理相反（首屏要让「记住的上次状态」优先，改动要让新默认值立刻生效），故用这个开关区分
 let foldPrefsReady = false
@@ -1493,12 +1387,12 @@ watch(visibleTabs, (list, prev) => {
   activeTab.value = target.key
   scrollPageTop() // 自动跳组同样回顶，别让页面停在被隐藏分组的滚动位置
   const lostLabel = prev && prev.find((t) => t.key === cur)?.label
-  // 复用显示管理的回执条（Tab 下方那行说明文字位置），不另起一套 toast。
-  // 措辞用「已隐藏」而不是「已隐藏了」：配置回填（备份恢复 / 手改配置）也可能触发这里，
-  // 不能暗示是用户刚刚点的隐藏。
+  // 复用显示管理的回执条（Tab 下方那行说明文字位置），不另起一套 toast。措辞用「已隐藏」而不是
+  // 「已隐藏了」：配置回填（备份恢复 / 手改配置）也可能触发这里，不能暗示是用户刚刚点的隐藏。
   showDisplayMsg(`「${lostLabel || '当前'}」分组已隐藏，已切到「${target.label}」`)
 })
-const darkPollTimer = window.setInterval(applyUtoolsDark, 1000)
+// 隐藏时跳过这拍：看不到主题变化，而「切类 → 整页重算样式」有真实重排成本；恢复可见那拍立刻补上
+const darkPollTimer = window.setInterval(() => { if (document.visibilityState !== 'hidden') applyUtoolsDark() }, 1000)
 onUnmounted(() => { window.clearInterval(darkPollTimer) })
 // 「提醒与通知」卡片的模板 ref：applyConfig 回填后要落「未保存」基线、备份恢复 / 宿主配置推送后
 // 要刷新展示 —— 这些都由父级生命周期驱动，故用 ref 调组件暴露的方法。
@@ -1511,6 +1405,8 @@ function onSaveAlerts(alerts: Record<string, string> | null) {
   applyConfig(services.getConfig?.())
 }
 const widgetVisible = ref(true)
+// 挂件页计时运行态（落库态 ∪ 页面回推），随 visible 一起 2s 轮询：试播时挂件页 timerActive() 会静默丢弃
+const widgetTimer = ref({ running: false, paused: false, finished: false })
 const widgetFlash: Flash = useFlash()
 // 挂件错误查看：errDetail 为宿主记录的最后一条创建/加载错误，空串表示无错误
 const errDetail = ref('')
@@ -2104,6 +2000,15 @@ function refreshSounds() {
   if (d) for (const r of SOUND_ROLES) nextData[r] = d[r] || []
   soundData.value = nextData
 }
+// 「勾了哪些槽位」的共享音效段：池段自身的 roles 不随实播槽位下发（getSounds 只给六个实播槽位），
+// 缺了它设置页会把「池里还有段在用」当成闲置而清空。清单只在 AssetsView 里（那是唯一能操作池的地方），
+// 由它拉到后 emit 上来，父级只做判定，不再自己查一遍
+const soundsSharedMeta = ref<Record<SoundRole, string[]>>(blankSoundMap<string[]>([]))
+function onSharedSoundsMeta(meta: Record<string, string[]>) {
+  const out = blankSoundMap<string[]>([])
+  for (const r of SOUND_ROLES) out[r] = (meta && meta[r]) || []
+  soundsSharedMeta.value = out
+}
 // 停止试听。onDone 是当前实例的收尾回调（见 playAudioUrl）：停掉时也要调用，
 // 否则「试听中」的状态标记会留在界面上，按钮一直显示「停止」。
 function stopPreviewSound() {
@@ -2232,8 +2137,18 @@ function doRemoveSound(role: SoundRole, file?: string) {
   try {
     const r = services.removeSound?.(role, file)
     if (r && r.ok) {
-      soundFlash.msg = file ? `已删除${SOUND_ROLE_LABEL[role]}的一段` : `已删除${SOUND_ROLE_LABEL[role]}`
+      // r.removed === 0：文件其实早已不在（例如手动清了 userData 目录），别报「已删除」
+      soundFlash.msg = r.removed === 0
+        ? `${SOUND_ROLE_LABEL[role]}本来就没有可删的音频，已同步记录`
+        : (file ? `已删除${SOUND_ROLE_LABEL[role]}的一段` : `已删除${SOUND_ROLE_LABEL[role]}`)
       refreshSounds()
+      // 共享库清单由 AssetsView 自己拉（父级不持副本），删掉的若是池里那段，
+      // 池列表的勾选态要跟着变 —— 资源卡在本 Tab 里也是异步组件，走同一个素材刷新信号
+      bumpAssetRev()
+    } else {
+      // 早先只在 ok 时写消息：失败时界面静默，用户以为删掉了，再点也没反应
+      soundFlash.err = true
+      soundFlash.msg = '删除失败：' + ((r && r.error) || '未知错误')
     }
   } catch (err: any) {
     soundFlash.err = true
@@ -2695,11 +2610,7 @@ function doRemoveSkins(ids: string[]) {
     }
     skinFlash.msg = `已删除 ${r.removed ?? ids.length} 张形象`
     refreshSkin()
-    // 一张都不剩了还停在「自定义」就无图可显示，回退内置形象
-    if (!skinGallery.value.items.length && cfg.skin === 'custom') {
-      cfg.skin = DEFAULT_SKIN
-      patchCfg({ skin: cfg.skin })
-    }
+    noteSkinRemoved()
   } catch (err: any) {
     skinFlash.err = true
     skinFlash.msg = '删除失败：' + String(err?.message || err)
@@ -2717,15 +2628,34 @@ function doRemoveSkin(id: string) {
     }
     skinFlash.msg = '已删除该形象'
     refreshSkin()
-    // 一张都不剩了还停在「自定义」就无图可显示，回退内置形象
-    if (!skinGallery.value.items.length && cfg.skin === 'custom') {
-      cfg.skin = DEFAULT_SKIN
-      patchCfg({ skin: cfg.skin })
-    }
+    noteSkinRemoved()
   } catch (err: any) {
     skinFlash.err = true
     skinFlash.msg = '删除失败：' + String(err?.message || err)
   }
+}
+// 删完形象后回正配置：早先只在「画廊被删空」时回退默认，删掉的恰好是正在用的那张、
+// 但还剩别的图时，宿主会把 current 悄悄换成剩余第一张 —— 挂件跟着换图，用户却不知道
+// 自己「换了形象」。这里把配置与宿主 current 对齐，并在被换掉时明说换成了哪张。
+function noteSkinRemoved() {
+  const g = skinGallery.value
+  if (cfg.skin === 'custom') {
+    if (!g.items.length) {
+      cfg.skin = DEFAULT_SKIN
+      patchCfg({ skin: cfg.skin })
+      skinFlash.msg += '；画廊已空，已改用默认形象'
+    } else if (g.current) {
+      // 宿主删掉 current 时已把当前位交给剩余第一张（顺序可能变），这里取回来告知用户换成哪张了。
+      // cfg.skin 保持 custom 是对的：custom 的语义就是「用宿主 current 那张」，回填反而会改掉这一层
+      skinFlash.msg += `；现在使用「${g.current}」`
+    }
+    return
+  }
+  // 选的是内置 / 共享角色：它被删掉时配置仍指着它，挂件会退回默认而界面上没有任何提示
+  if (g.items.some((it) => it.id === cfg.skin)) return
+  cfg.skin = DEFAULT_SKIN
+  patchCfg({ skin: cfg.skin })
+  skinFlash.msg += '；画廊里已没有它了，已改用默认形象'
 }
 
 // —— 自定义气泡图片（点鲸鱼抽到「动图组」时随机显示一张） ——
@@ -2872,6 +2802,10 @@ const assetsBusy = ref(false)
 const mediaRefreshTick = ref(0)
 // 「展开形象卡」指令计数器：AssetsView 内部 watch 它自增即展开（折叠态是本组件私有，父级改不了）
 const browseSkinsTick = ref(0)
+// 资源卡的「外部改了素材」信号：清空音效槽位（doRemoveSound）发生在父级，而共享库池列表
+// 在 AssetsView 内部，父级没有它的 ref（异步组件、恒挂载），故用自增计数通知它重拉
+const assetRev = ref(0)
+function bumpAssetRev() { assetRev.value++ }
 
 // 皮肤包 / 共享素材的「已装清单」与「正在使用的形象缺失」判定，都随「形象」卡下沉到了
 // AssetsView（它自己 listSkinPacks / listSharedSkins 并渲染下载态）。这里不再持有镜像副本 ——
@@ -2894,11 +2828,17 @@ function sharedSkinThumbDataUrl(id: string) {
 // 库清单由 AssetsView 自己 listSharedSounds 拉（点开卡片时才拉），父级不再持副本
 
 // 「未使用」= 磁盘上有、但按当前设置不会播放 / 显示的素材：
-// 形象：画廊里除正在使用的那张以外的每一张（形象选的是内置时，整柜都没在用）
+// 形象：画廊里「正在用的那张」以外的一些（见下）
 // 音效：音效开关关 → 全部未使用；按压/释放看「音色」是否自定义；四类提醒音看对应提醒开关
+// ⚠️ 早先这里写的是 `cfg.skin === 'custom' ? current : ''`：一旦选了内置/共享角色，
+// cfg.skin 就不是 custom，cur 恒为空 → 画廊里每一张都算「未使用」，点「清除未使用」
+// 会把用户自己导入的整柜形象连同正在用的那张一起删光。现在三种情形分别取「正在用的 id」：
+// 选了画廊里的某张就用它；选了内置/历史/共享角色（可能本机还没下载）用 cfg.skin 本身；
+// 选了 custom 用画廊 current —— 无论如何，正在用的那张永不算「未使用」
 const unusedSkinIds = computed(() => {
-  const cur = cfg.skin === 'custom' ? skinGallery.value.current : ''
-  return skinGallery.value.items.filter((it) => it.id !== cur).map((it) => it.id)
+  const s = cfg.skin
+  const keep = s === 'custom' ? skinGallery.value.current : s
+  return skinGallery.value.items.filter((it) => it.id !== keep).map((it) => it.id)
 })
 const unusedSoundRoles = computed(() => {
   const out: SoundRole[] = []
@@ -3197,9 +3137,9 @@ function doCheckUpdate(force: boolean) {
     .then((r: any) => {
       updateResult.value = r || null
       if (!r || !r.ok) updateMsg.value = '检查失败：' + ((r && r.error) || '未知错误')
-      // 版本比较的基准是 GitHub 主线，可能领先于 uTools 市场 —— 只写「去市场更新」会让
-      // 市场尚未同步的用户白跑一趟，所以同时指出项目主页这条路
-      else if (r.hasUpdate) updateMsg.value = '发现新版本 v' + r.latest + '（当前 v' + r.current + '），可在插件市场更新；市场尚未同步时可到「项目主页」下载'
+      // 版本比较的基准是 GitHub 主线（见宿主 api.checkUpdate），可能领先于 uTools 市场 ——
+      // 所以只说「发现新版本」，不引导去别处下载：市场要等审核通过才同步，用户此刻能做的只有等
+      else if (r.hasUpdate) updateMsg.value = '发现新版本 v' + r.latest + '（当前 v' + r.current + '），等待插件市场审核通过后即可在此更新'
       else updateMsg.value = '已是最新版本'
     })
     .catch((err: any) => {
@@ -3250,7 +3190,7 @@ function applyConfig(c: any) {
   cfg.bubble = c.bubble && typeof c.bubble === 'object'
     ? c.bubble
     : { v: 1, on: false, items: [], lib: [], tapAdvance: false, dwell: 5, dragLines: [], system: {} }
-  cfg.menuBtn = c.menuBtn !== false
+  cfg.menuBtn = c.menuBtn !== false; cfg.liteMode = c.liteMode === true // 缺回填会让开关重开设置页后弹回去
   cfg.onTop = c.onTop !== false
   cfg.lowAlertOn = c.lowAlertOn !== false
   cfg.lowAlertAmount = typeof c.lowAlertAmount === 'number' ? c.lowAlertAmount : LOW_ALERT_DEFAULT.CNY
@@ -3258,9 +3198,12 @@ function applyConfig(c: any) {
   cfg.budgetAmount = typeof c.budgetAmount === 'number' ? c.budgetAmount : 0
   cfg.dropAlertOn = c.dropAlertOn === true
   cfg.dropAlertAmount = typeof c.dropAlertAmount === 'number' ? c.dropAlertAmount : 5
-  // 内置（随包）与历史内置 id 都原样保留：老配置可能是已移出包的 id，下载回来就能用，
-  // 这里打回默认会让「一下载就发现我选的形象被改了」
-  cfg.skin = c.skin === 'custom' || LEGACY_BUILTIN_SKINS.includes(c.skin) ? c.skin : DEFAULT_SKIN
+  // 内置（随包）/ 历史内置 / 共享角色 id（如 s34330e4aba）一律原样保留 —— 换电脑后配置同步了、
+  // 形象没下载时，留住 id 才能在资源卡里认出「正在用的就是这张、点它下载」；打回默认等于悄悄
+  // 改掉用户的选择。形态校验与宿主 store.normSkin 同口径
+  cfg.skin = c.skin === 'custom' || LEGACY_BUILTIN_SKINS.includes(c.skin) || /^[\w-]{1,40}$/.test(c.skin)
+    ? c.skin
+    : DEFAULT_SKIN
   cfg.theme = c.theme === 'dark' || c.theme === 'sakura' || c.theme === 'fantasy' ? c.theme : 'default'
   // 界面深浅色回填：非法值按 auto 处理（与宿主 normUiMode 同口径）。
   // 回填后立即重应用：启动首次应用拿的是本地默认 auto，存储里的手动 light/dark 这时才到达，
@@ -3340,7 +3283,7 @@ function applyConfig(c: any) {
   cfg.offworkStart = normOffworkHm(c.offworkStart, OFFWORK_DEFAULTS.start)
   cfg.offworkEnd = normOffworkHm(c.offworkEnd, OFFWORK_DEFAULTS.end)
   cfg.offworkDays = normOffworkDays(c.offworkDays, OFFWORK_DEFAULTS.days)
-  cfg.offworkShowSec = c.offworkShowSec !== false
+  cfg.offworkShowSec = c.offworkShowSec !== false; cfg.offworkBeforeRing = c.offworkBeforeRing === true; cfg.offworkClock12 = c.offworkClock12 === true // 12 小时制：缺回填会让下拉框在重开设置页后弹回 24h
   cfg.offworkRing = c.offworkRing !== false; cfg.ringWidth = ['thin', 'thick'].includes(c.ringWidth) ? c.ringWidth : 'normal'; cfg.ringFollowTheme = c.ringFollowTheme !== false // 外圈粗细带档位校验（非法回默认 normal），圈色默认跟随主题；缺回填会让 LookView 的下拉框空选
   cfg.offworkWeekendOn = c.offworkWeekendOn === true
   cfg.offworkPaydayOn = c.offworkPaydayOn === true
@@ -3386,6 +3329,7 @@ function applyConfig(c: any) {
   }
   cfg.foldDefaults = nextFoldDefaults
   cfg.foldRemember = c.foldRemember !== false
+  cfg.tabScrollKeep = c.tabScrollKeep === true // 必须回填，否则重开设置页后「记住滚动位置」开关会自己弹回去
   // 推给已挂载的 useFold 实例。initial 只在首屏回填时为 true ——
   // 后续每次保存都会再走一遍 applyConfig，那时是用户真的改了默认值 / 关了记忆，要立刻生效
   setFoldPrefs({ remember: cfg.foldRemember, defaults: cfg.foldDefaults, initial: !foldPrefsReady })
@@ -3507,6 +3451,8 @@ const taskbarText = computed(() => {
 //    故与任务栏状态同频（2s）轮询，并在一键显示/隐藏时先乐观置位、由下一轮轮询校正。
 function widgetVisibleSync() {
   widgetVisible.value = services.isWidgetVisible?.() !== false
+  const ts = services.getWidgetTimerState?.()
+  widgetTimer.value = { running: ts?.running === true, paused: ts?.paused === true, finished: ts?.finished === true }
 }
 
 // 任务栏状态每 2s 同步一次（immediate：启动时先同步一次，不必等第一个间隔）
@@ -3612,9 +3558,9 @@ onMounted(() => {
       refreshTodayModels()
       loadModelTemplates()
       reloadModels()
-      refreshSounds()
+      // 极简：气泡 / 音效卡片都已隐藏、开关被宿主强制关，这两轮预读（读盘 + base64 过 IPC）纯白耗
+      if (cfg.liteMode !== true) { refreshSounds(); refreshBubbles() }
       refreshSkin()
-      refreshBubbles()
     } catch (err) {}
     // 更新检查与首次引导也一并后置：它们都涉及网络/弹窗，不能挡住首屏
     try { if (cfg.updateCheckOn) doCheckUpdate(false) } catch (err) {}
@@ -3688,8 +3634,9 @@ onUnmounted(() => {
                 :title="`${t.label}（快捷键 Ctrl+${i + 1}）`"
                 @click="onTabClick(t.key)">{{ t.label }}</button>
         <!-- 自定义显示管理入口：齿轮 + 文字（纯图标用户看不出这是什么，历史反馈里被当成"设置"）
-             放在 Tab 行末尾，与分组标签同一行，不额外占一行 -->
-        <button type="button" class="display-manager-btn" @click="showDisplayManager = true" title="管理显示内容：隐藏分组 / 卡片、调整分组顺序">⚙ 显示管理</button>
+             放在 Tab 行末尾，与分组标签同一行，不额外占一行。
+             极简模式下不显示：它管的是分组 / 卡片的勾选，而那些此刻已被极简挡掉，勾了也看不见 -->
+        <button v-if="!liteOn" type="button" class="display-manager-btn" @click="showDisplayManager = true" title="管理显示内容：隐藏分组 / 卡片、调整分组顺序">⚙ 显示管理</button>
       </div>
       <!-- 卡片搜索：输入即跨 Tab 过滤出命中的卡片（见 SEARCH_INDEX）。清空 / Esc 回到正常 Tab 视图；
            Ctrl+K 直接聚焦这里（不用先找输入框） -->
@@ -3819,7 +3766,6 @@ onUnmounted(() => {
               :search-active="searchActive"
               :services="services"
               :builtin-skins="BUILTIN_SKINS"
-              :legacy-builtin-skins="LEGACY_BUILTIN_SKINS"
               :skin-meta="skinMeta"
               :skin-gallery="skinGallery"
               :skin-unused="skinUnused"
@@ -3858,6 +3804,7 @@ onUnmounted(() => {
                 :class="cardCls('bubbleCustom')"
                 :cfg="cfg"
                 :widget-visible="widgetVisible"
+                :widget-timer="widgetTimer"
                 @patch="patchCfg" />
 
     <!-- [资源] 素材集中管理：概览（占用 / 清理 / 素材包）· 导入的形象 · 导入的音效 · 内置资源对照。
@@ -3892,6 +3839,7 @@ onUnmounted(() => {
       :builtin-skins="BUILTIN_SKINS"
       :legacy-builtin-skins="LEGACY_BUILTIN_SKINS"
       :shared-skin-pack-skins="SHARED_SKIN_PACK_SKINS"
+      :sounds-shared-meta="soundsSharedMeta"
       :browse-skins-tick="browseSkinsTick"
       @patch="patchCfg"
       @media-changed="onMediaChanged"
@@ -3923,6 +3871,9 @@ onUnmounted(() => {
       @toggle-skin-hint="skinHintOpen = !skinHintOpen"
       @stop-preview="stopPreviewSound"
       @refresh-sounds="refreshSounds"
+      @refresh-shared-sounds="bumpAssetRev"
+      @shared-sounds-meta="onSharedSoundsMeta"
+      :asset-rev="assetRev"
       @refresh-skin="refreshSkin"
       @refresh-bubbles="refreshBubbles"
     />
@@ -4018,7 +3969,7 @@ onUnmounted(() => {
     <HelpView
       v-if="cardOn('help', 'help')"
       :class="cardCls('help')"
-      :services="services"
+      :services="services" :cfg="cfg" @patch="patchCfg"
       :err-detail="errDetail"
       :err-flash="errFlash"
       @copy-cmd="copyHotkeyCmd"
@@ -5775,7 +5726,7 @@ onUnmounted(() => {
          只在「开发者」Tab、非搜索态、**且运行在 uTools 开发模式**下渲染；入口本身还要 config.debugTools 打开才显示。
          三条只读自检各自一行、结论就地写在行内；「演练提醒」只投递不写幂等位，「注入旧数据」会真写入。 -->
     <DevView
-      v-if="devMode && !searchActive && activeTab === 'dev'"
+      v-if="!liteOn && devMode && !searchActive && activeTab === 'dev'"
       :services="services"
       :debug-on="cfg.debugTools"
       :row="dbg.row"
@@ -5834,7 +5785,7 @@ onUnmounted(() => {
 
     <!-- 自定义显示管理弹窗 -->
     <DisplayManager
-      v-if="showDisplayManager"
+      v-if="showDisplayManager && !liteOn"
       :visible="showDisplayManager"
       :cfg="cfg"
       :tabs="TABS"

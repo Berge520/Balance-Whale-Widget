@@ -26,11 +26,11 @@ export const SEARCH_INDEX: Record<string, { label: string; tab: TabKey; keys: st
   usage: { label: '用量与账本', tab: 'usage', keys: '用量 趋势 账本 历史 区间 导出 csv 导入 校准 额度 单价 模型占比 明细 币种 汇率 保留' },
   models: { label: '模型与余额', tab: 'usage', keys: '模型 余额 提供商 厂商 刷新 api key 额度 主显示 密钥 凭据 token 名称 类型 币种 接口 地址 base url scale 认证 字段 路径 取值 倍数 重置 提醒 阈值' },
   notify: { label: '提醒与通知', tab: 'usage', keys: '提醒 通知 系统通知 邮件 smtp 预算 低余额 波动 免打扰 预警 阈值 端口 ssl tls 直连 账号 授权码 发件人 收件人 主题 前缀 停留 峰谷 切换' },
-  focus: { label: '专注与待办', tab: 'usage', keys: '专注 专注与计时 专注与待办 番茄 计时 倒计时 统计 连续 待办 清单 任务 勾选 完成 轮次 分钟 目标 专注中 改名 删除' },
+  focus: { label: '专注与待办', tab: 'usage', keys: '专注 专注与计时 专注与待办 番茄 计时 倒计时 统计 连续 待办 清单 任务 勾选 完成 轮次 分钟 目标 专注中 改名 删除 添加待办 快速添加 随手记 快捷键 绑定 指令' },
   timer: { label: '计时设置', tab: 'usage', keys: '计时 计时器 番茄 番茄钟 番茄循环 倒计时 正计时 定时 默认时长 快捷时长 档位 休息 短休 长休 每几轮进长休 自动衔接 下一条待办 待办 自动开始 到点 到点提醒 留言 气泡 常驻 只显计时 记住 邮件 系统通知 计时设置' },
-  offwork: { label: '下班倒计时', tab: 'usage', keys: '下班 倒计时 上班 工时 打卡 工作日 周末 发薪日 发薪 工资 时薪 今日已赚 估算 秒 显示 距离下班 距离上班 已下班 休息日 外圈 进度圈 进度环 进度 圈' },
-  window: { label: '挂件窗口', tab: 'window', keys: '窗口 显隐 位置 复位 透明度 穿透 吸附 翻转 避让 任务栏 间距 插件 滚动条 置顶 锁定 贴边 宽度' },
-  help: { label: '使用帮助', tab: 'help', keys: '帮助 快捷键 使用说明 故障排查 日志 新手引导 异常 详情' },
+  offwork: { label: '下班倒计时', tab: 'usage', keys: '下班 倒计时 上班 工时 打卡 工作日 周末 发薪日 发薪 工资 时薪 今日已赚 估算 秒 显示 距离下班 距离上班 已下班 休息日 外圈 进度圈 进度环 进度 圈 时间格式 12小时制 24小时制 小时制 上午 下午' },
+  window: { label: '挂件窗口', tab: 'window', keys: '窗口 显隐 位置 复位 透明度 穿透 吸附 翻转 避让 任务栏 间距 插件 滚动条 置顶 锁定 贴边 宽度 极简 极简模式 低配 性能 省电 精简' },
+  help: { label: '使用帮助', tab: 'help', keys: '帮助 快捷键 使用说明 故障排查 日志 新手引导 异常 详情 滚动 滚动位置 记住 切分组 切组' },
   backup: { label: '备份与恢复', tab: 'data', keys: '备份 恢复 导出 导入 json 迁移 密码 加密 凭据 气泡 泡泡 素材 待办 专注 记录' },
   privacy: { label: '清除数据', tab: 'data', keys: '清除 数据 隐私 重置 卸载 凭据 挂件 账本 窗口 素材 按压 气泡 泡泡 待办 专注 记录' },
   dshMain: { label: 'DeepSeek Harness（dsh）', tab: 'dev', keys: 'dsh harness 启动 重启 结束 更新 版本 端口 注册源 node 日志 状态 安装 目录 命令 地址 使用 打开 Web UI 时用 内置浏览器 系统浏览器 外部浏览器' },
@@ -47,6 +47,15 @@ export const SEARCH_INDEX: Record<string, { label: string; tab: TabKey; keys: st
 
 // 核心卡片不可隐藏：隐藏会导致核心功能不可用
 export const CORE_CARDS: readonly string[] = ['credentials', 'window', 'look']
+
+// —— 极简模式（liteMode）在设置页的收敛白名单 ——
+// 只留「还起作用」的几组：用量 = 余额 / 账本 / 模型（挂件显示的正是它）；窗口 = 挂件的显隐 /
+// 位置 / 穿透（得能找回它、也能关掉极简）；数据 = 凭据（没 key 就没余额）、备份、清除数据；
+// 外观 = 形象（极简仍显示鲸鱼）、关于 = 版本与更新。
+// 资源（素材导入）、帮助（讲的多是已暂停的功能）、开发者（dsh 占资源）不显示。
+// 只影响渲染，不动用户的隐藏 / 顺序配置；关掉极简即原样回来。
+export const LITE_TABS: readonly string[] = ['usage', 'window', 'data', 'look', 'help']
+export const LITE_CARDS: readonly string[] = ['usage', 'models', 'credentials', 'backup', 'privacy', 'window', 'look', 'about']
 
 // 含核心卡片的 Tab 同样不可整体隐藏：Tab 级隐藏会连带藏掉里面的核心卡片，
 // 与「核心卡片不可隐藏」的承诺冲突（凭据 / 挂件窗口 / 挂件外观 分别落在 data / window / look）。

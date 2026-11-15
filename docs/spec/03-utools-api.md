@@ -15,9 +15,10 @@
 7. 透明区点击穿透：`win.setIgnoreMouseEvents(ignore, { forward:true })`，配合页面侧 `document.elementFromPoint` + 鲸鱼像素 alpha 命中测试，动态开关。**去重要点**：`forward:true` 下页面会收到高频 mousemove，每次移动都发一次 `whale:ignore-mouse` 纯属浪费：页面侧 `sendIgnoreMouse()` 与宿主侧 `ipc.js` 各自缓存「上次下发的值」，值不变直接 return；宿主侧缓存必须**按窗口实例失效**（`getWindow()` 引用变化即清空），窗口重建后的新窗口默认不穿透，必须重新下发。页面侧 pointermove 的命中测试用 rAF 合并（每帧最多一次）。另见第 16 条（穿透总开关与悬停接管）。
 8. preload 改动不热更，需在 uTools 开发者工具里**重新加载插件**；子窗 devtools：焦点在挂件窗口上按 `Ctrl+Shift+I`。
 9. 动态插件无法开机自启；改为「呼出指令即创建」，创建后独立窗口常驻。
-10. **自定义快捷键**：uTools 没有「插件内注册任意快捷键」的 API。做法是在 `plugin.json` 的 `features` 新增一条功能（配 `mainHide:true` 使其触发时不弹出搜索框），用户在「设置 → 全局功能」为该指令绑定全局快捷键。现有两条：
+10. **自定义快捷键**：uTools 没有「插件内注册任意快捷键」的 API。做法是在 `plugin.json` 的 `features` 新增一条功能（配 `mainHide:true` 使其触发时不弹出搜索框），用户在「设置 → 全局功能」为该指令绑定全局快捷键。现有三条（另有 `whale-timer` / `whale-refresh` 同样走这条路径，以 `public/plugin.json` 实际内容为准）：
     - `code:"whale-toggle"`（指令「显示/隐藏挂件」「切换挂件」）：`onPluginEnter` 收到后调 `toggleWidget()` 显隐挂件；
     - `code:"whale-passthrough"`（指令「切换鼠标穿透」「鼠标穿透」）：取反配置 `passThrough` → `patchConfig` + `pushConfig()` + `emitConfigChange()` + `utools.showNotification` 反馈。**这是穿透开启后最可靠的关闭入口**（穿透时挂件菜单点不到）。
+    - `code:"whale-todo"`（**regex 指令** `^\s*(?:待办|todo)\s+\S` + 纯文本「添加待办」「快速待办」）：在 uTools 搜索框直接敲「待办 买牛奶」即记下（`action.payload` 是输入原文，宿主去掉前缀后调 `settings.todoAdd`，系统通知回显），不弹窗；只点纯文本指令 / 绑全局快捷键（payload 里没有内容）则 `ensureWidget` + `sendWidgetCmd('todo-add-focus')`，唤出挂件并聚焦待办输入框。`todoOn` 关着时两种入口都只发通知提示去设置页开启 —— 悄悄写进清单但挂件里看不见，只会让人以为没生效。**uTools 会忽略匹配任意内容的正则**（如 `.*`），regex 必须带具体前缀。
     因 `utools.redirectHotKeySetting` 每次调用都会新增一条待绑定项、无「只跳转不新增」的接口，设置页每条指令给两条路径：①「复制指令名」（`utools.copyText(<指令名>)`）+ 文字步骤（`Ctrl+,` → 全局功能 → 新增 → 填指令名），用于首次手动绑定、不新增多余项；②「新增快捷键」调用 `redirectHotKeySetting(<指令名>)` 直接跳转并新增待绑定项，用于绑定被删后重加（`App.vue` 的 `copyHotkeyCmd(label)` / `addHotkey(label)` 已参数化，默认「显示/隐藏挂件」）。
 11. **调试日志统一走门控函数**：主窗统一用 `lib/log.js` 的 `log()/logErr()`，**`DEV` 恒为 true**（v1.6.1 起不再取 `utools.isDev()`）—— 打包版与开发版行为一致，两版都落盘，便于用户取证；悬浮窗 `floating-page.js` 通过 `window.whale.dev`（preload 透传）判断。不要再直接写 `console.log/error`。挂件子窗 `devTools` 亦恒为 true。
     - **同步落盘**：`lib/log.js` 除控制台外，用 `appendFileSync` 同步追加到 `%TEMP%\whale-debug.log`（`utools.getPath('temp')`，进程随时被 uTools 结束也不丢）。主窗 `services.js`、悬浮窗 `floating.js` 均接入同一份日志，并各自打印 `utools.getWindowType()`，用于复盘「挂件消失」类生命周期问题。设置页提供「复制诊断日志」(`getDebugLog()`) 与「打开日志文件」(`openLogFile()`)。

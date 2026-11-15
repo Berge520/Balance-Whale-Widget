@@ -30,8 +30,9 @@ test('切 Tab 统一走 onTabClick：清搜索 + 回页面顶部', () => {
   assert.ok(start > 0 && end > start, '找不到 onTabClick')
   const body = app.slice(start, end)
   assert.match(body, /clearSearch\(\)/, '点 Tab 应退出搜索态')
-  assert.match(body, /activeTab\.value = key/, '点 Tab 应切到目标组')
-  assert.match(body, /scrollPageTop\(\)/, '点 Tab 应回顶')
+  // 切组动作收口在 composables/useTabScroll.ts（App.vue 有行数棘轮），这里只要求传对目标组
+  assert.match(body, /tabScrollSwitch\(activeTab\.value, key/, '点 Tab 应切到目标组')
+  assert.match(body, /scrollPageTop\)/, '点 Tab 应回顶')
 
   const topStart = app.indexOf('function scrollPageTop(')
   const topEnd = app.indexOf('// 点击 / 快捷键', topStart)
@@ -47,6 +48,17 @@ test('切 Tab 统一走 onTabClick：清搜索 + 回页面顶部', () => {
   const watchEnd = app.indexOf('const darkPollTimer', watchStart)
   assert.ok(watchStart > 0 && watchEnd > watchStart, '找不到 visibleTabs 的自动跳组 watch')
   assert.match(app.slice(watchStart, watchEnd), /scrollPageTop\(\)/, '自动跳组也要回顶')
+})
+
+test('切分组记忆滚动位置：关时回顶，开时恢复该组位置', () => {
+  // 逻辑外置在 composable 里（App.vue 行数棘轮），这里钉住它的三条分支
+  const src = fs.readFileSync(new URL('../src/composables/useTabScroll.ts', import.meta.url), 'utf8')
+  assert.match(src, /if \(from === to\)/, '点当前组要单独处理')
+  assert.match(src, /delete memo\[to\]/, '点当前组要清掉该组的记忆位置')
+  assert.match(src, /if \(!keep\(\)\)/, '开关关着时应直接切组 + 回顶')
+  assert.match(src, /setTab\(to\)/, '应切到目标组')
+  assert.match(src, /window\.scrollY/, '应记住当前组的滚动位置')
+  assert.match(src, /window\.scrollTo\(\{ top: target/, '应恢复目标组的位置')
 })
 
 test('快捷键：Ctrl+1..7 / Ctrl+K / Alt+←→，输入框与弹层内让位', () => {

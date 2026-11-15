@@ -161,7 +161,6 @@ test('倒计时只在「停在倒计时页」时渲染：自定义步骤隐藏�
       'var offworkOn = !!s.offworkOn;',
       'var bubbleTimerActive = !!s.timer;',
       'var bubbleRemindActive = !!s.remind;',
-      'var bubblePreviewActive = !!s.preview;',
       'var bubbleRandomActive = !!s.random;',
       'var bubbleActive = !!s.active;',
       'var bubbleIdx = s.idx || 0;',
@@ -178,7 +177,7 @@ test('倒计时只在「停在倒计时页」时渲染：自定义步骤隐藏�
   const base = { offworkOn: true, active: true, modelOn: true, items: [stepA] }
   assert.equal(factory({ ...base, idx: 0 }, P), false) // 第一页 = 步骤页：倒计时不渲染
   assert.equal(factory({ ...base, idx: 1 }, P), true) // 末页 = 倒计时页
-  for (const flag of ['timer', 'remind', 'preview', 'random']) {
+  for (const flag of ['timer', 'remind', 'random']) {
     assert.equal(factory({ ...base, idx: 1, [flag]: true }, P), false, flag + ' 应压过队列')
   }
 })
@@ -191,10 +190,9 @@ test('临时接管者都清掉队列态（否则点击会被翻页分支截胡�
   const flip = page.indexOf('if (bubbleActive) {')
   const takeover = page.indexOf('if (bubbleRandomActive || bubbleTimerActive) {')
   assert.ok(flip > 0 && takeover > flip, '翻页分支必须在临时接管分支之前')
-  // render 的兜底顺序：计时 → 提醒 → 试播 → 队列当前页 → 随机台词
+  // render 的兜底顺序：计时 → 提醒 → 队列当前页 → 随机台词（试播不是分支：它顶替整条队列）
   const order = ['bubbleTimerActive && timerActive()', 'bubbleRemindActive && bubbleRemindLines',
-    'bubblePreviewActive && previewSession', 'PAGES.isCustom(curPage)',
-    'bubbleRandomActive && bubbleRandomLines'].map((s) => page.indexOf(s))
+    'PAGES.isCustom(curPage)', 'bubbleRandomActive && bubbleRandomLines'].map((s) => page.indexOf(s))
   assert.ok(order.every((p) => p > 0), 'render 兜底分支缺失')
   assert.deepEqual(order.slice().sort((x, y) => x - y), order, 'render 兜底分支顺序被改动')
 })
