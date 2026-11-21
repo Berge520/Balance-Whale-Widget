@@ -19,9 +19,7 @@ import assert from 'node:assert/strict'
 import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
-import { createRequire } from 'node:module'
-
-const require = createRequire(import.meta.url)
+import { loadLib } from './helpers/lib.mjs'
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-widget-drag-'))
 
@@ -67,8 +65,8 @@ globalThis.utools = {
   sendToParent: () => {},
 }
 
-const widget = require('../public/preload/lib/widget.js')
-const { patchConfig } = require('../public/preload/lib/store.js')
+const widget = loadLib('widget')
+const { patchConfig } = loadLib('store')
 
 // 任务栏轮询会干扰记账且拖慢用例，关掉
 patchConfig({ avoidTaskbar: false })

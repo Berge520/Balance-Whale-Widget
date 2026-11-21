@@ -12,7 +12,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
 import os from 'node:os'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
 // ── utools 桩：只为了让 log.js 能定位日志目录（dsh-web 顶层 require 它）──
 globalThis.utools = {
@@ -20,8 +20,7 @@ globalThis.utools = {
   dbStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
 }
 
-const require = createRequire(import.meta.url)
-const dshWeb = require('../public/preload/lib/dsh-web.js')
+const dshWeb = loadLib('dsh-web')
 const { alive } = dshWeb
 
 // 起一个只回 401 的最小服务：401 是 dsh 未带 token 时的真实响应，也证明「任意状态码都算活」

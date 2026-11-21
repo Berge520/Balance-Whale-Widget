@@ -8,6 +8,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { mainCss } from './_css.mjs'
 
 const read = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
 
@@ -28,20 +29,24 @@ test('气泡 HUD 只在 fantasy 主题显示，且装饰不参与命中', () => 
 
 test('背景氛围跟随界面深浅色（深色 / 浅色 / 媒体）', () => {
   const look = read('src/views/LookView.vue')
+  // 背景氛围 / 视频壁纸正文在 PageVisualCard（从 LookView 拆出），配色仍在 LookView
+  const page = read('src/components/PageVisualCard.vue')
   // 气泡配色不再用设置页内的预览图（改配色直接在真实挂件上弹泡演示），故这里钉 theme-preview
   assert.match(look, /<select :value="cfg\.theme"/)
   assert.match(look, /window\.services\?\.themePreview\?\.\(\{ theme, ms: 3200 \}\)/)
-  assert.match(look, /bg-gallery/)
-  assert.match(look, /value: 'deep'/)
-  assert.match(look, /value: 'aurora'/)
-  assert.match(look, /value: 'video'/)
-  assert.match(look, /下载视频壁纸/)
-  const app = read('src/App.vue')
-  assert.match(app, /document\.documentElement\.classList\.toggle\('bg-' \+ m/)
+  assert.match(page, /bg-gallery/)
+  assert.match(page, /value: 'deep'/)
+  assert.match(page, /value: 'aurora'/)
+  assert.match(page, /value: 'video'/)
+  assert.match(page, /下载视频壁纸|重新下载/)
+  // 2026-11-17：背景层整体拆到 components/BgLayer.vue，相关断言改查该组件；
+  // html 上的 bg-* 氛围类仍在设置页壳层，P2 第三十三批起归 composables/usePageTheme.ts
+  const bg = read('src/components/BgLayer.vue')
+  assert.match(read('src/composables/usePageTheme.ts'), /document\.documentElement\.classList\.toggle\('bg-' \+ m/)
   // 媒体背景不再限定 fantasy（浅色 / 深色都要生效）
-  assert.match(app, /function bgVideoWanted\(\) \{\s*return cfg\.bgMode === 'video'/)
-  assert.match(app, /function bgCustomWanted\(\) \{\s*return cfg\.bgMode === 'custom' && !!cfg\.bgMediaId/)
-  const css = read('src/main.css')
+  assert.match(bg, /function bgVideoWanted\(\) \{\s*return props\.cfg\.bgMode === 'video'/)
+  assert.match(bg, /function bgCustomWanted\(\) \{\s*return props\.cfg\.bgMode === 'custom' && !!props\.cfg\.bgMediaId/)
+  const css = mainCss()
   // 深色（含未至之境）与浅色各有一套配色；浅色不能只靠 fantasy 前缀
   assert.match(css, /html\.dark\.bg-deep body::before/)
   assert.match(css, /html\.dark\.bg-aurora body::before/)
@@ -60,19 +65,27 @@ test('背景氛围跟随界面深浅色（深色 / 浅色 / 媒体）', () => {
 })
 
 test('视频壁纸：只读本地缓存、设置页播放、下载前不碰挂件', () => {
+  // 2026-11-17：视频/媒体背景层拆到 components/BgLayer.vue，父级只按 ref 取播放态
+  const bg = read('src/components/BgLayer.vue')
   const app = read('src/App.vue')
   const look = read('src/views/LookView.vue')
-  assert.match(app, /services\.bgVideoData\?\.\(\)/)
-  assert.match(app, /<video[^>]*:src="bgVideoUrl"/)
-  assert.match(app, /preload="auto"/)
+  assert.match(bg, /services\.bgVideoData\?\.\(\)/)
+  assert.match(bg, /<video[^>]*:src="bgVideoUrl"/)
+  assert.match(bg, /preload="auto"/)
   // 浏览器默认策略会拦截静音自动播放：必须有一次显式播放入口 + 首次交互兜底
-  assert.match(app, /function playBgVideo\(\)/)
-  assert.match(app, /onBgMediaGesture/)
-  assert.match(look, /播放视频/)
+  assert.match(bg, /function playBgVideo\(\)/)
+  assert.match(bg, /onBgMediaGesture/)
+  // 父级必须持有背景层实例引用，片头与 PageVisualCard 的状态都从它取
+  assert.match(app, /<BgLayer[\s\S]{0,200}ref="bgLayerRef"/)
+  assert.match(app, /const bgLayerRef = ref<InstanceType<typeof BgLayer> \| null>\(null\)/)
+  // 播放入口按钮在「设置页视觉」卡正文（PageVisualCard），LookView 只转发 emit
+  const page = read('src/components/PageVisualCard.vue')
+  assert.match(page, /播放视频/)
+  assert.match(page, /bg-media-play/)
   assert.match(look, /bg-media-play/)
   // 播放层是装饰：必须禁用命中，且不参与无障碍树
-  assert.match(app, /class="bg-video-layer"[^>]*aria-hidden="true"/)
-  const css = read('src/main.css')
+  assert.match(bg, /class="bg-video-layer"[^>]*aria-hidden="true"/)
+  const css = mainCss()
   assert.match(css, /html\.bg-video \.bg-video-layer,[\s\S]*?pointer-events: none;/)
   // 下载链路只在设置页服务里，挂件 preload 不得引用
   const floating = read('public/preload/floating.js')
@@ -83,6 +96,6 @@ test('菜单与设置页的 HUD 角标存在', () => {
   const menu = read('public/floating.css')
   assert.match(menu, /html\.fantasy \.dshwv-menu \{[\s\S]*?background-image:/)
   assert.match(menu, /html\.fantasy \.dshwv-group-head \{[\s\S]*?box-shadow: inset 2px 0 0 rgba\(57, 255, 209/)
-  const main = read('src/main.css')
+  const main = mainCss()
   assert.match(main, /html\.dark\.fantasy \.card \{[\s\S]*?background-image:/)
 })

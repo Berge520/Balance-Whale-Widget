@@ -20,7 +20,7 @@ import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
 // ── utools 桩 ──
 // configure() 的入参是完整配置对象（调用方一律走 syncConfig → readConfig()），
@@ -36,8 +36,7 @@ globalThis.utools = {
   },
 }
 
-const require = createRequire(import.meta.url)
-const dsh = require('../public/preload/lib/dsh.js')
+const dsh = loadLib('dsh')
 const { startMode, elevateOutcome, configure, snapshot, readConfig, __state: st, __buildElevateScripts } = dsh
 
 const setElevated = (v) => { stored = { dshElevated: v }; configure(readConfig()) }

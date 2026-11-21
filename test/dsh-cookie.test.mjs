@@ -12,10 +12,9 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
-const require = createRequire(import.meta.url)
-const { parseSetCookie, parseSetCookies } = require('../public/preload/lib/dsh-cookie.js')
+const { parseSetCookie, parseSetCookies } = loadLib('dsh-cookie')
 
 const URL0 = 'http://127.0.0.1:3080/?token=abc'
 // 与 2026-11-11 实测响应头同形（value 里含 '.'，签名串很长）

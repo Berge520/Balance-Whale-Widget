@@ -6,7 +6,12 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 
 const view = fs.readFileSync(new URL('../src/views/FocusView.vue', import.meta.url), 'utf8')
-const tpl = view.slice(view.indexOf('<template>'), view.lastIndexOf('</template>'))
+// 2026-11-21：待办清单（两张表 + 行内高级设置）整段下沉到 views/TodoList.vue，
+// 行级断言改读该组件；「进入改名时收起」这类父级状态动作仍读 FocusView。
+const list = fs.readFileSync(new URL('../src/views/TodoList.vue', import.meta.url), 'utf8')
+// 2026-11-21：提醒域整段沉到该 composable（FocusView 有行数棘轮），摘要断言改读域文件
+const remind = fs.readFileSync(new URL('../src/composables/useTodoRemind.ts', import.meta.url), 'utf8')
+const tpl = list.slice(list.indexOf('<template>'), list.lastIndexOf('</template>'))
 
 test('设置项收进「更多」折叠块，且块内三类控件齐全', () => {
   assert.match(tpl, /v-if="openTodo\[it\.id\]"\s+class="todo-adv"/, '高级设置块应由 openTodo 门控')
@@ -23,8 +28,8 @@ test('设置项收进「更多」折叠块，且块内三类控件齐全', () =>
 test('折叠态有一行摘要：计时 / 提醒的非默认值都可见', () => {
   assert.match(tpl, /todoBrief\(it\)/, '折叠态没渲染摘要')
   assert.match(view, /function todoBrief\(/, '缺 todoBrief()')
-  assert.match(view, /function remindBrief\(/, '缺 remindBrief()')
-  assert.match(view, /class="todo-sum"/, '摘要没有自己的行内元素')
+  assert.match(remind, /function remindBrief\(/, '缺 remindBrief()')
+  assert.match(tpl, /class="todo-sum"/, '摘要没有自己的行内元素')
 })
 
 test('折叠按钮可访问，改名时自动收起', () => {

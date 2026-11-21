@@ -17,7 +17,12 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 
 const read = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
-const app = read('src/App.vue')
+// P2 第四十一批：cfg 出厂默认值整段沉到 constants/config-defaults.ts，
+// 「有默认值」类断言改读该文件；回填断言见 applySrc
+const app = read('src/constants/config-defaults.ts')
+// P2 第三十四批：applyConfig 整段沉到 composables/useConfigApply.ts，
+// 「有回填」类断言改读该文件
+const applySrc = read('src/composables/useConfigApply.ts')
 
 // 平铺键口径：`cfg.foo` 之后不能紧跟 `.` / `?.` / `[`（那些是对象内字段，逐个回填另算）
 const flatKeys = (file) => [...new Set(
@@ -33,13 +38,13 @@ for (const file of ['src/views/TimerView.vue', 'src/views/LookView.vue']) {
   })
 
   test(`${file} 用到的 cfg 键在 applyConfig 里有回填`, () => {
-    const missing = keys.filter((k) => !new RegExp(`cfg\\.${k}\\s*=`).test(app))
+    const missing = keys.filter((k) => !new RegExp(`cfg\\.${k}\\s*=`).test(applySrc))
     assert.deepEqual(missing, [], `applyConfig 缺少回填：${missing.join(', ')}`)
   })
 }
 
 // NotifyView 的提醒文案直接读 cfg.alerts 渲染 textarea；不回填的话保存并重开设置页会整体显示为空。
 test('applyConfig 有提醒文案 alerts 的回填', () => {
-  assert.match(app, /cfg\.alerts\[[^\]]+\]\s*=|Object\.assign\(cfg\.alerts/, 'applyConfig 缺少 cfg.alerts 回填')
+  assert.match(applySrc, /cfg\.alerts\[[^\]]+\]\s*=|Object\.assign\(cfg\.alerts/, 'applyConfig 缺少 cfg.alerts 回填')
 })
 

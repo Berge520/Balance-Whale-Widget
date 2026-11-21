@@ -25,9 +25,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
-
-const require = createRequire(import.meta.url)
+import { loadLib } from './helpers/lib.mjs'
 
 // ── utools 桩（dsh-dump → dsh → log 需要）──
 // dbStorage 用内存 Map，模拟真实存储行为；测试用不到值，但桩必须存在
@@ -44,8 +42,9 @@ globalThis.utools = {
   },
 }
 
-const dump = require('../public/preload/lib/dsh-dump.js')
-const dsh = require('../public/preload/lib/dsh.js')
+const dump = loadLib('dsh-dump')
+const parse = loadLib('dsh-dump-parse')
+const dsh = loadLib('dsh')
 
 // ── 真实 dump 样例（从本机 `--profile web --dump-config` 实跑输出里摘出来的形态）──
 const SAMPLE = [
@@ -84,6 +83,36 @@ test('stripAnsi 去掉 ANSI 颜色转义与 BOM，并统一换行', () => {
 test('stripAnsi 处理 null/undefined 不抛错', () => {
   assert.equal(dump.stripAnsi(null), '')
   assert.equal(dump.stripAnsi(undefined), '')
+})
+
+// ── 纯解析层 dsh-dump-parse.js ──
+// 拆出去的实现与 dsh-dump.js 的再导出必须是同一引用：否则两处各持一份，
+// 改了一边另一边静默不动（单测全绿但宿主走的是旧解析）。
+test('dsh-dump-parse：可直接加载，且 dsh-dump 的再导出是同一引用', () => {
+  assert.equal(dump.stripAnsi, parse.stripAnsi)
+  assert.equal(dump.parseSectionHead, parse.parseSectionHead)
+  assert.equal(dump.parseDump, parse.parseDump)
+  assert.equal(dump.buildLayers, parse.buildLayers)
+  assert.equal(dump.diffTrees, parse.diffTrees)
+  assert.equal(dump.sectionBundles, parse.sectionBundles)
+})
+
+test('normPkgName / seenInTree：去 scope、小写；三源任一命中即算生效', () => {
+  assert.equal(parse.normPkgName('@Linxin666/DSH-Web-All'), 'dsh-web-all')
+  const tree = parse.sectionBundles({
+    sections: [{ bundle: '@a/b', ids: ['MountId'] }],
+    entries: { '0:x': { name: '@a/RealName' } },
+  })
+  assert.deepEqual(tree.bundles, ['b'])
+  assert.deepEqual(tree.ids, ['mountid'])
+  assert.deepEqual(tree.names, ['realname'])
+  assert.equal(tree.complete, true)
+  assert.equal(parse.seenInTree('@a/b', tree), true)
+  assert.equal(parse.seenInTree('realname', tree), true)
+  assert.equal(parse.seenInTree('mountid', tree), true)
+  assert.equal(parse.seenInTree('nope', tree), false)
+  assert.equal(parse.seenInTree('b', null), false)
+  assert.equal(parse.sectionBundles(null).complete, false)
 })
 
 // ── parseSectionHead ──

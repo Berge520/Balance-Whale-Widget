@@ -17,7 +17,7 @@ import assert from 'node:assert/strict'
 import os from 'node:os'
 import path from 'node:path'
 import fs from 'node:fs'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
 // ── utools 桩 ──
 // savePath / openPath 是「对话框返回什么」的可控开关；null 代表用户点了取消。
@@ -36,11 +36,10 @@ globalThis.utools = {
   showOpenDialog: () => (openPath ? [openPath] : null),
 }
 
-const require = createRequire(import.meta.url)
-const assets = require('../public/preload/lib/assets.js')
-const skins = require('../public/preload/lib/skins.js')
-const sounds = require('../public/preload/lib/sounds.js')
-const bubbles = require('../public/preload/lib/bubbles.js')
+const assets = loadLib('assets')
+const skins = loadLib('skins')
+const sounds = loadLib('sounds')
+const bubbles = loadLib('bubbles')
 
 const MAGIC = 'WHALEASSET1'
 const KIND = 'balance-whale-widget-assets'

@@ -1,10 +1,14 @@
 <script lang="ts" setup>
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { msgCls, useFlashShow } from '../composables/useFlash'
 import { useFold } from '../composables/useFold'
 import { useHotkey } from '../composables/useHotkey'
 // 指令名唯一副本：全局快捷键绑的是 plugin.json 的 cmds 文本，构建期交叉校验
 import { CMD_TODO } from '../constants/commands'
+import { useTodoRemind } from '../composables/useTodoRemind'
+import { useTodoUndo } from '../composables/useTodoUndo'
+// 待办清单（未完成 / 已完成两张表 + 行内高级设置）整段下沉
+import TodoList from './TodoList.vue'
 import type {
   TodoItem,
   TodoLimits,
@@ -130,7 +134,7 @@ function addTodo() {
 // 第二次进到这里会因 editingId 为空直接返回，不会重复提交（也不会把 Esc 的取消又提交回去）
 const editingId = ref('')
 const editingText = ref('')
-const editInput = ref<HTMLInputElement | HTMLInputElement[] | null>(null)
+// 改名输入框的聚焦随「待办清单」一起下沉到 views/TodoList.vue（输入框在那边，ref 也归那边）
 function startEdit(it: TodoItem) {
   editingId.value = it.id
   editingText.value = it.text
@@ -156,15 +160,6 @@ function commitEdit() {
 function cancelEdit() {
   editingId.value = ''
 }
-watch(editingId, (v) => {
-  if (!v) return
-  nextTick(() => {
-    const el = editInput.value
-    const node = Array.isArray(el) ? el[0] : el
-    node?.focus()
-    node?.select()
-  })
-})
 
 function toggleDone(it: TodoItem, e: Event) {
   applyResult(props.services.todoSetDone?.(it.id, (e.target as HTMLInputElement).checked))
@@ -207,103 +202,22 @@ function setTodoTimerMins(it: TodoItem, e: Event) {
 }
 
 // —— 到点提醒 ——
-// 只提醒、不自动开始计时：到点判定与分发都在宿主（preload 的 reminders.js + services 的 tick），
-// 这里只负责把用户选的形态 / 时刻写回，回填仍走 applyResult（失败原因由宿主给）
-const REMIND_KINDS = [
-  { v: 'once', label: '一次性' },
-  { v: 'daily', label: '每天' },
-  { v: 'weekdays', label: '工作日' },
-  { v: 'weekly', label: '每周' },
-] as const
-const WEEK_DAYS = [
-  { v: 1, label: '一' }, { v: 2, label: '二' }, { v: 3, label: '三' }, { v: 4, label: '四' },
-  { v: 5, label: '五' }, { v: 6, label: '六' }, { v: 0, label: '日' },
-]
-function setRemind(it: TodoItem, patch: Record<string, any>) {
-  applyResult(props.services.todoSetDue?.(it.id, {
-    remindOn: it.remindOn, remindKind: it.remindKind, remindAt: it.remindAt, remindDow: it.remindDow, ...patch,
-  }))
-}
-function onRemindToggle(it: TodoItem, e: Event) {
-  const on = (e.target as HTMLInputElement).checked
-  const kind = it.remindKind || 'once'
-  // 重复形态的 0 只可能是「未选时刻」，而 0 分钟正好是 00:00：直接开等于半夜响。
-  // 所以开启时补 09:00（540）；一次性没有默认时刻，保持 0（= 还没选时间，不参与判定）
-  const at = on && kind !== 'once' ? it.remindAt || 540 : it.remindAt
-  setRemind(it, { remindOn: on, remindAt: at })
-}
-function onRemindKind(it: TodoItem, e: Event) {
-  const kind = (e.target as HTMLSelectElement).value
-  const at = Number(it.remindAt) || 0
-  // once 存绝对 ms、其余存当天分钟数，两套量纲不能原样搬过去：
-  // 分钟数被 once 当成 epoch ms → 1970 年，宿主扫描到「已到点」会立刻补一条提醒；
-  // ms 被重复形态 clamp → 23:59。所以换形态时重算：能读回「几点」就带过去，
-  // 读不回来就回落（重复 09:00 / 一次性置空 = 还没选时刻）
-  let nextAt = at
-  if (kind === 'once') {
-    nextAt = 0
-  } else if (at > 1439) {
-    const d = new Date(at)
-    nextAt = d.getHours() * 60 + d.getMinutes()
-  } else if (!at) {
-    nextAt = 540
-  }
-  setRemind(it, { remindKind: kind, remindAt: nextAt })
-}
-function onRemindDow(it: TodoItem, e: Event) {
-  setRemind(it, { remindDow: Number((e.target as HTMLSelectElement).value) || 0 })
-}
-// once 用 datetime-local（转 ms）；其余用 time（转当天分钟数）
-function remindShown(it: TodoItem): string {
-  const at = Number(it.remindAt) || 0
-  if (it.remindKind === 'once') {
-    if (!at) return ''
-    const d = new Date(at)
-    const p = (n: number) => String(n).padStart(2, '0')
-    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`
-  }
-  const p = (n: number) => String(n).padStart(2, '0')
-  return `${p(Math.floor(at / 60))}:${p(at % 60)}`
-}
-function onRemindTime(it: TodoItem, e: Event) {
-  const el = e.target as HTMLInputElement
-  const v = el.value
-  if (!v) {
-    // 重复形态的 remindAt 是当天分钟数，0 在引擎里是合法 00:00（会半夜提醒）：
-    // 清空输入表达不了「不设时刻」，这里回退原值 —— 要停提醒只能关掉勾选。
-    // once 的 0 表示「还没选时间」，保持原语义
-    if (it.remindKind !== 'once') { el.value = remindShown(it); return }
-    setRemind(it, { remindAt: 0 })
-    return
-  }
-  if (it.remindKind === 'once') {
-    const ms = new Date(v).getTime()
-    setRemind(it, { remindAt: Number.isFinite(ms) ? ms : 0 })
-  } else {
-    const [h, m] = v.split(':').map((x) => Number(x) || 0)
-    setRemind(it, { remindAt: Math.max(0, Math.min(1439, h * 60 + m)) })
-  }
-}
+// 整段（频次 / 周几 / 时刻换算 / 收起态摘要）已沉到 composables/useTodoRemind.ts；
+// 写回仍走宿主 todoSetDue，回填交给 applyResult。
+const {
+  REMIND_KINDS, WEEK_DAYS, remindOpen,
+  onRemindToggle, onRemindKind, onRemindDow, onRemindTime, remindShown, remindBrief, toggleRemind,
+} = useTodoRemind({
+  getServices: () => props.services,
+  mutate: (r) => applyResult(r),
+})
 
 // —— 行内折叠：高级设置默认收起，折叠态用一行摘要兜住非默认值 ——
 const openTodo = ref<Record<string, boolean>>({})
 function toggleTodoMore(it: TodoItem) {
   openTodo.value[it.id] = !openTodo.value[it.id]
 }
-// 折叠态摘要：只写非默认项（不计时 / 未提醒都不占字），收起来也不丢信息
-function remindBrief(it: TodoItem): string {
-  if (!it.remindOn) return ''
-  const at = Number(it.remindAt) || 0
-  const kind = it.remindKind || 'once'
-  const p = (n: number) => String(n).padStart(2, '0')
-  if (kind === 'once') {
-    if (!at) return '提醒 未选时间'
-    const d = new Date(at)
-    return `提醒 ${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
-  }
-  const kindLabel = kind === 'daily' ? '每天' : kind === 'weekdays' ? '工作日' : '每周'
-  return `提醒 ${kindLabel} ${p(Math.floor(at / 60))}:${p(at % 60)}`
-}
+// 折叠态摘要：提醒部分由 useTodoRemind 的 remindBrief 提供，这里只拼计时方式
 function todoBrief(it: TodoItem): string {
   const parts: string[] = []
   if (it.tm === 'down') parts.push(`倒计时 ${it.mins} 分`)
@@ -326,38 +240,13 @@ function removeTodo(it: TodoItem) {
 }
 
 // —— 删除撤回 ——
-// 删除由宿主立即执行（挂件侧同步消失）；宿主在内存里留最近一条快照，这里只负责撤回条的生命周期。
-// 刻意不在前端延迟删除：那样关掉设置页 / 插件崩溃会让「已删除」变成没删，挂件也会在撤回窗口里
-// 继续显示旧数据，等于把一次性操作拆成两套事实。
-const UNDO_MS = 8000
-const undo = ref<{ id: string; text: string } | null>(null)
-let undoTimer = 0
-function stopUndoTimer() {
-  if (undoTimer) { window.clearTimeout(undoTimer); undoTimer = 0 }
-}
-function dismissUndo() {
-  stopUndoTimer()
-  undo.value = null
-}
-function showUndo(it: TodoItem) {
-  stopUndoTimer()
-  undo.value = { id: it.id, text: it.text }
-  undoTimer = window.setTimeout(dismissUndo, UNDO_MS)
-}
-// 悬停时暂停自动消失：8 秒对「看到提示再移鼠标去点」刚好够，但别让手慢的用户点空
-function pauseUndo() { stopUndoTimer() }
-function resumeUndo() {
-  if (undo.value && !undoTimer) undoTimer = window.setTimeout(dismissUndo, UNDO_MS)
-}
-function undoRemove() {
-  const cur = undo.value
-  if (!cur) return
-  dismissUndo()
-  const r = props.services.todoUndoRemove?.(cur.id)
-  if (!r) { show('当前宿主不支持撤回', true); return }
-  applyResult(r)
-  if (r.ok) show(`已撤回删除「${cur.text}」`)
-}
+// 整段（8 秒倒计时 / 悬停暂停 / 撤回调用 / 卸载清理）已沉到 composables/useTodoUndo.ts；
+// 删除仍由宿主立即执行，这里只负责撤回条的生命周期。
+const { undo, dismissUndo, showUndo, pauseUndo, resumeUndo, undoRemove } = useTodoUndo({
+  getServices: () => props.services,
+  show: (msg, err) => show(msg, err),
+  mutate: (r) => applyResult(r),
+})
 function clearDone() {
   applyResult(props.services.todoClearDone?.())
 }
@@ -368,12 +257,7 @@ const openTodoList = computed(() => todo.value.items.filter((x) => !x.done))
 const doneList = computed(() => todo.value.items.filter((x) => x.done))
 const doneCount = computed(() => doneList.value.length)
 
-// 高级设置里的「提醒」再收一层：计时方式与改名是一次性的，提醒要在四种频次 + 周几 + 时刻
-// 里挑，展开就是一大片。收起态用摘要（每天 09:00 这种）兜住，展开后才出现全部控件
-const remindOpen = ref<Record<string, boolean>>({})
-function toggleRemind(it: TodoItem) {
-  remindOpen.value[it.id] = !remindOpen.value[it.id]
-}
+// 高级设置里的「提醒」折叠态已随 useTodoRemind 搬走（remindOpen / toggleRemind）。
 
 // 订阅宿主推送：挂件里勾选 / 设为专注，都会让本页立刻跟上。
 // v1.16 起不再订阅 onFocusChange —— 本页已不显示轮次与明细，计时结束无需刷新这里
@@ -383,7 +267,6 @@ onMounted(() => {
 })
 onUnmounted(() => {
   unsubTodo?.()
-  stopUndoTimer()
   stop()
 })
 </script>
@@ -444,125 +327,44 @@ onUnmounted(() => {
       还没有待办。上方输入框写一条回车即添加；双击文字改名，「更多」里设计时与提醒。
     </p>
 
-    <!-- 未完成：常显。行内只放「最常按得到」的动作，其余收进「更多」 -->
-    <ul v-if="openTodoList.length" class="todo-list">
-      <li v-for="it in openTodoList" :key="it.id" class="todo-item"
-          :class="{ focus: todo.focusId === it.id }">
-        <input type="checkbox" :checked="it.done" aria-label="标记为已完成"
-               @change="toggleDone(it, $event)" />
-        <input v-if="editingId === it.id" ref="editInput" class="todo-edit" type="text"
-               :value="editingText" :maxlength="limits?.textMax"
-               @input="onEditInput" @keydown.enter="onEditEnter" @keydown.esc="cancelEdit"
-               @blur="commitEdit" />
-        <span v-else class="todo-text" :title="it.text + '（双击修改）'" @dblclick="startEdit(it)">{{ it.text }}</span>
-        <!-- 累计轮数：宿主 syncTodoRounds 从会话明细回填的派生值，只在有过记录时出现。
-             口径与挂件「最近」一致 —— 倒计时走完才算一轮，休息与中途放弃不计 -->
-        <em v-if="it.rounds > 0" class="todo-rounds"
-            :title="'累计完成 ' + it.rounds + ' 轮'">{{ it.rounds }} 轮</em>
-        <!-- v1.16 起不再挂「当前任务 / 专注中」标签：focusId 到点、暂停、打完卡都不清，
-             拿它当指示灯会一直亮着骗人。状态只由行底色 + 按钮淡化暗示，
-             真正的「还在计时吗」由挂件里的计时窗口回答 -->
-        <!-- 行内操作区：固定在主行右侧（窄窗整组换行）。只放动作，
-             折叠摘要 / 高级设置另行整行，避免把按钮挤到下一行、每行看着三层高 -->
-        <span class="todo-ops">
-          <!-- 「开始」= 设为当前专注 + 让挂件按这条自己的计时方式启动（v1.16 起）。
-               原来这里是「设为专注 / 取消专注」独立按钮，与「开始」并列 —— 做一件事却要按两下，
-               且挂件里同一个位置叫「开始」，两处心智对不上。现在：
-               · 未专注 → 点它一次性完成「专注 + 开始」，不计时的那条只标专注（文案随之为「专注」）
-               · 已专注 → 不重复发 focus（宿主是开关语义，再发会取消），只把计时拉起来 -->
-          <button class="todo-act todo-start" type="button"
-                  :title="todo.focusId === it.id ? '在挂件里开始这条的计时' : startLabel(it)"
-                  @click="startTodo(it)">{{ todo.focusId === it.id ? '开始' : startLabel(it) }}</button>
-          <button class="todo-act todo-more" type="button"
-                  :aria-expanded="!!openTodo[it.id]" @click="toggleTodoMore(it)">
-            {{ openTodo[it.id] ? '收起' : '更多' }}<span class="todo-caret" aria-hidden="true">{{ openTodo[it.id] ? '▴' : '▾' }}</span>
-          </button>
-          <button class="todo-act todo-del" type="button" @click="removeTodo(it)">删除</button>
-        </span>
-        <!-- 折叠态摘要：非默认设置用一行灰字兜住，收起来也不丢信息 -->
-        <span v-if="!openTodo[it.id] && todoBrief(it)" class="todo-sum">{{ todoBrief(it) }}</span>
-        <!-- 高级设置：计时 / 时长 / 提醒 / 改名。默认收起，避免每行常显五六个控件 -->
-        <div v-if="openTodo[it.id]" class="todo-adv">
-          <label class="todo-timer" title="挂件里点这条的「开始」时，按这个方式计时">
-            <span class="todo-est-label">计时</span>
-            <select class="todo-timer-select" :value="it.tm" @change="setTodoTimerMode(it, $event)">
-              <option v-for="m in TIMER_MODES" :key="m.v" :value="m.v">{{ m.label }}</option>
-            </select>
-            <template v-if="it.tm === 'down'">
-              <input class="todo-est-input" type="number" min="1" max="600" step="1"
-                     title="倒计时分钟数（1–600）" :value="it.mins" @change="setTodoTimerMins(it, $event)" />
-              <span class="todo-est-label">分</span>
-            </template>
-            <!-- 指向：这里的分钟数只管这一条待办；全局默认时长与四档快捷按钮在下方「计时设置」里认 -->
-            <span class="todo-hint">默认时长与档位见下方「计时设置」</span>
-          </label>
-          <button class="todo-act" type="button" @click="startEdit(it)">改名</button>
-          <!-- 提醒单独一层折叠：四种频次 + 周几 + 时刻一起展开就是一大片，
-               而绝大多数待办并不需要提醒；收起态摘要直接播报「每天 09:00」 -->
-          <span class="todo-remind-row">
-            <button class="todo-act todo-remind-toggle" type="button"
-                    :aria-expanded="!!remindOpen[it.id]" @click="toggleRemind(it)">
-              提醒<span class="todo-caret" aria-hidden="true">{{ remindOpen[it.id] ? '▴' : '▾' }}</span>
-            </button>
-            <em v-if="!remindOpen[it.id]" class="todo-remind-brief">{{ remindBrief(it) || '未设置' }}</em>
-          </span>
-          <label v-if="remindOpen[it.id]" class="todo-remind" title="到点只提醒，不自动开始计时">
-            <input type="checkbox" :checked="it.remindOn" @change="onRemindToggle(it, $event)" />
-            <template v-if="it.remindOn">
-              <select class="todo-timer-select" :value="it.remindKind" @change="onRemindKind(it, $event)">
-                <option v-for="k in REMIND_KINDS" :key="k.v" :value="k.v">{{ k.label }}</option>
-              </select>
-              <select v-if="it.remindKind === 'weekly'" class="todo-timer-select" :value="it.remindDow" @change="onRemindDow(it, $event)">
-                <option v-for="w in WEEK_DAYS" :key="w.v" :value="w.v">周{{ w.label }}</option>
-              </select>
-              <input :type="it.remindKind === 'once' ? 'datetime-local' : 'time'"
-                     class="todo-est-input" :value="remindShown(it)" @change="onRemindTime(it, $event)" />
-            </template>
-          </label>
-        </div>
-      </li>
-    </ul>
-
-    <!-- 已完成：整体折叠，标题直接报条数。勾掉只是「留着对账」，
-         不该继续占着今天的视线；展开后条目与未完成同一套行结构 -->
-    <template v-if="doneList.length">
-      <h3 class="card-sub card-sub-toggle" role="button" tabindex="0"
-          :aria-expanded="foldOpen('done')"
-          @click="toggleFold('done')"
-          @keydown.enter.prevent="toggleFold('done')"
-          @keydown.space.prevent="toggleFold('done')">
-        已完成<span class="fold-caret">{{ foldOpen('done') ? '▾' : '▸' }}</span>
-        <em>共 {{ doneCount }} 条</em>
-      </h3>
-      <ul v-if="foldOpen('done')" class="todo-list">
-        <li v-for="it in doneList" :key="it.id" class="todo-item done">
-          <input type="checkbox" :checked="it.done" aria-label="标记为未完成"
-                 @change="toggleDone(it, $event)" />
-          <!-- 已完成条目只是被一条实线划掉（.todo-item.done .todo-text），不删除、不挪走：
-               留在「已完成」折叠组里对账，勾选框随时能点回来 -->
-          <input v-if="editingId === it.id" ref="editInput" class="todo-edit" type="text"
-                 :value="editingText" :maxlength="limits?.textMax"
-                 @input="onEditInput" @keydown.enter="onEditEnter" @keydown.esc="cancelEdit"
-                 @blur="commitEdit" />
-          <span v-else class="todo-text" :title="it.text + '（双击修改）'" @dblclick="startEdit(it)">{{ it.text }}</span>
-          <!-- 已完成条目也留着累计轮数：勾掉只是对账，轮数是「这条到底做了多少」的记录 -->
-          <em v-if="it.rounds > 0" class="todo-rounds"
-              :title="'累计完成 ' + it.rounds + ' 轮'">{{ it.rounds }} 轮</em>
-          <span class="todo-ops">
-            <button class="todo-act todo-del" type="button" @click="removeTodo(it)">删除</button>
-          </span>
-        </li>
-      </ul>
-    </template>
-
-    <!-- 上限只在快满时才说：平时「上限 200 条」对用户没有意义，
-         快满时它才是「该清一清了」的提醒 -->
-    <p v-if="todo.items.length" class="todo-count">
-      已完成 {{ doneCount }} / 共 {{ todo.items.length }} 条<template v-if="limits && todo.items.length >= limits.max - 5">（上限 {{ limits.max }} 条，可清除已完成腾位置）</template>
-    </p>
-    <div v-if="doneCount > 0" class="btn-row">
-      <button class="secondary utils-btn utils-secondary" @click="clearDone">清除已完成（{{ doneCount }}）</button>
-    </div>
+    <!-- 两张清单（未完成 / 已完成）与行内高级设置：整段下沉到 views/TodoList.vue，
+         行内改名的聚焦也随输入框搬过去（父级拿不到子组件的 ref） -->
+    <TodoList :open-items="openTodoList"
+              :done-items="doneList"
+              :focus-id="todo.focusId"
+              :total-count="todo.items.length"
+              :done-count="doneCount"
+              :limits="limits"
+              :editing-id="editingId"
+              :editing-text="editingText"
+              :open-todo="openTodo"
+              :remind-open="remindOpen"
+              :done-open="foldOpen('done')"
+              :timer-modes="TIMER_MODES"
+              :remind-kinds="REMIND_KINDS"
+              :week-days="WEEK_DAYS"
+              :start-label="startLabel"
+              :todo-brief="todoBrief"
+              :remind-brief="remindBrief"
+              :remind-shown="remindShown"
+              @toggle-done="toggleDone"
+              @start-edit="startEdit"
+              @edit-input="onEditInput"
+              @edit-enter="onEditEnter"
+              @cancel-edit="cancelEdit"
+              @commit-edit="commitEdit"
+              @start-todo="startTodo"
+              @toggle-more="toggleTodoMore"
+              @remove="removeTodo"
+              @set-timer-mode="setTodoTimerMode"
+              @set-timer-mins="setTodoTimerMins"
+              @toggle-remind="toggleRemind"
+              @remind-toggle="onRemindToggle"
+              @remind-kind="onRemindKind"
+              @remind-dow="onRemindDow"
+              @remind-time="onRemindTime"
+              @toggle-done-fold="toggleFold('done')"
+              @clear-done="clearDone" />
 
     <!-- 删除撤回：固定视口底部，长列表也不会把提示滚出视野；
          Teleport 到 body，避免被卡片 / 吸顶条裁掉；悬停暂停自动消失 -->
@@ -598,210 +400,6 @@ onUnmounted(() => {
 .todo-add input[type='text'] {
   flex: 1;
   min-width: 0;
-}
-.todo-list {
-  list-style: none;
-  margin: 10px 0 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.todo-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--input-bg);
-  flex-wrap: wrap;
-}
-/* 专注中的条目整行描边强调：挂件里显示的「当前任务」就是它 */
-.todo-item.focus {
-  border-color: var(--accent);
-  background: var(--accent-weak);
-}
-.todo-text {
-  flex: 1;
-  min-width: 0;
-  font-size: 13px;
-  color: var(--fg);
-  word-break: break-all;
-  cursor: text;
-}
-/* 已完成：一条实线划掉、但不删条目 —— 留着对账，也随时能点回来。
-   用 1px solid（不是默认的 line-through 细单线，也不必双线）：和正文同一档虚实，
-   读起来是「划掉了」而不是「看不清的灰字」 */
-.todo-item.done .todo-text {
-  text-decoration: line-through;
-  text-decoration-thickness: 1px;
-  text-decoration-color: var(--fg);
-  color: var(--fg-faint);
-}
-/* 累计轮数：正文之外的一枚弱提示，不抢「开始 / 更多 / 删除」的视线；
-   没有轮数时模板不渲染，行高与间距不受影响 */
-.todo-rounds {
-  flex: none;
-  font-size: 11px;
-  font-style: normal;
-  color: var(--fg-faint);
-  white-space: nowrap;
-}
-/* v1.16 起待办行不挂任何常驻文字标签：focusId 到点 / 暂停 / 打完卡都不清，
-   拿它当指示灯会一直亮着骗人。真正的「还在计时吗」由挂件里的计时窗口回答 */
-.todo-edit {
-  flex: 1;
-  min-width: 0;
-}
-/* 折叠态摘要：非默认设置收成一行灰字，控件收起来也不丢信息 */
-.todo-sum {
-  flex-basis: 100%;
-  font-size: 12px;
-  color: var(--fg-faint);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-/* 高级设置块：独占一整行，与主行用虚线分隔 */
-.todo-adv {
-  flex-basis: 100%;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding-top: 6px;
-  border-top: 1px dashed var(--line);
-}
-.todo-est-label {
-  font-size: 11px;
-}
-.todo-est-input {
-  width: 48px;
-  padding: 2px 4px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  background: var(--input-bg);
-  font-size: 12px;
-  text-align: center;
-}
-.todo-est-input::-webkit-inner-spin-button {
-  opacity: 0.5;
-}
-/* 指向「计时设置」的一句：只在高级设置里出现，弱色小字，跟在计时下拉后面 */
-.todo-hint {
-  margin-left: 4px;
-  color: var(--muted);
-  font-size: 11px;
-}
-/* 行内小标签（计时 / 分 / 提醒）：同档字号与弱色，宽度吃内容 */
-.todo-timer {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 12px;
-  color: var(--fg-dim);
-  white-space: nowrap;
-}
-.todo-timer-select {
-  padding: 2px 4px;
-  font-size: 12px;
-}
-/* 到点提醒：与「计时」同一档字号与弱色，时刻输入框放宽到能放下 datetime-local 的日期 */
-.todo-remind {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: 4px;
-  font-size: 12px;
-  color: var(--fg-dim);
-  white-space: nowrap;
-}
-.todo-remind .todo-est-input { width: 130px; }
-/* 提醒开关行：默认收起只露「提醒 ▸ 每天 09:00」这一条，展开后才出现频次 / 周几 / 时刻 */
-.todo-remind-row {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: 4px;
-}
-.todo-remind-brief {
-  font-size: 11px;
-  font-style: normal;
-  color: var(--fg-faint);
-  white-space: nowrap;
-}
-/* 行内操作区：固定在主行右侧；窄窗时整组换行而不是把三个按钮拆散 */
-.todo-ops {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  flex: 0 0 auto;
-  margin-left: auto;
-  flex-wrap: wrap;
-}
-/* 行内动作：去掉「每个按钮一圈边框 + 下划线」的重观感，收成紧凑胶囊。
-   主操作（设为专注）用主题色底，更多是中性弱色，删除平时弱色、悬停才警示 ——
-   一行三四个按钮不再互相抢注意力 */
-.todo-act {
-  height: 24px;
-  padding: 0 8px;
-  border: 1px solid transparent;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--fg-dim);
-  font-size: 12px;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background 0.15s, color 0.15s, border-color 0.15s;
-}
-.todo-act:hover {
-  background: var(--line);
-  color: var(--fg);
-}
-.todo-act:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-.todo-start {
-  color: var(--accent);
-  background: var(--accent-weak);
-  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
-}
-.todo-start:hover {
-  color: var(--accent);
-  background: var(--accent-weak);
-  border-color: var(--accent);
-}
-/* 已在专注中：整行已有强调底色，按钮改成描边即可，避免和行底色糊在一起。
-   「不用再点」也靠这一点暗示：灰下去的不是重点，重点在行本身 */
-.todo-item.focus .todo-start {
-  background: transparent;
-  color: var(--fg-dim);
-  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
-}
-.todo-more,
-.todo-remind-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-}
-.todo-caret {
-  font-size: 9px;
-  opacity: 0.7;
-}
-.todo-del {
-  color: var(--fg-faint);
-}
-.todo-del:hover {
-  color: var(--err);
-  background: color-mix(in srgb, var(--err) 12%, transparent);
-}
-.todo-count {
-  margin: 10px 0 0;
-  font-size: 12px;
-  color: var(--fg-faint);
 }
 /* 删除撤回条：固定底部居中。底色走 --bar-bg（与吸顶 Tab 条同一份不透明底），
    不用 --card-bg / --input-bg 的半透明玻璃 —— 压在两页内容上会透出下面的字，读不清。

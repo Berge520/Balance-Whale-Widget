@@ -5,6 +5,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { mainCss, appCss } from './_css.mjs'
 
 const read = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
 const app = read('src/App.vue')
@@ -62,11 +63,13 @@ test('LookView 里的「设置页视觉」是独立卡，可单独显隐并默�
   assert.match(src, /props\.searchActive \? !searchFoldClosed\./)
 })
 
-// 置顶竖条必须写在全局样式里：置顶 class 由子视图挂在卡根上，App.vue 的 scoped 样式
-// 够不到子组件多根节点里的卡（Vue 只给单根组件下发父 scope id）
+// 置顶竖条必须写在全局样式里：置顶 class 由子视图挂在卡根上，App.vue 的样式
+// 够不到子组件多根节点里的卡（Vue 只给单根组件下发父 scope id）。
+// 2026-11-17：App.vue 的样式已整体抽到 src/app.css（全项目共用一份全局表），断言改为查全表
+// 2026-11-21：两份样式表又按段拆成 src/styles/main|app/*.css，入口只剩 @import 清单（见 test/_css.mjs）
 test('置顶竖条定义在全局样式，子视图的卡根也能用', () => {
-  const css = read('src/main.css')
+  const css = mainCss()
   assert.match(css, /\.card-pinned \{[\s\S]*?box-shadow: inset 3px 0 0 var\(--accent\);/)
-  const appStyle = app.slice(app.indexOf('<style scoped>'))
-  assert.ok(!/\n\.card-pinned \{/.test(appStyle), '置顶竖条不应再写在 App.vue scoped 里')
+  const appStyle = appCss()
+  assert.ok(!/\n\.card-pinned \{/.test(appStyle), '置顶竖条不应再写在 App.vue 的样式表里')
 })

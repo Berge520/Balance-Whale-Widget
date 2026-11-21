@@ -9,10 +9,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
-const require = createRequire(import.meta.url)
-const O = require('../public/preload/lib/offwork.js')
+const O = loadLib('offwork')
 
 // 2026-11-04 是周三（本地时区），2026-11-06 周五、11-07 周六、11-09 周一。
 // 全部用 new Date(y, m, d, h, min, sec) 构造本地时间，避免测试机时区影响。

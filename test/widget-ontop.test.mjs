@@ -32,9 +32,7 @@ import assert from 'node:assert/strict'
 import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
-import { createRequire } from 'node:module'
-
-const require = createRequire(import.meta.url)
+import { loadLib } from './helpers/lib.mjs'
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-widget-ontop-'))
 
@@ -85,9 +83,9 @@ globalThis.utools = {
   sendToParent: () => {},
 }
 
-const widget = require('../public/preload/lib/widget.js')
-const { readConfig, patchConfig } = require('../public/preload/lib/store.js')
-const { WIDGET_AUTOSHOW_MS } = require('../public/preload/lib/constants.js')
+const widget = loadLib('widget')
+const { readConfig, patchConfig } = loadLib('store')
+const { WIDGET_AUTOSHOW_MS } = loadLib('constants')
 
 // 任务栏轮询是 250ms 的 setInterval，测试里不需要它 —— 关掉既免得把事件循环吊住，
 // 也不让 watchTick 里的位置读写干扰记账。

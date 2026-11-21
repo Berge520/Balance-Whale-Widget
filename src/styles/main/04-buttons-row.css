@@ -1,0 +1,25 @@
+/* ===== 文字链按钮：全页统一（单一来源）=====
+   .link-btn 原本只在 App.vue scoped 里定义，AccelView / UsageChart / FirstRunGuide
+   里的同名类在各自模板上是死类 —— 它们还各写了一份「补丁」试图盖它，全在跟一个
+   不存在的全局规则打架（UsageChart 的补丁还把写死的深蓝又抄了一份，深色隐形第二现场）。
+   上提到这里作唯一来源，靠**源序**压过上面的 utils-* 档位（同特异性 (0,1,0)，
+   后来者胜）：`class="link-btn utils-secondary"` 这类组合最终渲染为下划线文字链，
+   与 App.vue 里 60+ 处既有观感一致 —— 下划线就是这类按钮的设计意图。
+
+   ⚠️ 必须放在 utils 档位**之后**，前移会让档位反过来盖掉文字链配色。 */
+.link-btn {
+  margin-top: 10px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--fg-dim);
+  font-size: 12px;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.link-btn:hover {
+  color: var(--fg);
+}

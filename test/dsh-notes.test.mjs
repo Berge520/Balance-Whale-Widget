@@ -1,8 +1,25 @@
 // dsh 更新说明的「区间聚合」与分节归并。
 // 这两块是本模块唯一有真实逻辑的地方，且必须三平台结果一致（纯字符串计算，无 fs / 无平台命令）。
-import test from 'node:test'
+import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import notes from '../public/preload/lib/dsh-notes.js'
+import { loadLib } from './helpers/lib.mjs'
+
+// 正文缓存自 v1.17.0 起落本地磁盘缓存（<userData>/cache/dsh-notes.json），不再进 dbStorage。
+// getPath 必须指到本文件独占的临时目录：指 os.tmpdir() 会读写开发机真实的 %TEMP%\cache，
+// 既污染开发机又让用例之间串数据（缓存命中与否直接决定请求次数断言）
+const USER_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-notes-'))
+globalThis.utools = {
+  getPath: () => USER_DATA,
+  dbStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+}
+after(() => { try { fs.rmSync(USER_DATA, { recursive: true, force: true }) } catch (_) {} })
+const diskCache = loadLib('disk-cache')
+// 每条用例从「无缓存」起步：正文缓存一旦命中就不再发请求，会直接推翻请求次数断言
+test.beforeEach(() => { diskCache.removeCache('dsh-notes') })
 
 const { rangeVersions, splitSections, mergeSections, pickCn, normTitle, releaseMap, boundOf, unghUrl } = notes
 
@@ -479,26 +496,18 @@ test('boundOf：上界取「最晚发布」的版本，而非 semver 最大值',
 // 正文写完即不可变（官方不回改历史 release notes），因此缓存不需要任何失效策略；
 // 一旦有人给缓存加上「按时间失效」，这条用例会红，提醒他先想清楚理由。
 
-// 造一个只认 whale:dshNotes 的内存 dbStorage 桩，并把它装到 globalThis.utools 上
+// 造一个干净的磁盘缓存起点。正文缓存走 disk-cache '<name>' 约定，不再认 dbStorage 键，
+// 所以「预置一份缓存」= 先清场再 writeCache，读回 = readCache。
 function withStorage(seed) {
-  const real = globalThis.utools
-  const bag = new Map()
-  if (seed !== undefined) bag.set('whale:dshNotes', seed)
-  globalThis.utools = {
-    dbStorage: {
-      getItem: (k) => (bag.has(k) ? bag.get(k) : null),
-      setItem: (k, v) => { bag.set(k, v) },
-      removeItem: (k) => { bag.delete(k) },
-    },
-  }
+  diskCache.removeCache('dsh-notes')
+  if (seed !== undefined) diskCache.writeCache('dsh-notes', seed)
   return {
-    bag,
-    stored: () => bag.get('whale:dshNotes'),
-    restore: () => { if (real === undefined) delete globalThis.utools; else globalThis.utools = real },
+    stored: () => diskCache.readCache('dsh-notes'),
+    restore: () => diskCache.removeCache('dsh-notes'),
   }
 }
 
-test('正文落库：取到后写入 whale:dshNotes（第二次看同一区间即 0 请求）', async () => {
+test('正文落库：取到后写入本地缓存（第二次看同一区间即 0 请求）', async () => {
   const store = withStorage()
   const realFetch = globalThis.fetch
   let calls = 0
@@ -567,9 +576,16 @@ test('正文缓存：超出 CACHE_MAX_VERSIONS 时按版本序淘汰最老的', 
   }
 })
 
-test('正文缓存：无 utools 桩时静默降级为「每次重取」，不抛不炸', async () => {
+test('正文缓存：缓存目录不可写时静默降级为「每次重取」，不抛不炸', async () => {
   const real = globalThis.utools
-  delete globalThis.utools
+  // 造一个「数据目录位置落在普通文件下面」的局面：mkdirSync 必然 ENOTDIR，
+  // 等价于磁盘只读 / 路径异常。缓存层要静默降级，绝不能把取说明本身带崩
+  const blocker = path.join(USER_DATA, 'blocker')
+  fs.writeFileSync(blocker, 'x')
+  globalThis.utools = {
+    getPath: () => blocker,
+    dbStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+  }
   const realFetch = globalThis.fetch
   let calls = 0
   globalThis.fetch = async () => {
@@ -577,13 +593,14 @@ test('正文缓存：无 utools 桩时静默降级为「每次重取」，不抛
     return { ok: true, json: async () => [{ tag: 'dsh-v0.1.7-rc.2', markdown: '### 🐛 修复\n- 甲' }] }
   }
   try {
-    assert.equal(notes.loadCached().size, 0, '无桩时读缓存回空 Map')
+    assert.equal(notes.loadCached().size, 0, '写不进去时读缓存回空 Map')
     notes.saveCached(new Map([['0.1.7-rc.2', 'x']])) // 不该抛
     const r = await notes.getNotes({ installed: '0.1.7-alpha.2', target: '0.1.7-rc.2', list: ['0.1.7-alpha.2', '0.1.7-rc.2'] })
     assert.equal(r.ok, true, '缓存不可用不影响取说明本身')
     assert.ok(calls > 0)
   } finally {
     globalThis.fetch = realFetch
-    if (real !== undefined) globalThis.utools = real
+    globalThis.utools = real
+    try { fs.rmSync(blocker, { force: true }) } catch (_) {}
   }
 })

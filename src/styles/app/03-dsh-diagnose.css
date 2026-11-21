@@ -1,0 +1,132 @@
+/* dsh 诊断结果列表：每一项一块，明细缩进在标题下方 */
+.diag-item {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--card-border);
+  background: rgba(127, 127, 127, 0.05);
+}
+.diag-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+/* 标记等宽，避免 [✓]/[!]/[✗] 混排时标题起点参差 */
+.diag-mark {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  flex: none;
+}
+.diag-ok {
+  color: var(--ok);
+}
+.diag-warn {
+  color: var(--warn);
+}
+.diag-bad {
+  color: var(--err);
+}
+.diag-sum {
+  color: var(--fg-dim);
+  font-size: 12px;
+}
+.diag-detail {
+  margin: 6px 0 0 20px;
+}
+.diag-line {
+  margin: 2px 0;
+  font-size: 12px;
+  line-height: 1.6;
+  /* 路径 / 报错原文可能很长，允许横向溢出由外层滚动，不撑破卡片 */
+  word-break: break-all;
+}
+.diag-line-text {
+  color: var(--fg);
+}
+.diag-hint {
+  margin-left: 6px;
+  color: var(--fg-faint);
+}
+.diag-more {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--fg-faint);
+}
+/* 配置转储的 patch 分层列表：每层一块，左侧色条区分 基线 / 包内层 / 用户层 */
+.layer-list {
+  margin-top: 6px;
+}
+.layer-item {
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--card-border);
+  border-left-width: 3px;
+  background: rgba(127, 127, 127, 0.05);
+}
+.layer-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+.layer-kind {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  background: rgba(127, 127, 127, 0.18);
+  color: var(--fg-dim);
+}
+.layer-name {
+  color: var(--fg);
+  word-break: break-all;
+}
+/* 用户层是绝对路径（可达 50+ 字符），不省略会把「N 条目 / M 分节」挤到下一行错位 */
+.layer-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.layer-count {
+  margin-left: auto;
+  flex: none;
+  color: var(--fg-dim);
+  font-size: 12px;
+}
+/* 层里的条目 id：小号等宽、可换行，长列表不溢出卡片 */
+.layer-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 5px 0 0;
+}
+.layer-id {
+  padding: 0 5px;
+  border-radius: 4px;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+  color: var(--fg-dim);
+  background: rgba(127, 127, 127, 0.12);
+  word-break: break-all;
+}
+.layer-more {
+  font-size: 11px;
+  color: var(--fg-dim);
+  align-self: center;
+}
+.layer-base {
+  border-left-color: rgba(127, 127, 127, 0.45);
+}
+.layer-bundle {
+  border-left-color: #4a90d9;
+}
+.layer-user {
+  border-left-color: #e08a2e;
+}

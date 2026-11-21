@@ -14,7 +14,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import {
   CARD_FOLDS, CORE_CARDS, CORE_TABS, FOLD_DEFAULTS, MERGED_CARD_ROOT, SEARCH_INDEX, TABS,
@@ -117,14 +117,32 @@ function viewMapOf(appSrc) {
 function templateCardOrder() {
   const appSrc = readSrc('src/App.vue')
   const views = viewMapOf(appSrc)
+  // 视图文件只取 SFC 的 <template> 段：<script> 里的 import 注释与类型名（SoundRole / MediaItem…）
+  // 会被 PascalCase 规则误认成组件，展开后扫进并不存在的「卡片」，顺序断言便失真。
+  // 与 gen-search-index.mjs 的 templateOf 同口径。
+  const viewTemplate = (file) => {
+    const raw = readSrc(file)
+    const m = raw.match(/<template>([\s\S]*)<\/template>/)
+    return stripComments(m ? m[1] : raw)
+  }
+  // 视图内部也可能有「整卡组件」（如 AssetsView 里的 MediaCard），故递归展开：
+  // 显式相对路径 import 的按同目录解析，不存在则视为纯 UI 组件跳过
+  const walk = (file, cards) => {
+    const dir = path.posix.dirname(file)
+    for (const m of viewTemplate(file).matchAll(CARD_TOKEN)) {
+      if (m[1]) { cards.push(m[1]); continue }
+      let target = views.has(m[2]) ? `src/views/${views.get(m[2])}.vue` : null
+      if (!target && existsSync(path.join(root, dir, `${m[2]}.vue`))) target = `${dir}/${m[2]}.vue`
+      if (target) walk(target, cards)
+    }
+    return cards
+  }
   const cards = []
   for (const m of templateOf(appSrc).matchAll(CARD_TOKEN)) {
     if (m[1]) { cards.push(m[1]); continue }
     const file = views.get(m[2])
     if (!file) continue // 纯 UI 组件（DisplayManager / SkinCropper 等），不含卡片锚点
-    for (const s of stripComments(readSrc(`src/views/${file}.vue`)).matchAll(CARD_TOKEN)) {
-      if (s[1]) cards.push(s[1])
-    }
+    walk(`src/views/${file}.vue`, cards)
   }
   return cards
 }

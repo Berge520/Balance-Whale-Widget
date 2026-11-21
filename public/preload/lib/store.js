@@ -8,8 +8,11 @@ const {
   NEWEST_VERSION, DSH_PORT_DEFAULT, SKIN_PACK_PREFIX_MAX,
   TIMER_LONG_EVERY_DEFAULT, TIMER_LONG_BREAK_DEFAULT, TIMER_PRESETS_DEFAULT, FOCUS_GOAL_MAX,
 } = require('./constants')
-const { logErr } = require('./log')
+const { log, logErr } = require('./log')
 const { errMsg, isIpv4 } = require('./util')
+// 模型运行时状态是纯展示缓存（丢了下次刷新重拉），落本地磁盘而不是同步库（uTools 审核 1.16.0）。
+// disk-cache 只依赖 log / util / data-dir，不会与 store 成环
+const diskCache = require('./disk-cache')
 const reminders = require('./reminders')
 const offwork = require('./offwork')
 
@@ -788,6 +791,31 @@ function normCardOrder(v) {
   }
   return out
 }
+// ── 配置 schema 版本（docs/spec/13-evolution.md §13.5 · P4）──
+//
+// 为什么要有它：配置走「四条手写键表 + 一堆 `p.xxx === true` 归一」，加键时漏一处就会被
+// 静默打回默认（见 test/config.test.mjs 文件头）。这类问题靠补测试发现，但**已经落盘的
+// 老数据**没有编号可循：将来要「把 A 改成 B」时，只能靠猜某个字段存不存在来推断它属于哪一代。
+// 有了版本号，迁移就有明确边界：`< CFG_VERSION` 才迁，迁完一次性写成当前版本。
+//
+// ⚠️ 只有「老数据需要改写」时才 +1，并同时在 MIGRATIONS 里补一条；纯加新键不动它
+//    （新键缺省由 readConfig 的归一化兜底，不算 schema 变更）。
+// ⚠️ 版本号记在 whale:config 的同级更新里，不进 readConfig 的返回值 —— 它是存储元数据，
+//    不是用户设置：进了返回值就会同时进备份 JSON 与「按项清除数据」的比对面，徒增分叉。
+const CFG_VERSION = 1
+// 迁移表：{ <目标版本>: (raw) => patch }，raw 是盘上的原始对象，返回的 patch 由 writeConfig
+// 再走一遍归一化。当前为 1 = 初版，**空表是对的**，不是没做完。
+const CFG_MIGRATIONS = {}
+// 盘上的版本号：缺省 / 非法一律视为 0（初版之前的老数据）
+// 冷路径（仅迁移判断用），所以直接读原值，不借 readConfig
+function storedCfgVersion(raw) {
+  let p = raw
+  if (p === undefined) {
+    try { p = utools.dbStorage.getItem(K.config) } catch (err) { return 0 }
+  }
+  const n = p && typeof p === 'object' ? Number(p.cfgVersion) : NaN
+  return isFinite(n) && n >= 0 ? Math.floor(n) : 0
+}
 // 每张卡的默认展开态：{ foldKey: boolean }。非布尔一律丢掉 —— 宁可回落到模板默认，也不让 'false' 这种字符串变成「真」把卡片全展开
 const FOLD_DEFAULTS_MAX = 64
 function normFoldDefaults(v) {
@@ -987,7 +1015,7 @@ function normPriceModels(list) {
 }
 
 // ──────────────────────────────────────────────
-// 多厂商模型：条目归一化（配置里存用户填的那一份，运行时结果另存 K.models）
+// 多厂商模型：条目归一化（配置里存用户填的那一份，运行时结果另存本地磁盘缓存 cache/models.json）
 // ──────────────────────────────────────────────
 // 模型 id 会用作密钥槽位的键与 IPC 标识，限定字符集；生成的 id 由设置页给出（m + 时间戳）
 function normModelId(v) {
@@ -1093,6 +1121,7 @@ function readConfig() {
   let p = null
   try { p = utools.dbStorage.getItem(K.config) } catch (err) {}
   if (!p || typeof p !== 'object') return dft
+  migrateConfig(p)
   const models = normModels(p.models)
   return {
     scale: normScale(p.scale, dft.scale),
@@ -1237,7 +1266,7 @@ function readConfig() {
     historyKeepDays: Math.round(clampNum(p.historyKeepDays, HISTORY_KEEP_MIN, HISTORY_KEEP_MAX, dft.historyKeepDays)),
     // dsh 快照保留份数（known-good / 手动命名的快照不计入，见 dsh-backup.js#pruneSnapshots）
     dshBackupKeep: Math.round(clampNum(p.dshBackupKeep, DSB_KEEP_MIN, DSB_KEEP_MAX, dft.dshBackupKeep)),
-    // 多厂商模型：models 是用户填的注册表（自动进备份），运行时结果另存 K.models
+    // 多厂商模型：models 是用户填的注册表（自动进备份），运行时结果另存本地磁盘缓存
     models: models,
     mainModelId: normMainModelId(p.mainModelId, models),
     // GitHub 加速：on = 开关意图（实际是否生效以 hosts 文件里的标记块为准）；ips = 可编辑 IP 表；
@@ -1276,6 +1305,34 @@ function readConfig() {
     // 自定义显示：是否记住每张卡上次的展开态（缺省视为开）
     foldRemember: p.foldRemember !== false,
   }
+}
+// 把盘上的老配置迁到 CFG_VERSION（docs/spec/13-evolution.md §13.5）。
+//
+// raw 就是 readConfig 刚读出来的那个对象：迁移表以它为准，迁完再把 patch 叠上去，
+// 这样「先迁后归一」的语义只有一条路径（同一次 readConfig 里立刻读到迁移后的值）。
+// 按版本号升序逐级迁，每级只吃上一级的结果；全部迁完再**一次性**写盘（写盘用 writeConfig，
+// 所以落盘的必然是完整、已归一化的配置，顺带把盘上的脏值一并收敛）。
+// 失败只留痕、不抛：配置读不出来比迁移失败严重得多，宁可让用户先用着老值。
+function migrateConfig(raw) {
+  const at = storedCfgVersion(raw)
+  if (at >= CFG_VERSION) return false
+  try {
+    let next = raw
+    for (let v = at + 1; v <= CFG_VERSION; v++) {
+      const step = CFG_MIGRATIONS[v]
+      if (typeof step !== 'function') continue
+      const patch = step(next)
+      if (patch && typeof patch === 'object') next = Object.assign({}, next, patch)
+    }
+    // 写失败不阻断：下次读还会再迁一遍（迁移步必须幂等）
+    if (writeConfig(next)) {
+      log('[whale][config] 配置已从 v' + at + ' 迁移到 v' + CFG_VERSION)
+      return true
+    }
+  } catch (err) {
+    logErr('[whale][config] 配置迁移失败', err && err.message)
+  }
+  return false
 }
 function writeConfig(cfg) {
   const models = normModels(cfg.models)
@@ -1409,6 +1466,8 @@ function writeConfig(cfg) {
       cardOrder: normCardOrder(cfg.cardOrder),
       foldDefaults: normFoldDefaults(cfg.foldDefaults),
       foldRemember: cfg.foldRemember !== false,
+      // 配置 schema 版本：与配置同一次落盘，缺了下次读又会被当成老数据重迁（见 CFG_VERSION 注释）
+      cfgVersion: CFG_VERSION,
       updatedAt: new Date().toISOString(),
       })
   } catch (err) {
@@ -2081,22 +2140,19 @@ function syncTodoRounds() {
 // 结构：{ [模型 id]: { at, balance, currency, todayUsage, usedPct, resetAt, error, keyId } }。
 // keyId 是该模型密钥的指纹，用于换 Key 时只重置基准、不把两边余额差记成用量。
 // 只用于展示与预警、不参与记账，所以不进备份（备份里的 config.models 才是用户填的那份）。
+// uTools 审核 1.16.0：落本地磁盘缓存文件（cache/models.json），不塞同步库。
 function readModelState() {
   try {
-    const s = utools.dbStorage.getItem(K.models)
+    const s = diskCache.readCache('models')
     if (s && typeof s === 'object') return s
   } catch (err) {}
   return {}
 }
 // 返回是否落盘：状态只是展示缓存（刷新失败下次会重拉），但删除模型时清不掉会让它「复活」，那个入口必须据此报失败
 function writeModelState(state) {
-  try {
-    utools.dbStorage.setItem(K.models, state && typeof state === 'object' ? state : {})
-    return true
-  } catch (err) {
-    logErr('[whale][models] 写模型状态失败', err && err.message)
-    return false
-  }
+  const ok = diskCache.writeCache('models', state && typeof state === 'object' ? state : {})
+  if (!ok) logErr('[whale][models] 写模型状态失败')
+  return ok
 }
 // 删除模型时清掉它的运行时状态（密钥槽位由 settings.js 一并删）。返回是否清干净
 function dropModelState(id) {
@@ -2150,6 +2206,9 @@ module.exports = {
   readConfig,
   writeConfig,
   patchConfig,
+  // 配置 schema 版本：配置内的版本元数据不进返回值，故这两项供文档口径 / 运维核对使用
+  CFG_VERSION,
+  storedCfgVersion,
   renderAlert,
   alertOneLine,
   alertFor,

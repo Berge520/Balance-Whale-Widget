@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { appCss } from './_css.mjs'
 
 const read = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
 const app = read('src/App.vue')
@@ -33,5 +34,7 @@ test('不再有卡内互跳按钮', () => {
   assert.doesNotMatch(timer, /go-card/, 'TimerView 还留着 go-card')
   assert.doesNotMatch(focus, /go-card/, 'FocusView 还留着 go-card')
   assert.doesNotMatch(app, /@go-card=/, '父卡还绑着 @go-card')
-  assert.match(app, /\.card-embedded\s*\{/, '去外框规则应直接落在 .card-embedded 上')
+  // 2026-11-17：App.vue 的样式整体抽到 src/app.css，去外框规则改查该文件
+  // 2026-11-21：该表又按段拆到 src/styles/app/*.css（入口只剩 @import 清单）
+  assert.match(appCss(), /\.card-embedded\s*\{/, '去外框规则应直接落在 .card-embedded 上')
 })

@@ -15,7 +15,7 @@ import assert from 'node:assert/strict'
 import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
 // 本文件的临时目录都登记在这里，跑完统一删。用例内那几处 rmSync 只在断言通过时走得到，
 // 断言一失败就在 %TEMP% 里留一座 whale-dsh-home-* / whale-exact-*- / whale-*install-*
@@ -62,8 +62,9 @@ globalThis.fetch = async () => ({
   text: async () => JSON.stringify(STUB_MANIFEST),
 })
 
-const require = createRequire(import.meta.url)
-const settings = require('../public/preload/lib/settings.js')
+const settings = loadLib('settings')
+const marketParse = loadLib('settings/market-parse')
+const marketPlan = loadLib('settings/market-plan')
 
 // 真实报错原文（2026-09-23 实跑 `dsh plugin --profile web add github:omdsh-dev/DSH-better-sidebar` 抄下来）
 const REAL_OUT = [
@@ -117,6 +118,26 @@ test('parseAllowBuilds：POSIX 绝对路径与相对路径都能抠出来', () =
 test('parseAllowBuilds：大小写不敏感（pnpm 文案可能写作 AllowBuilds）', () => {
   const r = settings.parseAllowBuilds('AllowBuilds:\n  a@https://x.cn/a.tgz: true\n')
   assert.equal(r.key, 'a@https://x.cn/a.tgz')
+})
+
+// ── 纯字符串解析层 market-parse.js ──
+// settings 门面是「(...a) => 域函数(...a)」的薄转发，不是同一引用；这里直接加载新模块，
+// 断言它的解析结果与门面口径一致（拆出去后两处不许漂移）。
+test('market-parse：可直接加载，解析结果与 settings 门面一致', () => {
+  assert.equal(marketParse.parseAllowBuilds(REAL_OUT).key, settings.parseAllowBuilds(REAL_OUT).key)
+  assert.equal(marketParse.tailLines('a\nb\nc', 2), settings.tailLines('a\nb\nc', 2))
+})
+
+test('market-plan：工厂可独立加载并返回 planInstall（不读盘、不起进程）', () => {
+  const plan = marketPlan({
+    dsh: {},
+    dshMarket: {},
+    enforceHostCompat: () => Promise.resolve({}),
+    hostBlockedResult: () => ({}),
+    realizedOf: () => '',
+    hostCompatView: () => ({}),
+  })
+  assert.equal(typeof plan.planInstall, 'function')
 })
 
 // ── 安装期间必须播「阶段旁白」，否则日志卡空白像卡死 ──
@@ -370,7 +391,7 @@ test('marketInstall dryRun：exact 要求目标版本形如 x.y.z，预发布后
 // ⚠️ 打桩说明：marketUpdate 会真的调 dsh.installPluginPkg（起 pnpm 子进程）。
 //    这里替换 dsh 模块上的那个函数，模拟「pnpm 报成功但什么也没改」，其余链路（快照、
 //    回读 package.json / node_modules）全部走真实实现 —— 要验的正是「回读能否戳穿假成功」。
-const dshMod = require('../public/preload/lib/dsh.js')
+const dshMod = loadLib('dsh')
 
 test('marketUpdate：pnpm 报成功但实装版本没变 → ok:false（回归：不能显示「已更新 v1.48.0 → v1.48.0」）', async () => {
   const saved = dshMod.installPluginPkg
@@ -602,7 +623,7 @@ test('tailLines：空输入返回空串（不能拼出「省略前面 NaN 行」
 //    只回了一半会让 dsh 处于既不是新态也不是旧态的夹缝（V2 的教训：这种夹缝 dsh 不报错，
 //    只会静默行为怪异）。原实现写一半失败就 return，等于把用户丢在这个夹缝里。
 test('restoreSnapshot：主写失败时逆序回滚，磁盘保持还原前的样子（不留半还原）', () => {
-  const backup = require('../public/preload/lib/dsh-backup.js')
+  const backup = loadLib('dsh-backup')
   // 夹具里 settings.yaml 已被 pod 的 profile 建过；先写一个「已知良好」内容并建快照
   const f1 = path.join(DSH_HOME, 'settings.yaml')
   fs.writeFileSync(f1, 'known-good: 1\n')
@@ -616,7 +637,7 @@ test('restoreSnapshot：主写失败时逆序回滚，磁盘保持还原前的�
   //    测试只会看到「成功」的假绿。util 为此留了 atomicTmpPath 接缝 —— 注意它必须**在调用时**
   //    从 module.exports 取才干得住：早期版本裸调局部绑定，替换导出属性对它无效（实测 called=0、
   //    主写照常成功），已修。这里只打断指向 settings.yaml 的那一次；回滚写的是 package.json，不误伤。
-  const utilMod = require('../public/preload/lib/util.js')
+  const utilMod = loadLib('util')
   const origTmp = utilMod.atomicTmpPath
   utilMod.atomicTmpPath = (file) => {
     if (String(file).endsWith('settings.yaml')) {
@@ -643,7 +664,7 @@ test('restoreSnapshot：主写失败时逆序回滚，磁盘保持还原前的�
 //    于是坏掉的快照照样列出来、照样「还原」可点 —— 用户点下去才报错，那一次点击是白点的。
 //    列表阶段就做与 restore 同口径的 sha256 校验，把结论前置到用户点之前。
 test('listSnapshots：快照文件被外部改过时 intact=false，不能被当成可还原', () => {
-  const backup = require('../public/preload/lib/dsh-backup.js')
+  const backup = loadLib('dsh-backup')
   const f1 = path.join(DSH_HOME, 'settings.yaml')
   fs.writeFileSync(f1, 'intact-check: 1\n')
   const snap = backup.createSnapshot({ profile: PROFILE, reason: 'manual-intact-fixture' })
@@ -761,8 +782,8 @@ test('marketUpdate：pnpm 报成功但回读版本更低，必须判失败并引
 //    兼容性结论走 dshHostCompat.lookup（联网拉 manifest），替换它让 dshmarket 声明
 //    `^0.1.7-rc.1` —— 而 0.1.7-alpha.2 < 0.1.7-rc.1（alpha < rc），故必判 incompatible。
 //    这两处都是**模块级**替换，必须 finally 还原。
-const diagnosticsMod = require('../public/preload/lib/diagnostics.js')
-const dshHostCompatMod = require('../public/preload/lib/dsh-host-compat.js')
+const diagnosticsMod = loadLib('diagnostics')
+const dshHostCompatMod = loadLib('dsh-host-compat')
 
 // 一次「声明要求 ^0.1.7-rc.1」的 lookup 桩：facts 结构照 deriveHostCompatibility 的入参造
 const INCOMPAT_FACTS = { engine: '', peers: [{ name: '@deepseek-ai/dsh', range: '^0.1.7-rc.1' }] }

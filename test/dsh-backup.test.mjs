@@ -21,7 +21,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
 // ── utools 桩（log.js 会取临时目录写 whale-debug.log）──
 globalThis.utools = {
@@ -29,8 +29,7 @@ globalThis.utools = {
   dbStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
 }
 
-const require = createRequire(import.meta.url)
-const bak = require('../public/preload/lib/dsh-backup.js')
+const bak = loadLib('dsh-backup')
 
 // ── 夹具：造一个假的 $DSH_HOME 并把它喂给模块 ──
 // 模块通过 homeDir({env:'DSH_HOME'}) 定位，所以覆盖 process.env.DSH_HOME 即可

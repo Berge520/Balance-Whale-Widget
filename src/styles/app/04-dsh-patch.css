@@ -1,0 +1,133 @@
+/* 插件开关（E2）的条目列表：一行一个，左侧色条标出「已禁用」 */
+.patch-list {
+  margin-top: 6px;
+}
+.patch-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--card-border);
+  border-left: 3px solid #4a90d9;
+  background: rgba(127, 127, 127, 0.05);
+}
+/* 已禁用：灰掉色条 + 整行压暗。
+   只灰色条时扫不出「哪些被我关了」——状态字与启用态同色同字号，一行行看下来要逐个读字。
+   整行一起压暗后，「亮着的 = 启用中、暗着的 = 已禁用」可以一眼扫出来，不用读文字。 */
+.patch-off {
+  border-left-color: rgba(127, 127, 127, 0.45);
+  background: rgba(127, 127, 127, 0.02);
+}
+.patch-off .patch-id {
+  color: var(--fg-dim);
+}
+.patch-id {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+  color: var(--fg);
+  word-break: break-all;
+  min-width: 0;
+}
+.patch-tag {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--fg-dim);
+  background: rgba(127, 127, 127, 0.15);
+}
+/* 「目录里没有这个包」的说明性文字（见 dshMarketInstalledNote）：
+   与 .patch-tag 的徽章区分开 —— 这不是状态，是一句解释，
+   而且比较长（要说明缺了哪些按钮），所以不给底色、允许换行、可被压缩 */
+.patch-note {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--fg-dim);
+  overflow-wrap: anywhere;
+}
+/* 「可更新」用实心绿：它是这批标签里唯一「建议你动手」的一个，
+   灰底跟「需构建」「已装」混在一起扫不出来。绿色与「禁用」的灰、「启用中」的蓝都不撞。 */
+.tag-update {
+  color: #2e8b57;
+  background: rgba(46, 139, 87, 0.14);
+  border: 1px solid rgba(46, 139, 87, 0.35);
+  font-weight: 500;
+}
+/* 状态徽章：已禁用 / 启用中 做成实心胶囊，两种状态颜色方向相反（灰 vs 蓝）。
+   原先两者共用一个纯文字样式，「禁用」这件事全靠用户读那三个字；做成徽章后是颜色差异，扫一眼就分得出。 */
+.patch-state {
+  margin-left: auto;
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.state-on {
+  color: #2f7bd0;
+  background: rgba(74, 144, 217, 0.14);
+  border: 1px solid rgba(74, 144, 217, 0.35);
+}
+.state-off {
+  color: var(--fg-dim);
+  background: rgba(127, 127, 127, 0.16);
+  border: 1px solid rgba(127, 127, 127, 0.28);
+}
+/* DSH 宿主兼容性三态：兼容=蓝、不兼容=红、未知=灰。
+   配色沿用既有语义变量（--err）—— 项目里没有 --danger，别再写不存在的变量名。
+   ⚠️ 未知**不能**用红色：它只表示「没查到 / 没声明」，不是「不兼容」的证据 */
+.tag-compat {
+  color: #2f7bd0;
+  background: rgba(74, 144, 217, 0.14);
+  border: 1px solid rgba(74, 144, 217, 0.35);
+}
+.tag-incompat {
+  color: var(--err);
+  background: rgba(214, 76, 76, 0.12);
+  border: 1px solid var(--err);
+}
+.tag-unknown {
+  color: var(--fg-dim);
+  background: rgba(127, 127, 127, 0.12);
+  border: 1px solid rgba(127, 127, 127, 0.28);
+}
+/* 状态未知：用警示色而不是「启用中」的蓝 —— 宿主没读到 dump 状态时，
+   把它画成启用中就是在替一条未知状态背书的谎报 */
+.state-unknown {
+  color: #b8860b;
+  background: rgba(224, 138, 46, 0.13);
+  border: 1px dashed rgba(224, 138, 46, 0.45);
+}
+.patch-btn {
+  /* 尺寸/配色走 main.css 的 utils 基类（markup 挂 .utils-btn .utils-secondary） */
+  flex: none;
+}
+/* 候选行（.iso-item）里既可能有行尾开关按钮、也可能没有（source=plugin 与「状态未知」不给按钮）。
+   .patch-state 的 `margin-left: auto` 只把**第一个** auto 元素推到行尾，所以：
+   - 没有按钮时：auto 落在徽章上，徽章贴右，正确；
+   - 有按钮时：auto 仍落在徽章上，徽章被推右、按钮紧随其后 —— 但按钮自己没有左边距，
+     两个控件会**贴死**（徽章是胶囊形，右边框弧线紧挨按钮左边缘，看着像一个拼接控件）。
+   这里给按钮补 8px 间距（与 .patch-item 的 gap 一致），不动 auto 的归属 ——
+   把 auto 挪到按钮上会让「无按钮」的行不再贴右，反而破坏原本正确的那些行。 */
+.iso-item .patch-btn {
+  margin-left: 8px;
+}
+/* 还原前的二次确认：把按钮染成警示色，避免连点误操作 */
+.bak-confirm {
+  border-color: var(--err);
+  color: var(--err);
+}
+/* E3 候选行是 <label>，整行可点即勾选；补上手型与复选框对齐 */
+.iso-item {
+  cursor: pointer;
+}
+.iso-item input[type='checkbox'] {
+  flex: none;
+  margin: 0;
+  accent-color: var(--accent);
+}

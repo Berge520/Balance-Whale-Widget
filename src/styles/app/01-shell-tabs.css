@@ -1,0 +1,150 @@
+/* 设置页样式：原先以 <style scoped> 内联在 App.vue（1662 行），抽成独立文件以免撑爆组件体积棘轮。
+   抽离前已核对：原 scoped 块 0 处 :deep / ::v-deep，样式几乎全部作用于 App.vue 自己的模板
+   （含 v-if 分支配的类名），抽成全局样式视觉等价；.field / .hint / .msg 等由子组件共享的类
+   本来就不由本文件定义（各子组件与 main.css 各自持有）。
+   顶部壳层少数裸元素选择器（h1 / .sub / .tab-bar）已加上 .page 前缀，避免全局误伤。 */
+
+.page {
+  /* 主题变量（--fg / --accent / --line / --card-bg / --ok / --err 等）已上提至
+     main.css 的 :root 作全项目唯一真源，这里不再重复定义 —— 改配色只改那一处。
+     仅保留页面级、非颜色令牌的 color-scheme：它让原生控件（下拉 / 复选框）跟随本页主题，
+     否则深色模式下下拉展开的选项会用系统浅色底 + 本页浅色字，导致文字看不清。
+     ⚠️ 它同时会影响滚动条绘制，main.css 的 `::-webkit-scrollbar { color-scheme: normal }`
+     正为此反向压制，两者是一对，别只改一处。 */
+  color-scheme: light;
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 22px 18px 44px;
+  color: var(--fg);
+  font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+/* 深浅色不跟系统、跟 uTools：html.dark 由脚本按 utools.isDarkColors() 切（见 main.css 同名注释） */
+html.dark .page {
+  color-scheme: dark;
+}
+/* 「未至之境」：深海军蓝 + HUD 细线（fantasy 类由 applyUtoolsDark 挂，恒为暗色） */
+html.fantasy .tab-bar {
+  border-bottom: 1px solid rgba(58, 123, 255, 0.22);
+  box-shadow: inset 0 -1px 0 rgba(57, 255, 209, 0.18);
+}
+/* 深色下悬停浮出的轨道：main.css 默认给的是浅色系灰，深底上会显脏，这里换成冷白 */
+html.dark .log-box:hover::-webkit-scrollbar-track,
+html.dark .detail-entries:hover::-webkit-scrollbar-track,
+html.dark .mkt-list:hover::-webkit-scrollbar-track {
+  background-color: rgba(255, 255, 255, 0.09);
+}
+.page h1 {
+  margin: 0 0 6px;
+  font-size: 20px;
+  letter-spacing: 0.3px;
+}
+.page .sub {
+  margin: 0 0 18px;
+  color: var(--fg-dim);
+  font-size: 13px;
+}
+/* 顶部 Tab：一次只显示一组卡片（原先 12 张卡竖排一屏到底，找一项要滚很久）。
+   吸顶是为了在长卡片（用量 / 开发者）里滚到一半也能直接切组 */
+.page .tab-bar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  margin: 0 0 16px;
+  padding: 6px 0 8px;
+  background: var(--bar-bg);
+}
+/* Tab 行：7 个分组等分整行宽。窄窗口下**换行成两排**，不再横向滚动 ——
+   横向滚动会把「帮助 / 开发者」藏在屏幕外，用户根本不知道右边还有组；
+   换行最多多占一行，吸顶高度由 ResizeObserver 实测写进 --tab-bar-h，滚动定位不受影响。
+   每个 Tab 保留 min-width，避免「开发者」被压到字叠字。 */
+.tab-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.tab {
+  flex: 1 1 auto;
+  min-width: 52px;
+  padding: 3px 6px;
+  font-size: 13px;
+  white-space: nowrap;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fg-dim);
+  cursor: pointer;
+}
+.tab:hover {
+  color: var(--fg);
+}
+.tab-on {
+  background: var(--accent);
+  color: #fff;
+}
+/* 选中 Tab 的白字要盖过 .tab:hover 的 var(--fg) 提亮，否则悬停时白字变蓝灰字、在实心蓝底上看不清 */
+.tab-on:hover {
+  color: #fff;
+}
+/* 自定义显示管理入口：齿轮 + 文字，放在 Tab 行末尾。
+   文字用 --fg（不是 --fg-dim）：按钮只有 12px，深色下 --fg-dim(#9fb0d9) 压在 #303133 上
+   偏暗，实机反馈「深色主题下几乎看不见」；边框同理从虚线 --line 提亮到 --fg-faint */
+.display-manager-btn {
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 9px;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  border: 1px dashed var(--fg-faint);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+.display-manager-btn:hover {
+  background: var(--line);
+  color: var(--fg);
+  border-color: var(--fg);
+}
+/* 当前分组的一句说明。原先在吸顶的 .tab-bar 里，随 Tab 切换一直挂在屏幕上；
+   挪进 .pin-scope（置顶排序的作用域）后随内容滚走 —— 它是「这一组干什么」的提示，
+   滚到第二屏时早已不需要，而吸顶区越矮、可视卡片越多。
+   上边距归零、下边距留 12px：吸顶条自带 16px 下边距，这里再加 8px 会让组首空出一大截 */
+/* 颜色用 --fg-dim 而不是 --fg-faint：12px 小字在 --bar-bg 上实测对比度
+   浅色 1.97 / 深色 3.95 / 未至之境 5.15，前两套低于正文 AA（4.5）；
+   换 --fg-dim 后为 4.72 / 6.01 / 8.29，仍比标题用的 --fg（12.96 / 11.00）弱一档，
+   既读得清又不抢标题。行高 1.6 让说明折行时不贴在一起 */
+.tab-desc {
+  margin: 0 2px 12px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--fg-dim);
+}
+.tab-desc .desc-err { color: var(--err); }
+/* 配置保存失败条：常驻、可重试。刻意做成整块底色而不是一行红字 ——
+   一是它可能长期挂着（存储满不会自愈），一行细字容易被当成说明文字略过；
+   二来它带按钮，需要明确的点击区。配色与 .msg.err 同一套变量，不另起色板 */
+.save-fail {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 2px 12px;
+  padding: 8px 12px;
+  background: color-mix(in srgb, var(--err) 10%, transparent);
+  box-shadow: inset 2px 0 0 var(--err);
+  font-size: 12px;
+  color: var(--fg);
+}
+.save-fail-text { flex: 1 1 auto; min-width: 0; line-height: 1.5; }
+.save-fail-retry, .save-fail-close { flex: none; }
+/* 置顶竖条 .card-pinned 在 main.css 全局定义：置顶 class 由子视图挂在各自卡根上，
+   写在 scoped 里够不到子组件的卡根（详见 main.css 同名规则注释）。 */
+/* 置顶作用域：syncPinned 只在这里面查卡根、写 order，不搬 DOM。
+   必须是 flex 列容器 —— 置顶卡靠负 order 排到组首，未置顶卡保持 DOM（模板）顺序，
+   取消置顶时清掉 order 就回原位（不再需要另记一份模板序）。
+   这里不加 overflow —— .card 的 scroll-margin-top 定位闪烁与 Tab 切换淡入动画都依赖正常流，
+    加裁剪会把动画与阴影切掉。 */

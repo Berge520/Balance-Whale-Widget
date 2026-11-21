@@ -1,0 +1,115 @@
+/* ===== 柱状趋势图：全页统一（单一来源）=====
+   同一套 .chart / .bar-* / .chart-dense / .chart-ultra 曾被抄成三份：
+   UsageChart.vue 一份、UsageView.vue 一份（当时注释自称「取自 UsageChart.vue」），
+   原先还曾在 App.vue scoped 里一份（那段带 App 的哈希，渲染这些元素的却是子组件，
+   规则静默失效、柱子全不出图 —— 正是「scoped 匹配不上子组件」的经典现场）。
+   三份内容近乎逐字相同，唯一实质差异是「超密」档阈值（UsageChart 组件用 30、用量卡用 90），
+   而这个差异本该由组件 prop 表达、不是复制一份样式的理由。
+   所以上提到这里作唯一来源：尺寸/配色只此一处，列宽等布局微调留在各自 scoped。
+   ⚠️ --day-row（日期行高）也定义在这里：网格线与纵轴刻度都用它把「0 刻度」
+      垫高一行再定位，dense 档字号变小、行高跟着换 —— 与下面 .chart-dense 同处一块，
+      改字号时一眼能看到要一起改，不会再漂移。 */
+.chart-wrap {
+  --day-row: 15px;
+  display: flex;
+  gap: 6px;
+  padding-top: 6px;
+}
+.chart-wrap:has(.chart-dense) {
+  --day-row: 14px;
+}
+/* 纵轴刻度列：宽度随刻度文字自适应（min-width 兜住 token 缩写那档的 34px）。
+   早期写死 flex:0 0 34px，对 token 缩写（3.2K，约 18px）够用；但金额卡刻度是
+   「¥ 1234.00」这类长串，写死宽度会让 nowrap 的刻度从右侧向左溢出、压住绘图区柱子。
+   改成 auto + min-width：短刻度仍按 34px 对齐，长刻度才撑开，各档之间不会来回抖。
+   height 与 .bar-track 的 90px 对齐 —— 刻度按「相对轨道的百分比」定位，
+   取整列高度（含日期行）会整体错位；padding-top 对应 track 上方的 .bar-val(14px) + gap(4px)。 */
+.chart-axis {
+  position: relative;
+  flex: 0 0 auto;
+  min-width: 34px;
+  height: 90px;
+  padding-top: 18px;
+  box-sizing: content-box;
+}
+.axis-label {
+  position: absolute;
+  right: 0;
+  transform: translateY(50%);
+  font-size: 9px;
+  color: var(--fg-faint);
+  white-space: nowrap;
+}
+.chart-plot {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+/* 水平参考线铺在柱子背后，只作读数量的背景刻度。bottom 由内联 style 给（calc 里带 --day-row），
+   因为 0 刻度不是绘图区底边 —— 下面还有 .bar-day 那一行。 */
+.grid-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--line);
+  z-index: 0;
+}
+.chart {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding-top: 6px;
+}
+.bar-col {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.bar-val {
+  font-size: 10px;
+  color: var(--fg-dim);
+  white-space: nowrap;
+  height: 14px;
+}
+.bar-track {
+  width: 100%;
+  height: 90px;
+  display: flex;
+  align-items: flex-end;
+  background: var(--track);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.bar {
+  width: 100%;
+  background: linear-gradient(180deg, #6f8ad6, var(--accent));
+  border-radius: 6px 6px 0 0;
+  transition: height 0.3s ease;
+}
+.bar-day {
+  font-size: 10px;
+  color: var(--fg-faint);
+  white-space: nowrap;
+}
+/* 14 / 30 天：柱子变窄，间距与日期字号一起收，否则会糊成一片。
+   注意：.chart-ultra 在 UsageChart 组件里由 range >= ultraThreshold 决定挂不挂，
+   ultraThreshold 由父组件给（用量卡 90、会话统计卡 30），故这里只放样式、不写阈值。 */
+.chart-dense {
+  gap: 3px;
+}
+.chart-dense .bar-day {
+  font-size: 9px;
+}
+.chart-dense .bar-track {
+  border-radius: 4px;
+}
+.chart-ultra {
+  gap: 1px;
+}
+.chart-ultra .bar-track {
+  border-radius: 2px;
+}

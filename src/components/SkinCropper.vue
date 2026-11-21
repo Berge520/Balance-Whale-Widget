@@ -209,7 +209,7 @@ onUnmounted(endDrag)
       </div>
       <p v-if="tip" class="tip">{{ tip }}</p>
       <p class="hint">
-        拖动框内移动，拖四角 / 四边缩放；结果存为 PNG（保留透明通道），GIF 会变成静态 PNG。
+        拖动框内移动，拖四角 / 四边缩放；结果存为 PNG（保留透明通道）。动图不会进这里 —— 导入时会原样保留动画。
       </p>
 
       <div class="btn-row">

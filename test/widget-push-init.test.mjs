@@ -24,10 +24,9 @@ import assert from 'node:assert/strict'
 import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
-const require = createRequire(import.meta.url)
-const { K } = require('../public/preload/lib/constants.js')
+const { K } = loadLib('constants')
 
 // 素材目录的根：skins.js 的 skinsDir() = <TMP>/whale-skins。
 // 这里必须给一座**本次专用**的临时目录 —— 早先直接回 os.tmpdir()，测试造的假形象
@@ -74,8 +73,8 @@ globalThis.utools = {
   sendToParent: () => {},
 }
 
-const widget = require('../public/preload/lib/widget.js')
-const skins = require('../public/preload/lib/skins.js')
+const widget = loadLib('widget')
+const skins = loadLib('skins')
 
 const PNG = Buffer.from('89504e470a', 'hex')
 // 兜底定时器是 300ms，等到 400ms 就是「它有机会触发但没触发」

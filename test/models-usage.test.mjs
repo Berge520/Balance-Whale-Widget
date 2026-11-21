@@ -14,27 +14,32 @@
  * （读配置 → 请求 → 比对指纹 → 写状态），拆出来就得复制一遍流程，测的就不是真链路了。
  * api.js 顶层 require 了 log.js（→ utools.getPath），所以先挂桩再 require。
  */
-import test from 'node:test'
+import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import os from 'node:os'
-import { createRequire } from 'node:module'
+import path from 'node:path'
+import { loadLib } from './helpers/lib.mjs'
 
-// ── utools 桩：需要一个能读写的内存存储，refreshModels 全程要读配置/密钥/写模型状态 ──
+// ── utools 桩：需要一个能读写的内存存储，refreshModels 全程要读配置/密钥 ──
+// 模型状态自 v1.17.0 起落本地磁盘缓存（<userData>/cache/models.json），不再进 dbStorage；
+// getPath 指到本文件独占的临时目录，避免读写开发机真实的 %TEMP%\cache
 const mem = new Map()
 const store = {
   getItem: (k) => (mem.has(k) ? mem.get(k) : null),
   setItem: (k, v) => { mem.set(k, v) },
   removeItem: (k) => { mem.delete(k) },
 }
+const USER_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-models-user-'))
 globalThis.utools = {
-  getPath: () => os.tmpdir(),
+  getPath: () => USER_DATA,
   dbStorage: store,
   dbCryptoStorage: store,
 }
 
-const require = createRequire(import.meta.url)
-const api = require('../public/preload/lib/api.js')
-const constants = require('../public/preload/lib/constants.js')
+const api = loadLib('api')
+const constants = loadLib('constants')
+const diskCache = loadLib('disk-cache')
 const { K } = constants
 
 // ── 夹具 ──
@@ -56,10 +61,10 @@ function seedKey(key) {
   store.setItem(K.secrets, { apiKey: '', platformToken: '', models: { [MODEL_ID]: key } })
 }
 function seedModelState(state) {
-  store.setItem(K.models, state)
+  diskCache.writeCache('models', state)
 }
 function modelState() {
-  return store.getItem(K.models) || {}
+  return diskCache.readCache('models') || {}
 }
 
 // fetch 打桩：返回固定余额（refreshModels → fetchModelBalance → fetchModelJson 走全局 fetch）
@@ -73,11 +78,13 @@ function stubFetch(balance) {
   return () => { globalThis.fetch = saved }
 }
 
-// 每条用例前清干净：模型状态与密钥是跨用例串联的（同一次运行里共享 mem）
+// 每条用例前清干净：模型状态与密钥是跨用例串联的（同一次运行里共享 mem 与磁盘缓存）
 test.beforeEach(() => {
   mem.clear()
+  diskCache.removeCache('models')
   seedConfig()
 })
+after(() => { try { fs.rmSync(USER_DATA, { recursive: true, force: true }) } catch (_) {} })
 
 test('refreshModels：换 Key（模型 id 不变）后不把两边余额差记成今日已用（回归：会凭空冒出巨额用量）', async () => {
   const today = new Date()
@@ -90,7 +97,7 @@ test('refreshModels：换 Key（模型 id 不变）后不把两边余额差记�
     [MODEL_ID]: {
       at: Date.now(), date: todayStr, currency: 'CNY',
       balance: 100, todayUsage: 3, prevBalance: 100,
-      keyId: require('../public/preload/lib/store.js').keyFingerprint(KEY_OLD),
+      keyId: loadLib('store').keyFingerprint(KEY_OLD),
     },
   })
 
@@ -110,7 +117,7 @@ test('refreshModels：换 Key（模型 id 不变）后不把两边余额差记�
 })
 
 test('refreshModels：同一 Key 内正常累计余额差（换 Key 防护不能把正常记账一并挡掉）', async () => {
-  const store_ = require('../public/preload/lib/store.js')
+  const store_ = loadLib('store')
   const today = new Date()
   const p2 = (n) => String(n).padStart(2, '0')
   const todayStr = today.getFullYear() + '-' + p2(today.getMonth() + 1) + '-' + p2(today.getDate())
@@ -136,7 +143,7 @@ test('refreshModels：同一 Key 内正常累计余额差（换 Key 防护不能
 })
 
 test('refreshModels：老状态没有 keyId 时只补记录、不重置用量（升级不丢当天已有数字）', async () => {
-  const store_ = require('../public/preload/lib/store.js')
+  const store_ = loadLib('store')
   const today = new Date()
   const p2 = (n) => String(n).padStart(2, '0')
   const todayStr = today.getFullYear() + '-' + p2(today.getMonth() + 1) + '-' + p2(today.getDate())

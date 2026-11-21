@@ -1,11 +1,16 @@
 <script lang="ts" setup>
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { msgCls, type Flash } from '../composables/useFlash'
 import { useFold } from '../composables/useFold'
-import DownloadBox from '../components/DownloadBox.vue'
-import type { DownloadProgress, HolidayStatus, MediaItem, SkinGallery, SkinMeta, SoundMeta, SoundRole, WhaleServices } from '../types/services'
+import HolidayTableField from '../components/HolidayTableField.vue'
+import PageVisualCard from '../components/PageVisualCard.vue'
+// 「音效」折叠组（开关 / 音色 / 内置试听 / 音量）：卡内最长的一段，下沉为独立组件
+import LookSoundGroup from './LookSoundGroup.vue'
+import type { SkinGallery, SkinMeta, SoundMeta, SoundRole, WhaleServices } from '../types/services'
 
 // 「挂件外观」整卡：大小 / 形象 / 深浅色 / 气泡与文案 / 音效，从设置页 App.vue 抽出。
+// 卡内还挂着两张子卡：法定节假日表（HolidayTableField）与「设置页视觉」（PageVisualCard），
+// 各自持有正文与宿主状态，本组件只管卡外壳（标题 / 折叠 / 摘要）与跨卡转发。
 // 仍有多处留在父级，按 props 下传或 emit 触发，不能跟着搬：
 //   - 素材状态（skinMeta / skinUnused / skinFlash / assetSize / soundsMeta / soundLabel /
 //     soundUnused）：本卡与「资源」页共用同一套（画廊导入、试听、清理都会刷新它们），
@@ -126,9 +131,16 @@ function onRingPatch(p: Record<string, unknown>) {
 const lookFolds = reactive({ bubble: false, sound: false })
 // 「设置页视觉」独立卡：默认收起，摘要显示当前背景/片头状态
 const pageVisualFold = useFold('pageVisual', false)
+// 卡头收起时的摘要由 PageVisualCard 自己算（背景模式 / 片头状态都在它的状态里），
+// 父级只负责把文案摆进 .card-sum，故持有它的 template ref 读暴露出来的 computed
+const pageVisualRef = ref<{ cardSummary: string } | null>(null)
 // 搜索态强制展开命中的卡（与资源页 / 计时卡同口径）：否则搜到某个字段，卡片却收着，
 // 只能看到摘要、看不到命中的那一项。搜索期间的临时收起状态不写 localStorage。
 const searchFoldClosed = reactive({ look: false, pageVisual: false })
+// 整卡折叠：本卡是「外观」Tab 的第一张、也是最长的一张（大小 / 形象 / 深浅色 + 气泡与文案 +
+// 音效三组），进 Tab 就要滚很久。标题即按钮、默认展开、可收起（沿 dsh 卡的 .card-toggle 范式）。
+// 收起态摘要播报「当前用的形象 + 音效口径」，避免折起来等于把现状藏了。
+const cardFold = useFold('look', true)
 const lookOpen = computed(() => (props.searchActive ? !searchFoldClosed.look : cardFold.open))
 const pageVisualOpen = computed(() => (props.searchActive ? !searchFoldClosed.pageVisual : pageVisualFold.open))
 function toggleCardFold(key: 'look' | 'pageVisual') {
@@ -144,10 +156,6 @@ function pinCls(key: string) {
   return { 'card-pinned': props.pinned.includes(key) }
 }
 
-// 整卡折叠：本卡是「外观」Tab 的第一张、也是最长的一张（大小 / 形象 / 深浅色 + 气泡与文案 +
-// 音效三组），进 Tab 就要滚很久。标题即按钮、默认展开、可收起（沿 dsh 卡的 .card-toggle 范式）。
-// 收起态摘要播报「当前用的形象 + 音效口径」，避免折起来等于把现状藏了。
-const cardFold = useFold('look', true)
 // 这个 id 本机画廊里到底有没有（下载回来的共享角色 / 内置形象都在画廊里）：只用于标「未下载」，不参与选值
 const inGallery = (id: string) => (props.skinGallery?.items || []).some((it) => it.id === id)
 const cardSummary = computed(() => {
@@ -159,232 +167,7 @@ const cardSummary = computed(() => {
   return `形象：${skin} · ${sound} · 大小 ${props.cfg.scaleNum} 档`
 })
 
-// —— 音效音量：本地草稿。父级 cfg.vol 还供挂件预览，故本卡只 emit 落盘，
-// 显示值走草稿避免依赖父级回推的时序 ——
-function clampVol(v: number) {
-  const n = Number(v)
-  return Math.round(Math.max(0, Math.min(1, Number.isFinite(n) ? n : 0.9)) * 100) / 100
-}
-const volDraft = ref(clampVol(props.cfg.vol))
-watch(() => props.cfg.vol, (v) => { volDraft.value = clampVol(v) })
-function onVolInput(e: Event) {
-  volDraft.value = clampVol(Number((e.target as HTMLInputElement).value))
-  emit('patch', { vol: volDraft.value })
-}
-
-// —— 节假日表：只读状态 + 手动联网更新。默认零网络，只有点按钮才发请求 ——
-const holiday = ref<HolidayStatus | null>(null)
-const holidayBusy = ref(false)
-const holidayFlash = ref<Flash | null>(null)
-function refreshHoliday() {
-  try {
-    holiday.value = props.services.holidayStatus?.() || null
-  } catch { holiday.value = null }
-}
-refreshHoliday()
-async function onHolidayUpdate() {
-  if (holidayBusy.value) return
-  holidayBusy.value = true
-  holidayFlash.value = null
-  try {
-    const r = await props.services.holidayUpdate?.()
-    if (r && r.ok) {
-      const years = (r.years || []).join('、')
-      const extra = (r.failed && r.failed.length) ? `；${r.failed.join('、')} 年暂未发布（可稍后再更新）` : ''
-      holidayFlash.value = { msg: `已更新：${years} 年全年 ${r.total || 0} 天${extra}`, err: !!(r.failed && r.failed.length) }
-    } else {
-      holidayFlash.value = { msg: (r && r.error) || '更新失败，请检查网络后重试', err: true }
-    }
-  } catch (err: any) {
-    holidayFlash.value = { msg: '更新失败：' + String((err && err.message) || err || '未知错误'), err: true }
-  } finally {
-    holidayBusy.value = false
-    refreshHoliday()
-  }
-}
-function onHolidayClear() {
-  try { props.services.holidayClear?.() } catch (err) {}
-  holidayFlash.value = { msg: '已回到内置节假日表', err: false }
-  refreshHoliday()
-}
-// 状态行：已更新显示覆盖年份 + 整表天数 + 拉取时间；未更新提示当前只有内置年份。
-// 「N 天」说的是该年整张节假日表的天数（7 个假期加起来），与今天是否是节假日无关：
-// 原先写成「覆盖 2026 年，共 33 天」时，用户会把它读成「针对今天更新了 33 天」，
-// 进而怀疑「今天凭什么算节假日」（2026-10-08 实际是节后上班日）。用「全年」点明范围即可。
-const holidayNote = computed(() => {
-  const h = holiday.value
-  if (!h) return ''
-  if (!h.updated) return `当前使用内置表（${h.builtinYears.join('、')} 年）`
-  const at = h.fetchedAt ? new Date(h.fetchedAt * 1000).toLocaleString() : ''
-  return `已更新：${h.years.join('、')} 年全年 ${h.total} 天${at ? '（' + at + '）' : ''}`
-})
-
-// —— 「未至之境」视频壁纸：按需下载 + 本地状态 ——
-// 素材不随包（CC BY-NC-SA 4.0），下载/删除都由用户主动点；挂件不读，只在设置页播放。
-const bgVideo = reactive({
-  installed: false,
-  bytes: 0,
-  legacy: false,
-  busy: false,
-  flash: null as Flash | null,
-})
-const bgDl = ref<DownloadProgress | null>(null)
-let bgPollTimer = 0
-let bgDlClearTimer = 0
-
-function refreshBgVideo() {
-  try {
-    const s = props.services.bgVideoStatus?.()
-    if (s && s.ok) {
-      bgVideo.installed = s.installed === true
-      bgVideo.bytes = Number(s.bytes) || 0
-      bgVideo.legacy = s.legacy === true
-    }
-  } catch (err) { /* 宿主未提供（浏览器预览）时按未下载处理 */ }
-}
-const bgDlPercent = computed<number | null>(() => {
-  const s = bgDl.value
-  if (!s || !s.totalKnown || !(s.total > 0)) return null
-  return Math.max(0, Math.min(100, Math.round((Number(s.received) || 0) / s.total * 100)))
-})
-const bgDlAmount = computed(() => {
-  const s = bgDl.value
-  if (!s) return ''
-  const got = Number(s.received) || Number(s.bytes) || 0
-  return s.totalKnown && s.total > 0
-    ? `${props.assetSize({ size: got })} / ${props.assetSize({ size: s.total })}`
-    : props.assetSize({ size: got })
-})
-function bgDlTick() {
-  let s: DownloadProgress | null = null
-  try { s = props.services.downloadProgress?.() || null } catch (err) {}
-  if (s && s.pack !== 'bg-video') s = null
-  bgDl.value = s
-  if (!s || s.phase === 'done' || s.phase === 'failed') {
-    stopBgPoll()
-    if (s && (s.phase === 'done' || s.phase === 'failed')) scheduleBgDlClear()
-  }
-}
-function startBgPoll() {
-  bgDlTick()
-  if (!bgPollTimer) bgPollTimer = window.setInterval(bgDlTick, 250)
-}
-function stopBgPoll() {
-  if (bgPollTimer) { window.clearInterval(bgPollTimer); bgPollTimer = 0 }
-}
-function scheduleBgDlClear() {
-  if (bgDlClearTimer) return
-  bgDlClearTimer = window.setTimeout(() => { bgDl.value = null; bgDlClearTimer = 0 }, 8000)
-}
-async function onBgVideoDownload() {
-  if (bgVideo.busy) return
-  bgVideo.busy = true
-  bgVideo.flash = null
-  bgDl.value = null
-  if (bgDlClearTimer) { window.clearTimeout(bgDlClearTimer); bgDlClearTimer = 0 }
-  startBgPoll()
-  try {
-    const r = await props.services.bgVideoDownload?.()
-    if (r && r.ok) {
-      bgVideo.flash = { msg: r.skipped ? '视频壁纸已在本地' : '视频壁纸已下载，正在启用', err: false }
-      refreshBgVideo()
-      emit('bg-video-updated')
-    } else {
-      bgVideo.flash = { msg: '下载失败：' + ((r && r.error) || '未知错误'), err: true }
-    }
-  } catch (err: any) {
-    bgVideo.flash = { msg: '下载失败：' + String((err && err.message) || err || '未知错误'), err: true }
-  } finally {
-    bgVideo.busy = false
-    stopBgPoll()
-    refreshBgVideo()
-  }
-}
-function onBgVideoRemove() {
-  try {
-    const r = props.services.bgVideoRemove?.()
-    if (r && r.ok) {
-      bgVideo.flash = { msg: '已删除本地视频，背景回退为深海底色', err: false }
-      bgDl.value = null
-      refreshBgVideo()
-      emit('bg-video-updated')
-    } else {
-      bgVideo.flash = { msg: '删除失败：' + ((r && r.error) || '未知错误'), err: true }
-    }
-  } catch (err: any) {
-    bgVideo.flash = { msg: '删除失败：' + String((err && err.message) || err || '未知错误'), err: true }
-  }
-}
-function onBgModeChange(mode: string) {
-  emit('patch', { bgMode: mode })
-  if (mode === 'video') refreshBgVideo()
-  if (mode === 'custom') refreshMedia()
-}
-
-// 背景/片头媒体库（资源页导入）：外观页只读列表做选择，导入与删除仍在资源页
-const mediaItems = ref<MediaItem[]>([])
-function refreshMedia() {
-  try {
-    const r = props.services.mediaList?.()
-    if (r && r.ok) mediaItems.value = r.items || []
-  } catch (err) { mediaItems.value = [] }
-}
-const mediaVideos = computed(() => mediaItems.value.filter((m) => m.type === 'video'))
-const selectedBgMedia = computed(() => mediaItems.value.find((m) => m.id === props.cfg.bgMediaId) || null)
-const BG_OPTIONS = [
-  { value: 'off', label: '关闭' },
-  { value: 'deep', label: '深海光晕' },
-  { value: 'aurora', label: '极光' },
-  { value: 'stars', label: '星海' },
-  { value: 'mist', label: '薄雾' },
-  { value: 'polar', label: '极夜' },
-  { value: 'warm', label: '暖光' },
-  { value: 'video', label: '鲸鱼娘视频' },
-  { value: 'custom', label: '我的媒体' },
-] as const
-function bgOptionNote(value: string) {
-  if (value === 'video') return bgVideo.installed ? '已下载' : '需下载'
-  if (value === 'custom') return selectedBgMedia.value ? selectedBgMedia.value.name : '未选择'
-  if (value === 'off') return ''
-  return '纯 CSS'
-}
-function mediaNameOf(id: string) {
-  const m = mediaItems.value.find((x) => x.id === id)
-  return m ? m.name : ''
-}
-// 「设置页视觉」折叠组收起时的摘要：背景模式 + 片头状态
-const BG_LABELS: Record<string, string> = {
-  off: '关闭', deep: '深海光晕', aurora: '极光', stars: '星海',
-  mist: '薄雾', polar: '极夜', warm: '暖光',
-}
-const pageVisualSummary = computed(() => {
-  const mode = props.cfg.bgMode
-  let bg = BG_LABELS[mode] || '关闭'
-  if (mode === 'video') bg = bgVideo.installed ? '鲸鱼娘视频' : '鲸鱼娘视频（未下载）'
-  else if (mode === 'custom') {
-    const name = mediaNameOf(props.cfg.bgMediaId)
-    bg = name ? `自定义 · ${name}` : (props.cfg.bgMediaId ? '自定义（媒体丢失）' : '自定义（未选择）')
-  }
-  let intro = '片头关'
-  if (props.cfg.bootIntroOn) {
-    const mediaName = props.cfg.bootIntroSource === 'media' ? mediaNameOf(props.cfg.bootIntroMediaId) : ''
-    const source = props.cfg.bootIntroSource === 'media'
-      ? (mediaName ? ' · ' + mediaName : '（未选视频）')
-      : ''
-    intro = '片头开' + source + (props.cfg.bootIntroClean ? ' · 纯净' : '')
-  }
-  return `背景：${bg} · ${intro}`
-})
-
-onMounted(() => { refreshBgVideo(); refreshMedia() })
-watch(() => props.cfg.bgMode, (v) => {
-  if (v === 'video') refreshBgVideo()
-  if (v === 'custom') refreshMedia()
-})
-onUnmounted(() => {
-  stopBgPoll()
-  if (bgDlClearTimer) { window.clearTimeout(bgDlClearTimer); bgDlClearTimer = 0 }
-})
+// —— 音效音量草稿与下载源开关随「音效」组迁入 LookSoundGroup ——
 </script>
 
 <template>
@@ -530,19 +313,9 @@ onUnmounted(() => {
           </select>
         </label>
 
-        <!-- 法定节假日表（峰谷判定的依据）：内置表 + 可选的联网覆盖层。
-             默认不联网，「更新」按钮点一下才拉当年 + 次年的放假日子（数据源 chinese-days） -->
-        <div class="field">
-          <div class="holiday-head">
-            <span class="label">法定节假日表</span>
-            <button class="link-btn utils-btn utils-secondary" :disabled="holidayBusy"
-                    @click="onHolidayUpdate">{{ holidayBusy ? '更新中…' : '更新节假日表' }}</button>
-            <button v-if="holiday && holiday.updated" class="link-btn utils-btn utils-secondary"
-                    @click="onHolidayClear">恢复内置表</button>
-          </div>
-          <p class="hint holiday-note">{{ holidayNote }}（表内日期全天谷价）</p>
-          <p v-if="holidayFlash" class="hint" :class="msgCls(holidayFlash)">{{ holidayFlash.msg }}</p>
-        </div>
+        <!-- 法定节假日表（峰谷判定的依据）：正文与联网更新都在 HolidayTableField，
+             字段名「法定节假日表」也由它自己带（构建期搜索索引按组件源码取词） -->
+        <HolidayTableField :services="services" />
         <!-- 外圈：计时与下班倒计时共用同一圈（谁在跑归谁），样式放这里；「要不要给倒计时画」仍在下班倒计时卡。
              属「设一次就不再动」的低频项，放折叠区末尾 -->
         <label class="field row">
@@ -558,49 +331,20 @@ onUnmounted(() => {
         </label>
       </div>
     </div>
+    <!-- 音效组（开关 · 音色 · 内置试听 · 音量 · 状态提示）整段下沉到 LookSoundGroup：
+         本卡只持有它的折叠态（lookFolds.sound）与消息槽 -->
     <div v-if="!cfg.liteMode" class="fold">
       <button class="link-btn utils-btn utils-secondary fold-toggle" :aria-expanded="lookFolds.sound" @click="lookFolds.sound = !lookFolds.sound">{{ lookFolds.sound ? '收起音效' : '音效（开关 · 音色 · 音量）' }}</button>
-      <div v-if="lookFolds.sound">
-        <label class="field row check">
-          <span class="label">音效开关</span>
-          <input type="checkbox" :checked="cfg.soundOn" @change="emit('patch', { soundOn: ($event.target as HTMLInputElement).checked })" />
-        </label>
-        <label class="field row">
-          <span class="label">音色</span>
-          <select :value="cfg.soundSet" :disabled="!cfg.soundOn" @change="emit('patch', { soundSet: ($event.target as HTMLSelectElement).value })">
-            <option value="duck">小黄鸭</option>
-            <option value="fx1">音效 1</option>
-            <option value="custom">自定义</option>
-          </select>
-        </label>
-        <!-- 内置音色的试听：原先寄生在「资源」页的「内置资源与下载源」卡里（那张卡已拆掉），
-             而音色是在本卡选的 —— 试听跟着选择走，用户不必为了听一耳朵跳去「资源」页。
-             每组一对「按压 / 释放」；自定义音色的试听在「资源 → 导入的音效」里（那是用户自己的文件） -->
-        <div class="builtin-sound-try" v-for="g in builtinSoundSets" :key="g.key">
-          <span class="label">{{ g.label }}</span>
-          <button class="export-btn utils-btn utils-outline" type="button" @click="emit('preview-builtin-sound', g.press)">试听按压</button>
-          <button class="export-btn utils-btn utils-outline" type="button" @click="emit('preview-builtin-sound', g.release)">试听释放</button>
-        </div>
-        <label class="field row">
-          <span class="label">音量</span>
-          <input class="range" type="range" min="0" max="1" step="0.05" :value="volDraft"
-                 :disabled="!cfg.soundOn" @input="onVolInput" />
-          <span class="num-text">{{ Math.round(volDraft * 100) }}%</span>
-        </label>
-        <p v-if="cfg.soundSet === 'custom' && !soundsMeta.press.length" class="hint">
-          还没导入按压音，当前回退「小黄鸭」；去「资源」页加一个后「自定义」才可用。
-        </p>
-        <p v-else-if="soundUnused" class="hint">
-          已导入但没在用：「音效开关」没开，或「音色」选的不是「自定义」。
-        </p>
-        <p v-else-if="soundsMeta.press.length" class="hint">
-          自定义音色：按压音 {{ soundLabel('press') }}<template v-if="soundsMeta.release.length"> · 释放音 {{ soundLabel('release') }}</template><template v-else> · 释放音未导入（松开时静音）</template>。
-        </p>
-        <p class="hint">
-          四类提醒音（低余额 / 预算 / 峰谷 / 穿透）留空时用内置提醒音，导入后换成你自己的，
-          只在对应提醒真的弹出时响一次（系统通知不受影响）。各类提醒音的独立音量在「用量」页的「提醒与通知」里调。
-        </p>
-      </div>
+      <LookSoundGroup v-if="lookFolds.sound"
+                      :cfg="cfg"
+                      :sounds-meta="soundsMeta"
+                      :sound-unused="soundUnused"
+                      :sound-label="soundLabel"
+                      :builtin-sound-sets="builtinSoundSets"
+                      :open="lookFolds.sound"
+                      @toggle="lookFolds.sound = !lookFolds.sound"
+                      @patch="emit('patch', $event)"
+                      @preview-builtin-sound="emit('preview-builtin-sound', $event)" />
     </div>
     </template>
   </section>
@@ -614,210 +358,30 @@ onUnmounted(() => {
         <span class="caret">{{ pageVisualOpen ? '▾' : '▸' }}</span>设置页视觉
         <!-- 紧跟「挂件外观」时容易被读成挂件外观的一部分：卡头直接点明只管设置页自己 -->
         <em class="card-note">（只影响设置页本身，不改挂件）</em>
-        <span v-if="!pageVisualOpen" class="card-sum">{{ pageVisualSummary }}</span>
+        <span v-if="!pageVisualOpen" class="card-sum">{{ pageVisualRef?.cardSummary }}</span>
       </h2>
     </div>
-    <template v-if="pageVisualOpen">
-
-    <div class="field">
-      <span class="label">背景氛围</span>
-      <div class="bg-gallery">
-        <button v-for="opt in BG_OPTIONS" :key="opt.value" type="button" class="bg-card"
-                :class="{ 'is-active': cfg.bgMode === opt.value }" :aria-pressed="cfg.bgMode === opt.value"
-                @click="onBgModeChange(opt.value)">
-          <span class="bg-swatch" :class="'bg-swatch-' + opt.value">
-            <img v-if="opt.value === 'custom' && selectedBgMedia?.thumb" :src="selectedBgMedia.thumb" alt="" />
-            <span v-else-if="opt.value === 'custom'" class="bg-swatch-plus">＋</span>
-            <span v-else-if="opt.value === 'video'" class="bg-swatch-play">▶</span>
-          </span>
-          <span class="bg-card-name">{{ opt.label }}</span>
-          <span class="bg-card-note">{{ bgOptionNote(opt.value) }}</span>
-        </button>
-      </div>
-    </div>
-    <p class="hint">纯 CSS 背景零素材；视频壁纸需单独下载、自定义媒体在「资源」页导入，都只在设置页播放，不进挂件。画面随界面深浅色适配。</p>
-
-    <div v-if="cfg.bgMode === 'video'" class="bg-video-box">
-      <template v-if="bgVideo.installed">
-        <p class="hint">已下载 {{ assetSize({ size: bgVideo.bytes }) }}，可随时删除本地文件。</p>
-        <div class="bg-video-actions">
-          <button class="link-btn utils-btn utils-secondary" type="button" :disabled="bgVideo.busy"
-                  @click="onBgVideoDownload">{{ bgVideo.busy ? '正在下载…' : '重新下载' }}</button>
-          <button class="link-btn utils-btn utils-secondary" type="button" :disabled="bgVideo.busy"
-                  @click="onBgVideoRemove">删除本地文件</button>
-        </div>
-      </template>
-      <template v-else>
-        <p class="hint">{{ bgVideo.legacy
-          ? '已下载旧版 1.3 MB 短片。完整版约 6.3 MB，下载后会覆盖并清理旧文件。'
-          : '尚未下载（约 6.3 MB）。素材不随插件包分发，下载后可随时关闭或删除。' }}</p>
-        <button class="link-btn utils-btn utils-secondary" type="button" :disabled="bgVideo.busy"
-                @click="onBgVideoDownload">{{ bgVideo.busy ? '正在下载…' : (bgVideo.legacy ? '更新为完整版（6.3 MB）' : '下载视频壁纸（6.3 MB）') }}</button>
-      </template>
-      <DownloadBox v-if="bgDl" :progress="bgDl" :percent="bgDlPercent" :amount="bgDlAmount" />
-      <p v-if="bgVideo.flash && bgVideo.flash.msg" class="msg" :class="msgCls(bgVideo.flash)">{{ bgVideo.flash.msg }}</p>
-      <p class="hint bg-video-credit">
-        素材：<a href="https://github.com/zhu1090093659/dsh-web" target="_blank" rel="noreferrer">stushansusu</a>
-        · <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noreferrer">CC BY-NC-SA 4.0</a>
-        · 仅限非商业使用，二次分发须保留署名与同许可证。
-      </p>
-    </div>
-
-    <div v-if="cfg.bgMode === 'custom'" class="bg-video-box">
-      <label class="field row">
-        <span class="label">背景媒体</span>
-        <select :value="cfg.bgMediaId" @change="emit('patch', { bgMediaId: ($event.target as HTMLSelectElement).value })">
-          <option value="">（未选择）</option>
-          <option v-for="m in mediaItems" :key="m.id" :value="m.id">{{ m.name }}（{{ m.type === 'video' ? '视频' : '图片' }}）</option>
-        </select>
-      </label>
-      <p v-if="!mediaItems.length" class="hint">还没有导入背景媒体。</p>
-      <button v-if="!mediaItems.length" class="link-btn utils-btn utils-secondary" type="button"
-              @click="emit('go-assets')">去资源页导入</button>
-      <p v-else-if="!cfg.bgMediaId" class="hint">从上面的下拉选一项；图片 / 视频都按 cover 铺满。</p>
-      <p v-else-if="!mediaNameOf(cfg.bgMediaId)" class="hint">选中的媒体已丢失或已删除，背景会回退为深海底色。</p>
-      <div v-else-if="selectedBgMedia" class="bg-media-preview">
-        <img v-if="selectedBgMedia.thumb" :src="selectedBgMedia.thumb" alt="" />
-        <span v-else class="bg-media-preview-kind">视频</span>
-        <span class="bg-media-preview-meta">
-          {{ selectedBgMedia.type === 'video' ? '视频' : '图片' }} · {{ assetSize(selectedBgMedia) }}
-        </span>
-        <button class="link-btn utils-btn utils-secondary" type="button"
-                @click="emit('go-assets')">管理媒体</button>
-      </div>
-      <label class="field row">
-        <span class="label">适配</span>
-        <select :value="cfg.bgFit" @change="emit('bg-tune', { bgFit: ($event.target as HTMLSelectElement).value as 'cover' | 'contain' })">
-          <option value="cover">铺满裁切</option>
-          <option value="contain">完整显示</option>
-        </select>
-      </label>
-      <label class="field row">
-        <span class="label">焦点 X</span>
-        <input class="range" type="range" min="0" max="100" step="5" :value="cfg.bgFocusX"
-               @input="emit('bg-tune', { bgFocusX: Number(($event.target as HTMLInputElement).value) })" />
-        <span class="num-text">{{ cfg.bgFocusX }}%</span>
-      </label>
-      <label class="field row">
-        <span class="label">焦点 Y</span>
-        <input class="range" type="range" min="0" max="100" step="5" :value="cfg.bgFocusY"
-               @input="emit('bg-tune', { bgFocusY: Number(($event.target as HTMLInputElement).value) })" />
-        <span class="num-text">{{ cfg.bgFocusY }}%</span>
-      </label>
-      <label class="field row">
-        <span class="label">缩放</span>
-        <input class="range" type="range" min="100" max="130" step="5" :value="cfg.bgZoom"
-               @input="emit('bg-tune', { bgZoom: Number(($event.target as HTMLInputElement).value) })" />
-        <span class="num-text">{{ cfg.bgZoom }}%</span>
-      </label>
-    </div>
-
-    <div v-if="cfg.bgMode === 'video' || cfg.bgMode === 'custom'" class="bg-tune">
-      <label class="field row">
-        <span class="label">遮罩</span>
-        <input class="range" type="range" min="0" max="80" step="5" :value="cfg.bgScrim"
-               @input="emit('bg-tune', { bgScrim: Number(($event.target as HTMLInputElement).value) })" />
-        <span class="num-text">{{ cfg.bgScrim }}%</span>
-      </label>
-      <label class="field row">
-        <span class="label">模糊</span>
-        <input class="range" type="range" min="0" max="20" step="1" :value="cfg.bgBlur"
-               @input="emit('bg-tune', { bgBlur: Number(($event.target as HTMLInputElement).value) })" />
-        <span class="num-text">{{ cfg.bgBlur }}px</span>
-      </label>
-      <label class="field row">
-        <span class="label">亮度</span>
-        <input class="range" type="range" min="50" max="120" step="5" :value="cfg.bgBrightness"
-               @input="emit('bg-tune', { bgBrightness: Number(($event.target as HTMLInputElement).value) })" />
-        <span class="num-text">{{ cfg.bgBrightness }}%</span>
-      </label>
-      <label class="field row">
-        <span class="label">暗角</span>
-        <input class="range" type="range" min="0" max="100" step="5" :value="cfg.bgVignette"
-               @input="emit('bg-tune', { bgVignette: Number(($event.target as HTMLInputElement).value) })" />
-        <span class="num-text">{{ cfg.bgVignette }}%</span>
-      </label>
-      <div class="bg-presets">
-        <button class="export-btn utils-btn utils-outline" type="button"
-                @click="emit('bg-tune', { bgScrim: 45, bgBlur: 0, bgBrightness: 100, bgVignette: 100 })">恢复默认</button>
-        <button class="export-btn utils-btn utils-outline" type="button"
-                @click="emit('bg-auto-tune')">智能适配</button>
-        <button class="export-btn utils-btn utils-outline" type="button"
-                @click="emit('bg-tune', { bgScrim: 25, bgBlur: 0, bgBrightness: 105, bgVignette: 60 })">清晰</button>
-        <button class="export-btn utils-btn utils-outline" type="button"
-                @click="emit('bg-tune', { bgScrim: 45, bgBlur: 4, bgBrightness: 100, bgVignette: 100 })">柔和</button>
-        <button class="export-btn utils-btn utils-outline" type="button"
-                @click="emit('bg-tune', { bgScrim: 60, bgBlur: 8, bgBrightness: 95, bgVignette: 100 })">沉浸</button>
-      </div>
-      <!-- 视频背景常驻播放控制：播放中只留紧凑的重播入口，暂停/报错时才展开说明 -->
-      <template v-if="bgMediaIsVideo && (cfg.bgMode === 'custom' || bgVideo.installed)">
-        <div v-if="bgMediaError" class="bg-video-play-row">
-          <span class="hint">视频无法播放：{{ bgMediaError }}</span>
-          <button class="link-btn utils-btn utils-secondary" type="button" @click="emit('bg-media-play')">播放视频</button>
-        </div>
-        <div v-else-if="bgMediaPaused" class="bg-video-play-row">
-          <span class="hint">视频已暂停（可能被浏览器拦截自动播放），点右侧继续。</span>
-          <button class="link-btn utils-btn utils-secondary" type="button" @click="emit('bg-media-play')">播放视频</button>
-        </div>
-        <div v-else class="bg-video-replay-row">
-          <span class="hint">视频播放中</span>
-          <button class="link-btn utils-btn utils-secondary" type="button" @click="emit('bg-media-pause')">暂停</button>
-          <button class="link-btn utils-btn utils-secondary" type="button" @click="emit('bg-media-play')">重播</button>
-        </div>
-      </template>
-    </div>
-
-    <label class="field row check">
-      <span class="label">启动片头 <em>（每次插件启动后首次打开设置页播一次）</em></span>
-      <input type="checkbox" :checked="cfg.bootIntroOn"
-             @change="emit('patch', { bootIntroOn: ($event.target as HTMLInputElement).checked })" />
-    </label>
-    <template v-if="cfg.bootIntroOn">
-      <label class="field row">
-        <span class="label">片头来源</span>
-        <select :value="cfg.bootIntroSource" @change="emit('patch', { bootIntroSource: ($event.target as HTMLSelectElement).value })">
-          <option value="auto">跟随背景（有视频就用）</option>
-          <option value="media">指定片头视频</option>
-          <option value="css">纯 HUD 片头</option>
-        </select>
-      </label>
-      <label v-if="cfg.bootIntroSource === 'media'" class="field row">
-        <span class="label">片头视频</span>
-        <select :value="cfg.bootIntroMediaId" @change="emit('patch', { bootIntroMediaId: ($event.target as HTMLSelectElement).value })">
-          <option value="">（未选择）</option>
-          <option v-for="m in mediaVideos" :key="m.id" :value="m.id">{{ m.name }}</option>
-        </select>
-      </label>
-      <p v-if="cfg.bootIntroSource === 'media' && !mediaVideos.length" class="hint">
-        还没有视频：去「资源」页「背景与片头」导入；未选择 / 媒体丢失时回退纯 HUD 片头。
-      </p>
-      <button v-if="cfg.bootIntroSource === 'media' && !mediaVideos.length"
-              class="link-btn utils-btn utils-secondary" type="button"
-              @click="emit('go-assets')">去资源页导入</button>
-      <p v-else-if="cfg.bootIntroSource === 'media' && !cfg.bootIntroMediaId" class="hint">
-        选一个视频；未选择时回退纯 HUD 片头。
-      </p>
-      <label class="field row check">
-        <span class="label">纯净播放 <em>（片头期间隐藏所有 Tab 与卡片）</em></span>
-        <input type="checkbox" :checked="cfg.bootIntroClean"
-               @change="emit('boot-intro-clean-change', ($event.target as HTMLInputElement).checked)" />
-      </label>
-      <p class="hint">开启后片头播放时设置页完全隐藏，只显示启动动画；跳过 / 播完后自动恢复。</p>
-    </template>
-    <div class="boot-intro-row">
-      <p class="hint">
-        <template v-if="bootIntroAutoPlayed">本次插件启动已自动播放过；想重看请点「预览片头」。</template>
-        <template v-else>每次插件启动后首次打开设置页自动播一次；想重看随时点「预览片头」。</template>
-        播放时点击 / 任意键跳过；系统减少动态效果时只关闭转场/扫描动画，视频仍播放。
-      </p>
-      <span class="boot-intro-actions">
-        <button class="link-btn utils-btn utils-secondary" type="button"
-                @click="emit('open-system-animation-settings')">系统动画设置</button>
-        <button class="link-btn utils-btn utils-secondary" type="button"
-                @click="emit('preview-boot-intro', cfg.bootIntroClean)">预览片头</button>
-      </span>
-    </div>
-    </template>
+    <PageVisualCard
+      ref="pageVisualRef"
+      :cfg="cfg"
+      :open="pageVisualOpen"
+      :asset-size="assetSize"
+      :services="services"
+      :bg-media-paused="bgMediaPaused"
+      :bg-media-is-video="bgMediaIsVideo"
+      :bg-media-error="bgMediaError"
+      :boot-intro-auto-played="bootIntroAutoPlayed"
+      @patch="emit('patch', $event)"
+      @bg-video-updated="emit('bg-video-updated')"
+      @bg-media-play="emit('bg-media-play')"
+      @bg-media-pause="emit('bg-media-pause')"
+      @bg-tune="emit('bg-tune', $event)"
+      @bg-auto-tune="emit('bg-auto-tune')"
+      @preview-boot-intro="emit('preview-boot-intro', $event)"
+      @boot-intro-clean-change="emit('boot-intro-clean-change', $event)"
+      @open-system-animation-settings="emit('open-system-animation-settings')"
+      @go-assets="emit('go-assets')"
+    />
   </section>
 </template>
 
@@ -842,39 +406,11 @@ onUnmounted(() => {
   vertical-align: middle;
 }
 
-/* 内置音色的试听行：左侧音色名、右侧一对试听按钮，与 .field.row 同骨架。
-   每组一对（按压 / 释放）各占一行，音色名用 .label 左推，按钮靠右排齐 */
-.builtin-sound-try {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 8px;
-}
-.builtin-sound-try .label {
-  margin-right: auto;
-}
-
-/* 节假日表卡：标题行左侧文字 + 右侧操作按钮；状态说明行留小间距 */
-.holiday-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.holiday-head .label {
-  margin-right: auto;
-}
-.holiday-note {
-  margin: 6px 0 0;
-}
+/* 内置音色的试听行（.builtin-sound-try）与音量滑块（.range）随音效组迁入 LookSoundGroup */
 
 /* 下拉 / 数值框 / 复选框的表单控件基类已上提 main.css（全局唯一来源），
    此处不再留副本。 */
 
-.range {
-  flex: 1;
-  accent-color: var(--accent);
-}
 /* 刻度点容器：与滑块同宽、同占位（滑块吃满剩余宽度，刻度点贴在它正下方）。
    纵向排列滑块 + 刻度，行高只多几像素，不影响 .field.row 的居中对齐。 */
 .range-wrap {
@@ -914,249 +450,4 @@ onUnmounted(() => {
 }
 /* 卡头括号注：常显、不随 .card-sum 推到最右，且不用斜体 */
 .card-toggle .card-note { font-size: 12px; font-weight: 400; font-style: normal; color: var(--fg-dim) }
-/* 视频壁纸的状态区：下载按钮 / 重新下载 / 删除 + 许可署名，跟在「背景氛围」下拉后 */
-.bg-video-box {
-  margin: 8px 0 4px;
-  padding: 10px 12px;
-  border: 1px solid var(--card-border);
-  border-radius: 8px;
-  background: var(--track);
-}
-.bg-video-box .hint { margin: 0 0 8px }
-.bg-video-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-.bg-video-play-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 8px;
-}
-.bg-video-play-row .hint { flex: 1 1 auto; margin: 0 }
-/* 背景画廊：九张卡片直接看效果，替代单个下拉 */
-.bg-gallery {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
-  gap: 8px;
-  margin-top: 6px;
-}
-.bg-card {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 6px;
-  overflow: hidden;
-  border: 1px solid var(--card-border);
-  border-radius: 8px;
-  background: var(--track);
-  color: var(--fg);
-  text-align: left;
-  line-height: 1.2;
-  cursor: pointer;
-}
-.bg-card:hover { border-color: var(--accent); }
-.bg-card.is-active { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent) }
-.bg-swatch {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  height: 52px;
-  overflow: hidden;
-  border-radius: 5px;
-  background-color: #0A1020;
-}
-.bg-swatch img { width: 100%; height: 100%; object-fit: cover; }
-.bg-swatch-off { background: linear-gradient(135deg, #0A1020, #05070D); }
-.bg-swatch-deep {
-  background:
-    radial-gradient(80% 90% at 18% 12%, rgba(58, 123, 255, 0.5), transparent 62%),
-    radial-gradient(80% 90% at 84% 88%, rgba(57, 255, 209, 0.18), transparent 60%),
-    #05070D;
-}
-.bg-swatch-aurora {
-  background:
-    radial-gradient(90% 100% at 82% 0%, rgba(57, 255, 209, 0.4), transparent 60%),
-    radial-gradient(90% 100% at 8% 100%, rgba(120, 80, 255, 0.45), transparent 62%),
-    #05070D;
-}
-.bg-swatch-stars {
-  background:
-    radial-gradient(1px 1px at 18% 24%, #E8F1FF, transparent 55%),
-    radial-gradient(1px 1px at 38% 68%, #39FFD1, transparent 55%),
-    radial-gradient(1px 1px at 58% 34%, #E8F1FF, transparent 55%),
-    radial-gradient(1px 1px at 76% 76%, #8FA8CC, transparent 55%),
-    radial-gradient(1px 1px at 88% 28%, #39FFD1, transparent 55%),
-    #05070D;
-}
-.bg-swatch-mist {
-  background:
-    radial-gradient(90% 80% at 20% 30%, rgba(138, 164, 230, 0.35), transparent 62%),
-    radial-gradient(90% 80% at 80% 70%, rgba(57, 255, 209, 0.18), transparent 65%),
-    linear-gradient(180deg, #142847, #05070D);
-}
-.bg-swatch-polar {
-  background:
-    linear-gradient(118deg, transparent 18%, rgba(57, 255, 209, 0.35) 34%, transparent 52%),
-    linear-gradient(242deg, transparent 24%, rgba(120, 80, 255, 0.35) 46%, transparent 62%),
-    #05070D;
-}
-.bg-swatch-warm {
-  background:
-    radial-gradient(90% 100% at 20% 18%, rgba(255, 170, 90, 0.45), transparent 65%),
-    radial-gradient(90% 100% at 82% 82%, rgba(255, 110, 138, 0.32), transparent 62%),
-    #05070D;
-}
-.bg-swatch-video {
-  background:
-    radial-gradient(80% 90% at 50% 40%, rgba(58, 123, 255, 0.32), transparent 65%),
-    #05070D;
-}
-.bg-swatch-play { color: #B9E8E0; font-size: 14px; }
-.bg-swatch-custom {
-  border: 1px dashed var(--line);
-  background: rgba(5, 7, 13, 0.6);
-}
-.bg-swatch-plus { color: var(--fg-faint); font-size: 18px; }
-/* 浅色下缩略图换成同一氛围的淡彩版：否则「画廊预览是深色、切过去是浅色」，
-   用户按缩略图选不到自己以为的效果（配色与 main.css 的浅色 ::before 同源） */
-html:not(.dark) .bg-swatch { background-color: #F4F4F4; }
-html:not(.dark) .bg-swatch-off { background: linear-gradient(135deg, #F7F8FB, #E9EBF0); }
-html:not(.dark) .bg-swatch-deep {
-  background:
-    radial-gradient(80% 90% at 18% 12%, rgba(83, 107, 169, 0.32), transparent 62%),
-    radial-gradient(80% 90% at 84% 88%, rgba(42, 170, 150, 0.22), transparent 60%),
-    #F4F4F4;
-}
-html:not(.dark) .bg-swatch-aurora {
-  background:
-    radial-gradient(90% 100% at 82% 0%, rgba(42, 190, 170, 0.32), transparent 60%),
-    radial-gradient(90% 100% at 8% 100%, rgba(130, 100, 220, 0.3), transparent 62%),
-    #F4F4F4;
-}
-html:not(.dark) .bg-swatch-stars {
-  background:
-    radial-gradient(2px 2px at 18% 24%, rgba(31, 42, 68, 0.7), transparent 60%),
-    radial-gradient(2px 2px at 38% 68%, rgba(28, 130, 112, 0.65), transparent 60%),
-    radial-gradient(2px 2px at 58% 34%, rgba(31, 42, 68, 0.6), transparent 60%),
-    radial-gradient(2px 2px at 76% 76%, rgba(83, 107, 169, 0.6), transparent 60%),
-    radial-gradient(2px 2px at 88% 28%, rgba(28, 130, 112, 0.6), transparent 60%),
-    #F4F4F4;
-}
-html:not(.dark) .bg-swatch-mist {
-  background:
-    radial-gradient(90% 80% at 20% 30%, rgba(138, 164, 230, 0.38), transparent 62%),
-    radial-gradient(90% 80% at 80% 70%, rgba(120, 200, 190, 0.28), transparent 65%),
-    linear-gradient(180deg, #EEF3FB, #F4F4F4);
-}
-html:not(.dark) .bg-swatch-polar {
-  background:
-    linear-gradient(118deg, transparent 18%, rgba(42, 170, 150, 0.3) 34%, transparent 52%),
-    linear-gradient(242deg, transparent 24%, rgba(130, 100, 220, 0.28) 46%, transparent 62%),
-    #F4F4F4;
-}
-html:not(.dark) .bg-swatch-warm {
-  background:
-    radial-gradient(90% 100% at 20% 18%, rgba(255, 170, 90, 0.4), transparent 65%),
-    radial-gradient(90% 100% at 82% 82%, rgba(255, 110, 138, 0.28), transparent 62%),
-    #F4F4F4;
-}
-html:not(.dark) .bg-swatch-video {
-  background:
-    radial-gradient(80% 90% at 50% 40%, rgba(83, 107, 169, 0.3), transparent 65%),
-    #F4F4F4;
-}
-html:not(.dark) .bg-swatch-play { color: #3A5B8F; }
-html:not(.dark) .bg-swatch-custom { background: rgba(244, 244, 244, 0.85); }
-.bg-card-name { overflow: hidden; font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
-.bg-card-note { overflow: hidden; font-size: 10px; color: var(--fg-faint); white-space: nowrap; text-overflow: ellipsis; }
-
-/* 背景媒体预览：缩略图 + 类型/体积 + 管理入口 */
-.bg-media-preview {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 8px 0;
-  padding: 8px;
-  border: 1px solid var(--card-border);
-  border-radius: 8px;
-  background: var(--track);
-}
-.bg-media-preview img,
-.bg-media-preview-kind {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  width: 96px;
-  height: 54px;
-  overflow: hidden;
-  border-radius: 6px;
-  object-fit: cover;
-  background: rgba(0, 0, 0, 0.2);
-  color: var(--fg-dim);
-  font-size: 11px;
-}
-.bg-media-preview-meta {
-  flex: 1 1 auto;
-  min-width: 0;
-  color: var(--fg-faint);
-  font-size: 11px;
-}
-/* 背景滑杆预设 */
-.bg-presets {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 4px 0 8px;
-}
-.bg-tune {
-  margin: 8px 0 12px;
-}
-/* 视频播放中：只留一行紧凑的重播入口 */
-.bg-video-replay-row {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  margin: 6px 0 0;
-}
-.bg-video-replay-row .hint {
-  margin: 0;
-  font-size: 11px;
-}
-.bg-video-credit {
-  margin: 8px 0 0;
-  font-size: 11px;
-  opacity: 0.8;
-}
-.bg-video-credit a {
-  color: var(--accent);
-}
-/* 启动片头：说明文字与「预览片头」按钮同一行，按钮在右侧 */
-.boot-intro-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 8px;
-  margin: 4px 0 12px;
-}
-.boot-intro-row .hint {
-  flex: 1 1 auto;
-  margin: 0;
-}
-.boot-intro-actions {
-  display: flex;
-  flex: 0 0 auto;
-  gap: 8px;
-  margin-left: auto;
-}
-.boot-intro-actions .link-btn {
-  white-space: nowrap;
-}
 </style>

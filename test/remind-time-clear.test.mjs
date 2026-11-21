@@ -8,7 +8,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 
-const focus = fs.readFileSync(new URL('../src/views/FocusView.vue', import.meta.url), 'utf8')
+// 2026-11-21：提醒域整段沉到该 composable（FocusView 有行数棘轮），断言随实现搬家
+const focus = fs.readFileSync(new URL('../src/composables/useTodoRemind.ts', import.meta.url), 'utf8')
 
 test('重复形态清空时间：回退原值，不写 remindAt:0', () => {
   const at = focus.indexOf('function onRemindTime(')

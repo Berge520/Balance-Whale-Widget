@@ -1,0 +1,142 @@
+.bak-item {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--card-border);
+  background: rgba(127, 127, 127, 0.05);
+}
+/* known-good 是回滚目标，左侧加一条主色边，扫一眼就能找到 */
+.bak-known {
+  border-color: var(--accent);
+}
+.bak-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.bak-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.bak-time {
+  font-size: 12px;
+  color: var(--fg);
+}
+.bak-known-tag {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--accent);
+  border: 1px solid var(--accent);
+}
+/* 损坏标记用告警色而不是强调色：它和「已知良好」是完全相反的两件事，同色会被一眼看混 */
+.bak-damaged-tag {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--err);
+  border: 1px solid var(--err);
+}
+.bak-name {
+  flex: none;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--fg);
+}
+.bak-rename {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bak-rename-input {
+  flex: 1;
+  min-width: 0;
+}
+.bak-keep {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.bak-keep-input {
+  width: 72px;
+  flex: none;
+}
+.bak-keep-note {
+  font-size: 11px;
+}
+/* 删除是不可逆的，单独染成警示色与「还原」的确认色区分开 */
+.bak-del.bak-confirm {
+  color: var(--err);
+}
+/* 快照的来源（「市场安装前」「手动」等，见 DSH_BACKUP_REASONS 穷举映射）。
+   与上面那行的 note 分开：**reason 答「哪类动作」、note 答「对谁做的」** ——
+   原先两者挤在同一枚小徽章的位置上（note 占了这个位），于是「哪类动作」在列表里
+   整个看不见了。这里仍用 .bak-tag 的灰底小徽章外观：它是枚举值，读法就是标签，
+   而 note 那句（动作 + 包名@版本）才是要当句子读的，故它自己占一行 */
+.bak-reason {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--fg-dim);
+  background: rgba(127, 127, 127, 0.15);
+}
+.bak-meta {
+  margin-left: auto;
+  flex: none;
+  font-size: 12px;
+  color: var(--fg-dim);
+}
+/* 快照是对哪个包做的什么操作（系统记的事实，见 note），内容形如「安装 dshmarket@1.65.1」。
+   独立一行（不并进上面那行）：那行已经摆了时间戳 / 已知良好 / 已损坏 / 用户命名 / 文件数
+   五个元素，再挤一枚小徽章就只能当标签看；这条是用户真正在找的线索，值得自己一行。
+   ⚠️ 窄区块（气泡窗）里整行要能换行：包名可长达几十字符，只靠省略号会让用户看不全 ——
+   换行后版本号仍在，仍认得出是哪个包 */
+.bak-note-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 3px 0 0;
+  font-size: 11px;
+  line-height: 1.5;
+  min-width: 0;
+}
+/* 前置的「记录」标签：说明后面那句是系统记下来的事实（不是用户起的名字，那是上一行的 .bak-name） */
+.bak-note-tag {
+  flex: none;
+  color: var(--fg-dim);
+}
+.bak-note {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 0 6px;
+  border-radius: 4px;
+  color: var(--fg);
+  background: rgba(93, 156, 236, 0.18);
+  /* 长包名 / URL 形态的 spec 靠**换行**而不是省略号收场：两个字符断点（任意位置可断 + 优先在
+     `@` `/` `-` 后断）比一个 max-width 更能在窄区块里保住「看得见版本号」这件事 */
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+/* 快照卡的回执：`.msg` 默认 margin-top: 10px，挨着列表时要收一点，
+   并加背景块把它从「跟下面的条目长得一样」里拎出来 —— 这是结果，不是可点的行 */
+.bak-flash {
+  margin: 8px 0 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--card-border);
+  background: rgba(127, 127, 127, 0.08);
+}

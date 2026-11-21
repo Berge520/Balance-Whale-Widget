@@ -1,0 +1,112 @@
+/* 安装 / 更新的终态横幅：整块底色 + 左侧粗色条，做成「一眼就能看出成败」的强度。
+   卡底那条 .msg 是 12px 单行细字，混在一起时成功/失败几乎没差别，
+   更新完还容易被日志推高到视野外 —— 这里靠色块和留白把它拉回视线中心 */
+.dsh-result {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  border-left: 4px solid var(--ok);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--fg);
+}
+.dsh-result.err {
+  border-left-color: var(--err);
+  background: color-mix(in srgb, var(--err) 14%, transparent);
+}
+.dsh-result-icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  border-radius: 50%;
+  background: var(--ok);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+.dsh-result.err .dsh-result-icon {
+  background: var(--err);
+}
+.dsh-result-text {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+/* 关闭按钮：默认弱化，悬停才显形，避免抢横幅本身的注意力 */
+.dsh-result-close {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg-dim);
+  font-size: 16px;
+  line-height: 20px;
+  cursor: pointer;
+}
+.dsh-result-close:hover {
+  color: var(--fg);
+}
+/* 「版本说明」折叠按钮：与「运行详情」「dsh 故障排查」同款 —— 独占一行、挂
+   .link-btn.utils-btn.utils-secondary，连下划线一并保留（那两个也没去掉，去掉反而与本块其余按钮不一致）。
+   这里只治外边距：那两个按钮在 .fold 里（.fold > .link-btn 给了 margin-top:0），
+   本按钮直接落在卡片流里、没有 .fold 包着，得自己把 .link-btn 那个「独立成行」的 10px 收掉 */
+.notes-toggle {
+  margin-top: 0;
+}
+/* 说明正文：复用 .guide 的容器底色与边框，只补条目排版 */
+.notes-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.notes-sec-title {
+  font-weight: 600;
+  color: var(--fg);
+}
+.notes-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 2px;
+  color: var(--fg-dim);
+}
+/* 条目文字可换行收缩，来源版本作为右标不换行、不抢宽（与 .ver 同一处理思路） */
+.notes-item-text {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+.notes-item-from {
+  flex: none;
+  color: var(--fg-faint);
+  font-size: 11px;
+}
+/* truncated 提示与「正在获取」：沿用 .hint 的字号，只去掉其在 .guide 内多余的上下外边距 */
+.notes-trunc,
+.notes-busy {
+  margin: 0;
+}
+/* 「已是最新版本」：占 .field.row 的右侧位，与相邻行的版本号/命令文本对齐 */
+.notes-latest {
+  margin: 0;
+}
+/* .link-btn 基类已上提 main.css（单一来源）：原先只在本文件 scoped 里定义，
+   AccelView / UsageChart / FirstRunGuide 里的同名类全是匹配不上的死类。
+   下面几条只留与本文件布局强耦合的间距覆写。 */
+/* 凭据获取教程（默认折叠） */
+.field + .link-btn {
+  margin-top: -4px;
+}
+/* .guide / .guide-use / .guide > .link-btn:first-child / .guide code / .guide a
+   已上提 main.css（全局唯一来源），此处不再留副本。 */
+/* 嵌套说明（折叠面板内的教程）：比外层 .guide 再退一层，靠左侧色条区分层级，
+   否则两层同色边框叠在一起会糊成一块 */

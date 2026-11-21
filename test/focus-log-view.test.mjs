@@ -17,7 +17,7 @@ import fs from 'node:fs'
 
 const read = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
 const view = read('src/views/FocusView.vue')
-const dts = read('src/types/services.d.ts')
+const dts = read('src/types/services/todo-focus.d.ts')
 const timer = read('src/views/TimerView.vue')
 const page = read('public/floating-page.js')
 
@@ -39,7 +39,8 @@ test('设置页：不再引用专注统计的订阅与口径说明', () => {
 })
 
 test('FocusSession 类型仍保留（宿主侧未删，日后可接回）', () => {
-  // 只断言类型声明还在：设置页暂时不消费，但 services.d.ts 是宿主契约的镜像，
+  // 只断言类型声明还在：设置页暂时不消费，但 services.d.ts 是宿主契约的镜像
+  // （类型按域拆到 src/types/services/ 后，FocusSession 在 todo-focus.d.ts），
   // 宿主 focus.js / focusStatsPayload 仍产出这些字段
   assert.match(dts, /export interface FocusSession \{/, 'FocusSession 类型被误删')
 })
@@ -54,8 +55,10 @@ test('一轮口径不再在两处复述，计时卡指向仍在的「待办与�
 
 test('挂件：待办空态只有「还没有待办 + 点击添加」两句', () => {
   // v1.16 统计层下线后，空态不再需要解释「待办怎么和专注记录联动」，
-  // 只留两句：灰底说明 + 蓝色引导（各自走共享 helper，别处不许手写 class）
-  assert.match(page, /todoListEl\.appendChild\(menuHint\('还没有待办'\)\)/, '空态首句被改掉了')
-  assert.match(page, /todoListEl\.appendChild\(menuHintAct\('点击下方输入框快速添加'\)\)/, '空态引导行被改掉了')
-  assert.doesNotMatch(page, /开启计时器或番茄钟/, '「番茄钟」不是本插件的叫法，组内提示统一说计时')
+  // 只留两句：灰底说明 + 蓝色引导（各自走共享 helper，别处不许手写 class）。
+  // v1.19 起清单重画搬到 floating-todo-menu.js，文案仍逐字不变
+  const todoMenu = read('public/floating-todo-menu.js')
+  assert.match(todoMenu, /listEl\.appendChild\(deps\.hint\('还没有待办'\)\)/, '空态首句被改掉了')
+  assert.match(todoMenu, /listEl\.appendChild\(deps\.hintAct\('点击下方输入框快速添加'\)\)/, '空态引导行被改掉了')
+  assert.doesNotMatch(page + todoMenu, /开启计时器或番茄钟/, '「番茄钟」不是本插件的叫法，组内提示统一说计时')
 })

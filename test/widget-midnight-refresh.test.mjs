@@ -10,13 +10,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { libPath } from './helpers/lib.mjs'
 
-const SRC = fs.readFileSync(
-  path.join(path.dirname(fileURLToPath(import.meta.url)), '../public/preload/lib/widget.js'),
-  'utf8',
-)
+// 不加载模块，只读源码做静态断言（widget.js 依赖 utools 全局，加载会牵扯一大片）
+const SRC = fs.readFileSync(libPath('widget'), 'utf8')
 const scheduleFn = /function scheduleMidnightRefresh\(\)[\s\S]*?\n\}/.exec(SRC)
 const destroyFn = /function destroyWidget\(\)[\s\S]*?\n\}/.exec(SRC)
 const disposeFn = /function dispose\(\)[\s\S]*?\n\}/.exec(SRC)

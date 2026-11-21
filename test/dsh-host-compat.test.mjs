@@ -1,10 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
-const require = createRequire(import.meta.url)
-const compat = require('../public/preload/lib/dsh-host-compat.js')
-const market = require('../public/preload/lib/dsh-market.js')
+const compat = loadLib('dsh-host-compat')
+const market = loadLib('dsh-market')
 
 const {
   manifestFacts,

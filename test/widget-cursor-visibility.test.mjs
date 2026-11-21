@@ -21,9 +21,7 @@ import assert from 'node:assert/strict'
 import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
-import { createRequire } from 'node:module'
-
-const require = createRequire(import.meta.url)
+import { loadLib } from './helpers/lib.mjs'
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-widget-cursor-vis-'))
 const db = new Map()
@@ -45,8 +43,8 @@ globalThis.utools = {
   sendToParent: () => {},
 }
 
-const widget = require('../public/preload/lib/widget.js')
-const { patchConfig } = require('../public/preload/lib/store.js')
+const widget = loadLib('widget')
+const { patchConfig } = loadLib('store')
 
 // 关掉任务栏轮询：这组用例只测可见性判断，不需要 250ms 的 setInterval
 patchConfig({ avoidTaskbar: false })

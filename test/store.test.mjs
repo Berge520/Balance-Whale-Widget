@@ -7,27 +7,34 @@
  * normBubble：按压气泡（含固定文案池 system）过这里，同样是不抛错的清洗 ——
  * 写错会让用户配好的气泡整条消失、或权重被悄悄改成别的值。
  */
-import test from 'node:test'
+import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import os from 'node:os'
-import { createRequire } from 'node:module'
+import path from 'node:path'
 import store from '../public/preload/lib/store.js'
 import constants from '../public/preload/lib/constants.js'
+import { loadLib } from './helpers/lib.mjs'
 
 // ── utools 桩：账本 / 计时 / 模型状态 / 锚点走 utools.dbStorage（属性访问）。
 //    默认导入只在纯函数上用到；下面这族函数虽同属一个模块，但 store.js 全程用属性访问
 //    utools.dbStorage，所以挂个全局内存桩即可，不必重载模块（与 config.test.mjs 同范式）──
 const db = new Map()
+// 模型状态自 v1.17.0 起落本地磁盘缓存（<userData>/cache/models.json），不再进 dbStorage。
+// getPath 必须指到本次测试独占的临时目录：若指 os.tmpdir()，缓存会落到真实 %TEMP%\cache，
+// 用例之间互相污染，还会把开发机的真实缓存清掉
+const USER_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-store-'))
+after(() => { try { fs.rmSync(USER_DATA, { recursive: true, force: true }) } catch (_) {} })
 globalThis.utools = {
-  getPath: () => os.tmpdir(), // log.js 取临时目录，避免落到真实 %TEMP%
+  getPath: () => USER_DATA,
   dbStorage: {
     getItem: (k) => (db.has(k) ? db.get(k) : null),
     setItem: (k, v) => { db.set(k, v) },
     removeItem: (k) => { db.delete(k) },
   },
 }
-const require = createRequire(import.meta.url)
-const { K } = require('../public/preload/lib/constants.js')
+const { K } = loadLib('constants')
+const diskCache = loadLib('disk-cache')
 
 const { normTokenPrice, normUiMode, normTheme, normBgMode, QUOTE_TEXT_KEYS, DRAG_LINES_DEFAULT, normLineList, defaultConfig, patchConfig } = store
 const { TOKEN_PRICE_DEFAULT, TOKEN_PRICE_MAX, TOKEN_RATE_MAX } = constants
@@ -345,7 +352,7 @@ const {
   DSB_KEEP_MIN, DSB_KEEP_MAX,
 } = store
 // 提醒名额去重已从 store 拆到独立模块（体积棘轮）
-const { claimDailyNotice } = require('../public/preload/lib/notice-claim.js')
+const { claimDailyNotice } = loadLib('notice-claim')
 
 const clearLedger = () => db.delete(K.ledger)
 const clearCfg = () => db.delete(K.config)
@@ -701,48 +708,55 @@ test('clearTimer：删除计时状态，回读到默认', () => {
 // ──────────────────────────────────────────────
 // 多厂商模型的运行时状态
 // ──────────────────────────────────────────────
-test('readModelState：空存储 / 非对象回 {}；对象原样返回', () => {
-  db.delete(K.models)
+// 模型状态落本地磁盘缓存（cache/models.json），清场得删文件而不是删 dbStorage 键
+const clearModelCache = () => diskCache.removeCache('models')
+
+test('readModelState：空缓存 / 非对象回 {}；对象原样返回', () => {
+  clearModelCache()
   assert.deepEqual(readModelState(), {})
-  db.set(K.models, { m1: { balance: 10 } })
+  diskCache.writeCache('models', { m1: { balance: 10 } })
   assert.deepEqual(readModelState(), { m1: { balance: 10 } })
-  db.set(K.models, 'nope')
+  // 写进非对象（数组 / 串）时缓存层本身就会拒绝落盘，读出来仍是「没有缓存」
+  clearModelCache()
+  assert.equal(diskCache.writeCache('models', 'nope'), false)
   assert.deepEqual(readModelState(), {})
-  db.delete(K.models)
+  clearModelCache()
 })
 
 test('writeModelState：落盘可回读，非对象写 {}，失败不抛', () => {
-  db.delete(K.models)
-  writeModelState({ m1: { at: 1 } })
+  clearModelCache()
+  assert.equal(writeModelState({ m1: { at: 1 } }), true)
   assert.deepEqual(readModelState(), { m1: { at: 1 } })
   writeModelState(null)
   assert.deepEqual(readModelState(), {})
-  const saved = globalThis.utools.dbStorage.setItem
-  globalThis.utools.dbStorage.setItem = () => { throw new Error('quota') }
+  // 逼迫写失败：换掉缓存层的写入口（store.js 存的是模块对象引用，改属性即时生效）
+  const savedWrite = diskCache.writeCache
+  diskCache.writeCache = () => false
   try {
     assert.doesNotThrow(() => writeModelState({ m1: {} }))
+    assert.equal(writeModelState({ m1: {} }), false, '写失败要回 false，删除模型据此报错')
   } finally {
-    globalThis.utools.dbStorage.setItem = saved
+    diskCache.writeCache = savedWrite
   }
-  db.delete(K.models)
+  clearModelCache()
 })
 
 test('dropModelState：删除指定模型状态，不存在的 id 不写盘', () => {
-  db.delete(K.models)
+  clearModelCache()
   writeModelState({ m1: { at: 1 }, m2: { at: 2 } })
   dropModelState('m1')
   assert.deepEqual(readModelState(), { m2: { at: 2 } })
-  // 不存在 → 不动（用写次数保证没多余 setItem）
+  // 不存在 → 不动（用写次数保证没多余落盘）
   let writes = 0
-  const saved = globalThis.utools.dbStorage.setItem
-  globalThis.utools.dbStorage.setItem = (k, v) => { writes++; saved(k, v) }
+  const savedWrite = diskCache.writeCache
+  diskCache.writeCache = (n, v) => { writes++; return savedWrite(n, v) }
   try {
-    dropModelState('nope')
+    assert.equal(dropModelState('nope'), true)
     assert.equal(writes, 0)
   } finally {
-    globalThis.utools.dbStorage.setItem = saved
+    diskCache.writeCache = savedWrite
   }
-  db.delete(K.models)
+  clearModelCache()
 })
 
 // ──────────────────────────────────────────────

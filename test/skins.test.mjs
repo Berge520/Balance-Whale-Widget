@@ -17,7 +17,7 @@ import assert from 'node:assert/strict'
 import os from 'node:os'
 import path from 'node:path'
 import fs from 'node:fs'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
 // ── utools 桩：内存 dbStorage + userData 指向本次测试的临时目录 ──
 const store = new Map()
@@ -31,9 +31,8 @@ globalThis.utools = {
   },
 }
 
-const require = createRequire(import.meta.url)
-const skins = require('../public/preload/lib/skins.js')
-const { K } = require('../public/preload/lib/constants.js')
+const skins = loadLib('skins')
+const { K } = loadLib('constants')
 
 const { importBuffer, listSkins, builtinIds } = skins
 

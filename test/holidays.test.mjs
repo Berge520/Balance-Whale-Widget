@@ -12,7 +12,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
 // ── utools 桩：内存 dbStorage ──
 const store = new Map()
@@ -24,9 +24,8 @@ globalThis.utools = {
   },
 }
 
-const require = createRequire(import.meta.url)
-const holidays = require('../public/preload/lib/holidays.js')
-const { K, CN_HOLIDAYS } = require('../public/preload/lib/constants.js')
+const holidays = loadLib('holidays')
+const { K, CN_HOLIDAYS } = loadLib('constants')
 
 const { isHoliday, coveredYears, update, clear, status, snapshot, restore, SOURCES, SPAN, FAIL_COOLDOWN_MS, _resetCache } = holidays
 
@@ -315,7 +314,7 @@ test('零网络：被动路径（加载/判定/status）一次 fetch 都不发',
   // 模块已在文件顶部 require 过，这里再 require 一次拿缓存引用，验证「加载即定义」不触网
   globalThis.fetch = sentinel
   try {
-    const again = require('../public/preload/lib/holidays.js')
+    const again = loadLib('holidays')
     assert.equal(again, holidays, 'require 只加载定义、不发请求')
 
     // 判定：内置命中 / 表外 / 覆盖层命中，三种都不该联网

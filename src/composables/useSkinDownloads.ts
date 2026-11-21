@@ -18,6 +18,17 @@ export function useSkinDownloads(opts: {
   refreshSkin: () => void
   openDl: (key: 'skins' | 'sounds') => void
 }) {
+  // 两批下载「点在下载中时」的统一回执：原先几处 busy 守卫都是裸 return，
+  // 用户点下去屏幕上什么都不发生，只能当成「按钮坏了」反复点。也要写进**另一批**的消息槽 ——
+  // 宿主 skin-packs 的 running 锁是两批共用的，只提示本批会让人以为另一批没在跑
+  function busyNote(own: Flash, other?: Flash) {
+    own.err = false
+    own.msg = '正在下载中，请等当前这批下完再点'
+    if (other) {
+      other.err = false
+      other.msg = own.msg
+    }
+  }
   // —— 随包内置（整包 Release / 单张 raw 直链） ——
   function skinPackThumb(id: string) {
     return './whale-pack/thumbs/' + encodeURIComponent(id) + '.webp'
@@ -47,7 +58,7 @@ export function useSkinDownloads(opts: {
     skinPackList.value = r && Array.isArray(r.items) ? r : null
   }
   async function doDownloadSkinPacks() {
-    if (skinPackBusy.value) return
+    if (skinPackBusy.value) { busyNote(skinPackFlash, sharedSkinFlash); return }
     skinPackFlash.msg = ''
     skinPackFlash.err = false
     skinPackBusy.value = true
@@ -71,7 +82,7 @@ export function useSkinDownloads(opts: {
   }
   async function doSkinPackCell(id: string) {
     if (skinPackInstalled.value[id]) { opts.doUseSkin(id); return }
-    if (skinPackBusy.value) return
+    if (skinPackBusy.value) { busyNote(skinPackFlash, sharedSkinFlash); return }
     skinPackFlash.msg = ''
     skinPackFlash.err = false
     skinPackBusy.value = true
@@ -121,7 +132,7 @@ export function useSkinDownloads(opts: {
   // 36 张串行、单张失败不中断；调方（卡头「下载剩余」/ 点缩略图）只关心把请求发出去，
   // 失败明细由 sharedSkinFlash 回显
   async function doDownloadSharedSkins() {
-    if (sharedSkinBusy.value) return
+    if (sharedSkinBusy.value) { busyNote(sharedSkinFlash, skinPackFlash); return }
     sharedSkinFlash.msg = ''
     sharedSkinFlash.err = false
     sharedSkinBusy.value = true
@@ -152,7 +163,7 @@ export function useSkinDownloads(opts: {
   // 不用 async：内层用 .then 串起来，避免被调用处 await 后与整批下载的 busy 守卫互相卡住。
   function doSharedSkinCell(id: string) {
     if (sharedSkinInstalled.value[id]) { opts.doUseSkin(id); return }
-    if (sharedSkinBusy.value) return
+    if (sharedSkinBusy.value) { busyNote(sharedSkinFlash, skinPackFlash); return }
     sharedSkinFlash.msg = ''
     sharedSkinFlash.err = false
     sharedSkinBusy.value = true

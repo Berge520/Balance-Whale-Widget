@@ -2,9 +2,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import os from 'node:os'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
-const require = createRequire(import.meta.url)
 const mem = () => { const m = new Map(); return { m, getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, v), removeItem: (k) => m.delete(k) } }
 const storage = mem()
 globalThis.utools = {
@@ -14,7 +13,7 @@ globalThis.utools = {
   dbCryptoStorage: mem(),
 }
 
-const store = require('../public/preload/lib/store.js')
+const store = loadLib('store')
 
 test('readTodo：提醒字段归一（脏值/缺省/保留合法）', () => {
   storage.setItem('whale:todo', {

@@ -22,7 +22,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
 // ── utools 桩（log.js 会取临时目录写 whale-debug.log）──
 globalThis.utools = {
@@ -30,8 +30,10 @@ globalThis.utools = {
   dbStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
 }
 
-const require = createRequire(import.meta.url)
-const exp = require('../public/preload/lib/dsh-export.js')
+const exp = loadLib('dsh-export')
+// 导出落点只认一次性票（第二道防线）：测试也走 issue -> exportAll 的真实链路
+const pt = loadLib('path-ticket')
+function expTicket(p) { return pt.issue('dsh-export', p) }
 
 // ── 夹具：造一个假的 $DSH_HOME 并把它喂给模块 ──
 let tmpRoot = ''
@@ -98,7 +100,7 @@ test('默认导出：不含凭据、不含 node_modules，包内有清单', () =
   })
   const out = path.join(os.tmpdir(), 'whale-exp-' + Date.now() + '.zip')
   try {
-    const r = exp.exportAll({ outPath: out, includeCred: false, skipModules: true })
+    const r = exp.exportAll({ outPath: expTicket(out), includeCred: false, skipModules: true })
     assert.equal(r.ok, true, r.error || '')
     const buf = fs.readFileSync(out)
     const names = entryNames(buf)
@@ -124,7 +126,7 @@ test('勾选 includeCred 后凭据文件进包（唯一切换点，不能反向�
   makeHome({ [CRED]: 'token: super-secret', [PATCH]: 'a: 1\n' })
   const out = path.join(os.tmpdir(), 'whale-exp-cred-' + Date.now() + '.zip')
   try {
-    const r = exp.exportAll({ outPath: out, includeCred: true, skipModules: true })
+    const r = exp.exportAll({ outPath: expTicket(out), includeCred: true, skipModules: true })
     assert.equal(r.ok, true, r.error || '')
     const names = entryNames(fs.readFileSync(out))
     assert.ok(names.includes(CRED), '勾选后凭据文件必须进包')
@@ -141,7 +143,7 @@ test('skipModules=false 时才收 node_modules', () => {
   })
   const out = path.join(os.tmpdir(), 'whale-exp-mod-' + Date.now() + '.zip')
   try {
-    const r = exp.exportAll({ outPath: out, includeCred: false, skipModules: false })
+    const r = exp.exportAll({ outPath: expTicket(out), includeCred: false, skipModules: false })
     assert.equal(r.ok, true, r.error || '')
     const names = entryNames(fs.readFileSync(out))
     assert.ok(names.some((n) => n.includes('node_modules')), '取消跳过时应包含 node_modules')
@@ -159,7 +161,7 @@ test('恒排除目录 .git 与 whale-dsh-backup 在包外（没有开关）', ()
   })
   const out = path.join(os.tmpdir(), 'whale-exp-excl-' + Date.now() + '.zip')
   try {
-    const r = exp.exportAll({ outPath: out, includeCred: false, skipModules: true })
+    const r = exp.exportAll({ outPath: expTicket(out), includeCred: false, skipModules: true })
     assert.equal(r.ok, true, r.error || '')
     const names = entryNames(fs.readFileSync(out))
     assert.ok(!names.some((n) => n.startsWith('.git/')), '.git 必须恒排除')
@@ -186,7 +188,7 @@ test('symlink 不跟随（不走进包外目录 / 不走进环）', (t) => {
     fs.symlinkSync(tmpRoot, path.join(tmpRoot, 'link-loop'), 'dir')
     const out = path.join(os.tmpdir(), 'whale-exp-link-' + Date.now() + '.zip')
     try {
-      const r = exp.exportAll({ outPath: out, includeCred: false, skipModules: true })
+      const r = exp.exportAll({ outPath: expTicket(out), includeCred: false, skipModules: true })
       assert.equal(r.ok, true, r.error || '')
       const names = entryNames(fs.readFileSync(out))
       assert.ok(!names.some((n) => n.includes('secret.txt')), '不得跟随软链走进包外目录')
@@ -208,7 +210,7 @@ test('verifyZip 认出被截断的包（EOCD 缺失）', () => {
   assert.ok(home)
   const out = path.join(os.tmpdir(), 'whale-exp-cut-' + Date.now() + '.zip')
   try {
-    const r = exp.exportAll({ outPath: out, includeCred: false, skipModules: true })
+    const r = exp.exportAll({ outPath: expTicket(out), includeCred: false, skipModules: true })
     assert.equal(r.ok, true, r.error || '')
     const buf = fs.readFileSync(out)
     // 砍掉最后 30 字节：EOCD 没了
@@ -234,7 +236,7 @@ test('verifyZip 在内容被改后判失败（CRC 校验）', () => {
   assert.ok(home)
   const out = path.join(os.tmpdir(), 'whale-exp-crc-' + Date.now() + '.zip')
   try {
-    const r = exp.exportAll({ outPath: out, includeCred: false, skipModules: true })
+    const r = exp.exportAll({ outPath: expTicket(out), includeCred: false, skipModules: true })
     assert.equal(r.ok, true, r.error || '')
     const buf = fs.readFileSync(out)
     // 改掉 patch 条目内容里的一字节（不改头，让偏移仍能走通）
@@ -253,7 +255,7 @@ test('写盘原子：成功路径不留 .part 临时文件', () => {
   makeHome({ [PATCH]: 'a: 1\n' })
   const out = path.join(os.tmpdir(), 'whale-exp-atomic-' + Date.now() + '.zip')
   try {
-    const r = exp.exportAll({ outPath: out, includeCred: false, skipModules: true })
+    const r = exp.exportAll({ outPath: expTicket(out), includeCred: false, skipModules: true })
     assert.equal(r.ok, true, r.error || '')
     assert.ok(fs.existsSync(out), '产出包应存在')
     assert.ok(!fs.existsSync(out + '.part'), '不得残留 .part 临时文件')
@@ -267,9 +269,31 @@ test('没有可导出的文件时不产包、直接返回失败', () => {
   makeHome({})
   const out = path.join(os.tmpdir(), 'whale-exp-empty-' + Date.now() + '.zip')
   try {
-    const r = exp.exportAll({ outPath: out, includeCred: false, skipModules: true })
+    const r = exp.exportAll({ outPath: expTicket(out), includeCred: false, skipModules: true })
     assert.equal(r.ok, false)
     assert.ok(!fs.existsSync(out), '失败时不应留下空包')
+  } finally {
+    try { fs.rmSync(out, { force: true }) } catch (_) {}
+    cleanup()
+  }
+})
+
+test('裸路径一律拒绝：只认一次性票（审核 1.16.0 第二道防线）', () => {
+  // 即便上层被人绕开、直接把绝对路径塞进来，也不能落盘 —— 落点必须是宿主自己弹框选过的
+  makeHome({ [PATCH]: 'a: 1\n' })
+  const out = path.join(os.tmpdir(), 'whale-exp-raw-' + Date.now() + '.zip')
+  try {
+    const r = exp.exportAll({ outPath: out, includeCred: false, skipModules: true })
+    assert.equal(r.ok, false, '裸路径必须被拒绝')
+    assert.ok(!fs.existsSync(out), '被拒绝时不得写出任何文件')
+    // 票号是一次性的：同一个票连用两次，第二次必须失败（防止重放写盘）
+    const t = expTicket(out)
+    assert.equal(exp.exportAll({ outPath: t, includeCred: false, skipModules: true }).ok, true)
+    const again = exp.exportAll({ outPath: t, includeCred: false, skipModules: true })
+    assert.equal(again.ok, false, '同一个票号不能重放')
+    // 成功返回里的落点字段是 exportPath，不是 outPath（避免调用方把它当票号再传）
+    const buf = fs.readFileSync(out)
+    assert.ok(entryNames(buf).length > 0)
   } finally {
     try { fs.rmSync(out, { force: true }) } catch (_) {}
     cleanup()

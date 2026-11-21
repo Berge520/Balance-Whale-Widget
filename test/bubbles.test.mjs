@@ -14,7 +14,7 @@ import assert from 'node:assert/strict'
 import os from 'node:os'
 import path from 'node:path'
 import fs from 'node:fs'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
 const store = new Map()
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-bubbles-test-'))
@@ -27,9 +27,8 @@ globalThis.utools = {
   },
 }
 
-const require = createRequire(import.meta.url)
-const bubbles = require('../public/preload/lib/bubbles.js')
-const { K } = require('../public/preload/lib/constants.js')
+const bubbles = loadLib('bubbles')
+const { K } = loadLib('constants')
 
 // 一张最小合法 PNG 头（getBubbleData 只按字节读，内容不参与校验）
 const PNG = Buffer.from('89504e470d0a1a0a', 'hex')

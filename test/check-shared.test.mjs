@@ -54,6 +54,27 @@ const twoWay = (name, marker, fileA, fileB, kind = 'number') => ({
   ],
 })
 
+// 气泡参数拆到 src/bubble/bubble-metrics.js 后（体积棘轮），真实的三条校验改从那儿取数。
+// 取数 marker 带了 `export ` 前缀，而渲染器里已不再有这些常量 —— 这里直接钉住「取数列指向新文件」，
+// 防止有人把路径改回渲染器：改回去时 bubbleFontFromJs('export const BUBBLE_FONT =') 取不到值，
+// 三条气泡校验会整体失效（两侧都读失败 → 被「两侧都读失败必红」那条逻辑兜住，但文案会变成
+// 一句莫名其妙的「读失败」）。本用例把失败点提前到文件名这一层。
+test('气泡参数取数指向 bubble-metrics.js（拆出后不得指回渲染器）', () => {
+  const script = fs.readFileSync(SCRIPT, 'utf8')
+  // 常量声明在文件顶部，校验块在中部 —— 两段分开断言，别指望一个切片同时含两者
+  assert.match(script, /const BUBBLE_METRICS = 'src\/bubble\/bubble-metrics\.js'/)
+  const block = script.slice(
+    script.indexOf("name: '气泡字号基准 BUBBLE_FONT'"),
+    script.indexOf("name: '到点留言长度上限"),
+  )
+  assert.ok(block.length > 0, '应能切出三条气泡校验的代码块')
+  assert.doesNotMatch(block, /file: BUBBLE_RENDER/)
+  // 三条校验都必须带 export 前缀取数：新文件里常量是导出的，不带前缀取不到
+  assert.match(block, /bubbleFontFromJs\('export const BUBBLE_FONT ='\)/)
+  assert.match(block, /themeDefaultFromJs\('export const THEMES ='\)/)
+  assert.match(block, /uDivisorFromJsComment\('export const BUBBLE_FONT ='\)/)
+})
+
 test('基线：两处同值必须全绿', () => {
   const root = makeRepo({
     'a.js': 'const WIN_PAD = 200\n',
@@ -118,4 +139,181 @@ test('真实仓库（不注入）跑一遍仍绿：内置 CHECKS 全一致', () 
   const r = spawnSync(process.execPath, [SCRIPT], { encoding: 'utf8' })
   assert.equal(r.status, 0, `真实仓库应通过：\n${r.stdout}${r.stderr}`)
   assert.match(r.stdout, /全部副本一致/)
+})
+
+// ── 安全不变量（uTools 审核 1.16.0 固化的三条构建期闸门）──
+// 这类判定是「单文件里不许出现某种形态」，与「两处同值」无关，故用 pick:'raw' + 命名 compare。
+// 每条都要**正反两向**：好样本必绿、坏样本必红 —— 只测绿等于没测（闸门空转也会绿）。
+const invariant = (name, file) => ({
+  name,
+  compare: name,
+  parts: [
+    { file, pick: 'raw' },
+    { file, pick: 'raw' },
+  ],
+})
+const EXPORT_OK = `function exportAll(opts) {
+  const o = opts || {}
+  const outPath = ticket.consume('dsh-export', o.outPath)
+  if (!outPath) return { ok: false }
+  return { ok: true, exportPath: outPath }
+}
+`
+const OPEN_DIR_OK = `  openDir(key) {
+    const dirs = { skins: () => skins.dir() }
+    const pick = dirs[String(key || '')]
+    if (!pick) return { ok: false, path: '' }
+    return shellOpen(pick(), String(key))
+  },
+  other() { return 1 },
+`
+const SECRET_OK = `function getSecrets() {
+  return { hasPassword: !!s.password, passwordTail: tail(s.password) }
+}
+`
+
+test('安全不变量：好样本必绿（三条）', () => {
+  const root = makeRepo({
+    'export.js': EXPORT_OK,
+    'settings.js': OPEN_DIR_OK,
+    'secret-view.js': SECRET_OK,
+  })
+  const r = runScript({
+    root,
+    checks: [
+      invariant('dshExportNeedsTicket', 'export.js'),
+      invariant('openDirTakesKeyOnly', 'settings.js'),
+      invariant('secretViewNoPlain', 'secret-view.js'),
+    ],
+  })
+  assert.equal(r.status, 0, `应通过：\n${r.stdout}${r.stderr}`)
+})
+
+test('安全不变量：导出落点改回裸路径必红（两条形态各测一次）', () => {
+  const noConsume = EXPORT_OK.replace("ticket.consume('dsh-export', o.outPath)", 'o.outPath')
+  const rawPath = EXPORT_OK.replace('const o = opts || {}', 'const o = opts || {}\n  const p = String(o.outPath)')
+  for (const [label, src] of [['删掉 ticket.consume', noConsume], ['直接 String(o.outPath)', rawPath]]) {
+    const root = makeRepo({ 'export.js': src })
+    const r = runScript({ root, checks: [invariant('dshExportNeedsTicket', 'export.js')] })
+    assert.equal(r.status, 1, `${label} 必须判红：\n${r.stdout}${r.stderr}`)
+    assert.match(r.stderr, /不一致/)
+  }
+})
+
+test('安全不变量：openDir 枚举表被拆掉 / 入参拼进路径必红', () => {
+  const noDirs = OPEN_DIR_OK.replace('const dirs = { skins: () => skins.dir() }', 'const dirs2 = {}')
+  const joinKey = OPEN_DIR_OK.replace(
+    'const pick = dirs[String(key || \'\')]',
+    'const p2 = path.resolve(key)',
+  )
+  for (const [label, src] of [['去掉 dirs 枚举表', noDirs], ['path.resolve(key)', joinKey]]) {
+    const root = makeRepo({ 'settings.js': src })
+    const r = runScript({ root, checks: [invariant('openDirTakesKeyOnly', 'settings.js')] })
+    assert.equal(r.status, 1, `${label} 必须判红：\n${r.stdout}${r.stderr}`)
+    assert.match(r.stderr, /不一致/)
+  }
+})
+
+test('安全不变量：getSecrets 明文透传必红', () => {
+  const leak = SECRET_OK.replace('hasPassword: !!s.password,', 'password: s.password,')
+  const root = makeRepo({ 'secret-view.js': leak })
+  const r = runScript({ root, checks: [invariant('secretViewNoPlain', 'secret-view.js')] })
+  assert.equal(r.status, 1, `明文透传必须判红：\n${r.stdout}${r.stderr}`)
+  assert.match(r.stderr, /明文透传/)
+})
+
+// ── 安全不变量 4：素材导入只认一次性票（审核点名原案，反而最该防回退）──
+const MEDIA_OK = `function importFile(opts) {
+  const o = opts && typeof opts === 'object' ? opts : {}
+  const file = ticket.consume('media', o.ticket)
+  if (!file) return { ok: false }
+  return { ok: true, file }
+}
+function other() { return 1 }
+`
+const SKIN_OK = `function importSkinFromPath(tk, name, thumb) {
+  const filePath = ticket.consume('skin', tk)
+  if (!filePath) return { ok: false }
+  return { ok: true }
+}
+function other() { return 1 }
+`
+
+test('安全不变量：素材导入好样本必绿（媒体 / 形象）', () => {
+  const root = makeRepo({ 'media.js': MEDIA_OK, 'skins.js': SKIN_OK })
+  const r = runScript({
+    root,
+    checks: [
+      invariant('mediaImportNeedsTicket', 'media.js'),
+      invariant('skinImportNeedsTicket', 'skins.js'),
+    ],
+  })
+  assert.equal(r.status, 0, `应通过：\n${r.stdout}${r.stderr}`)
+})
+
+test('安全不变量：媒体导入改回直用 o.filePath 必红（两种形态）', () => {
+  // 形态一：删掉 ticket.consume，直接拿 o.filePath
+  const noConsume = MEDIA_OK.replace("ticket.consume('media', o.ticket)", 'String(o.filePath || \'\')')
+  // 形态二：票还在，但旁边又冒出 `const f2 = o.filePath`
+  const extraRaw = MEDIA_OK.replace('if (!file)', 'const f2 = o.filePath\n  if (!file)')
+  for (const [label, src] of [['删掉 ticket.consume', noConsume], ['同时读 o.filePath', extraRaw]]) {
+    const root = makeRepo({ 'media.js': src })
+    const r = runScript({ root, checks: [invariant('mediaImportNeedsTicket', 'media.js')] })
+    assert.equal(r.status, 1, `${label} 必须判红：\n${r.stdout}${r.stderr}`)
+    assert.match(r.stderr, /不一致/)
+  }
+})
+
+test('安全不变量：形象导入删掉 ticket.consume / 首参改回裸路径必红', () => {
+  const noConsume = SKIN_OK.replace("ticket.consume('skin', tk)", 'tk')
+  // 首参改成 filePath：等于又把裸路径当入口（票号语义被抹掉）
+  const rawParam = SKIN_OK.replace('function importSkinFromPath(tk,', 'function importSkinFromPath(filePath,')
+    .replace("const filePath = ticket.consume('skin', tk)", '')
+  for (const [label, src] of [['删掉 ticket.consume', noConsume], ['首参改成 filePath', rawParam]]) {
+    const root = makeRepo({ 'skins.js': src })
+    const r = runScript({ root, checks: [invariant('skinImportNeedsTicket', 'skins.js')] })
+    assert.equal(r.status, 1, `${label} 必须判红：\n${r.stdout}${r.stderr}`)
+    assert.match(r.stderr, /不一致/)
+  }
+})
+
+// ── 闸门自身「还挂着」的自检（securityGatesWired）──
+// 上面 5 条只证明「判定函数有效」，证不了「它还挂在 CHECKS 里」：
+// 有人把某条从数组里删掉 / 注释掉，构建照样绿，门禁静默少一道。
+// 故三层兜底：真实仓库跑一遍必须全过 / 源码核对每条都单独挂着 / 真实文件被改坏必须判红。
+test('安全不变量：5 条闸门在真实仓库上都真跑了一遍', () => {
+  const r = spawnSync(process.execPath, [SCRIPT], { encoding: 'utf8' })
+  assert.equal(r.status, 0, `真实仓库应通过：\n${r.stdout}${r.stderr}`)
+  assert.match(r.stdout, /安全不变量：5 条闸门在真实仓库上全通过 一致/)
+})
+
+test('安全不变量：每条闸门都单独挂在 CHECKS 上（漏挂即红）', () => {
+  const src = fs.readFileSync(SCRIPT, 'utf8')
+  // 只看「真实构建用」的 CHECKS 分支：注入分支在上，取第一个 `\n  : [` 之后
+  const realBranch = src.slice(src.indexOf('\n  : ['))
+  const gateNames = realBranch.match(/name: '安全不变量：[^']+'/g) || []
+  // 5 条单条闸门 + 1 条汇总自检
+  assert.equal(gateNames.length, 6, `安全不变量条目数应为 6，实际：${gateNames.join(' / ')}`)
+  for (const fn of ['dshExportNeedsTicket', 'openDirTakesKeyOnly', 'secretViewNoPlain', 'mediaImportNeedsTicket', 'skinImportNeedsTicket']) {
+    // 单条挂载形如 `compare: (src, file) => fn(src, file)`；汇总自检里是 `g.fn(...)`，不会误命中
+    assert.match(realBranch, new RegExp(`compare: \\(src, file\\) => ${fn}\\(`), `${fn} 没有单独挂在 CHECKS 上`)
+  }
+  assert.match(realBranch, /compare: \(src, file\) => securityGatesWired\(/, '汇总自检 securityGatesWired 没挂在 CHECKS 上')
+})
+
+test('安全不变量：真实文件被改坏时，汇总自检必须判红', () => {
+  // 把真实仓库里这 5 个文件原样复制，只坏 dsh-export.js（删掉 ticket.consume）：
+  // 汇总自检读的是相对路径，故 CS_ROOT 指到的样本仓库必须带齐这 5 份
+  // （openDir 已沉到 settings/open-dir.js，门禁跟着实现走）
+  const files = {}
+  for (const rel of [
+    'public/preload/lib/dsh-export.js', 'public/preload/lib/settings/open-dir.js', 'public/preload/lib/secret-view.js',
+    'public/preload/lib/media.js', 'public/preload/lib/skins.js',
+  ]) files[rel] = fs.readFileSync(path.join(ROOT, rel), 'utf8')
+  files['public/preload/lib/dsh-export.js'] = files['public/preload/lib/dsh-export.js']
+    .replace("ticket.consume('dsh-export'", "String('dsh-export'")
+  const root = makeRepo(files)
+  const r = runScript({ root, checks: [invariant('securityGatesWired', 'public/preload/lib/settings/open-dir.js')] })
+  assert.equal(r.status, 1, `真实文件被改坏必须判红：\n${r.stdout}${r.stderr}`)
+  assert.match(r.stderr, /dsh-export：/)
 })

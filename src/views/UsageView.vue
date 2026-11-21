@@ -4,7 +4,14 @@ import { msgCls, useFlash, type Flash } from '../composables/useFlash'
 import { useFold } from '../composables/useFold'
 import { barHeightOf } from '../utils/format'
 import UsageChart from '../components/UsageChart.vue'
-import type { LedgerDetailDay, LedgerDetailEntry, ModelUsageRow, WhaleServices } from '../types/services'
+import { useUsageLedgerDetail } from '../composables/useUsageLedgerDetail'
+import { useUsageTodayModels } from '../composables/useUsageTodayModels'
+import { useUsageCalibrate } from '../composables/useUsageCalibrate'
+// 两块整卡内的小分区下沉（模板 + 专属样式随组件走）：
+//   自定义单价（四列价目网格 + 按模型覆盖）/ 今日模型占比（四列对齐的占比条）
+import UsagePriceBox from './UsagePriceBox.vue'
+import UsageModelShare from './UsageModelShare.vue'
+import type { WhaleServices } from '../types/services'
 
 // 「用量与账本」整卡：用量口径 / 趋势图 / 本月汇总 / 账本明细 / 额度 / 今日模型占比 / 校准，
 // 从设置页 App.vue 抽出。以下项仍留在父级，按 props 下传或 emit 触发，不能跟着搬：
@@ -60,9 +67,8 @@ const emit = defineEmits<{
 
 // 统一的消息态（Flash）：定义收口在 composables/useFlash.ts，各卡不再各持一份。
 
-// 单价模型行的删除确认：删错一条要手抄三组价格回来，代价高 —— 与模型卡的删除同款，
-// 点「删」先把那一行切成确认条，点「确认删除」才真删、点「取消」退回（同一时刻只开一行）。
-const priceDelConfirm = ref<number | null>(null)
+// 单价模型行的删除确认与「自定义单价」折叠态都已随该块下沉到 views/UsagePriceBox.vue
+// （两者只服务那一块，父级不再持有）。
 
 // —— 用量趋势 ——
 // 宿主按「账本历史保留天数」给足（默认 365 天），图表按 usageRange 截尾部显示，「本月汇总」用整段算。
@@ -99,23 +105,18 @@ watch(() => props.cfg.historyKeepDays, () => {
 })
 const exportFlash: Flash = useFlash()
 const importFlash: Flash = useFlash()
-// 今日被防误判拦下的余额变动（赠送额到期/异常跳变，未计入今日已用）
-const todayAdjust = ref(0)
-// 额度「不重置」口径的累计已用（宿主归档累计 + 今天；滚动累计不受历史裁剪影响，不能自己求和）
-const cumUsed = ref(0)
-const lastAdjustWhy = ref('')
-const lastAdjustAt = ref('')
-// 手动校准今日已用
-const calibrateInput = ref<number | null>(null)
-const calibrateFlash: Flash = useFlash()
-const adjustTimeText = computed(() => {
-  const t = Date.parse(lastAdjustAt.value)
-  if (!isFinite(t)) return ''
-  return props.hhmm(t)
+// —— 余额变动回显与手动校准 ——
+// 整段已沉到 composables/useUsageCalibrate.ts（UsageView 有行数棘轮）；
+// 校准成功后经 onRefresh 让父级重取趋势。
+const {
+  todayAdjust, cumUsed, lastAdjustWhy, lastAdjustAt, calibrateInput, calibrateFlash,
+  adjustTimeText, calibrateInputEmpty, calibrateToday,
+} = useUsageCalibrate({
+  getServices: () => props.services,
+  fmtMoney: (v) => props.fmtMoney(v),
+  hhmm: (ts) => props.hhmm(ts),
+  onRefresh: () => emit('refresh'),
 })
-// v-model.number 清空输入框时值为 ''（未输入时为 null），两种都视为未填
-const calibrateInputEmpty = computed(() =>
-  calibrateInput.value === null || (calibrateInput.value as unknown) === '')
 // —— 用量趋势：交给 UsageChart 组件渲染 ——
 // 本卡原先手写了一份柱状图（丢纵轴刻度、区间档位只有 5 档且与组件阈值不同），
 // 现改用与「会话统计卡」共用的 UsageChart。图表只认 { date, tokens }，
@@ -229,157 +230,33 @@ function importUsageCsv() {
   }
 }
 
-// 自定义单价折叠态：整块（4 列价格网格 + 按模型覆盖列表）平时用不到但很长，故可折。
-// 默认展开 —— 本块只在「平台令牌」模式下渲染，进得来的基本就是要改价的。
-// 纯展示态、不给父级，故留组件内部（同 usageRange）
-const priceFold = ref(true)
+// 自定义单价折叠态已随该块下沉到 views/UsagePriceBox.vue（纯展示态、父级不再持有）。
 
-// —— 账本明细（可折叠）——
-// 数据源是宿主账本：每日用量 + 当天的「未计入用量的余额变动」「手动校准」记录。
-// 展开时才取一次（拉满保留天数），区间跟着上方区间切换在前端截取，筛选也在前端做。
-const detailOpen = ref(false)
-const detailDays = ref<LedgerDetailDay[]>([])
-const detailQuery = ref('')
-// 类型筛选：两类记录字段完全不同（adjust 是金额 + 原因，calibrate 是校准前后），
-// 混在一起时想只看校准只能靠关键词「校准」去猜，这里给个显式开关
-const detailKind = ref<'all' | 'adjust' | 'calibrate'>('all')
-const openDays = ref<string[]>([])
-function refreshDetail() {
-  const r = props.services.getUsageDetail?.(props.cfg.historyKeepDays)
-  detailDays.value = r && Array.isArray(r.days) ? r.days : []
-}
-function toggleDetail() {
-  detailOpen.value = !detailOpen.value
-  if (detailOpen.value) refreshDetail()
-}
-function toggleDay(date: string) {
-  const i = openDays.value.indexOf(date)
-  if (i >= 0) openDays.value.splice(i, 1)
-  else openDays.value.push(date)
-}
-// 是否处于筛选态（类型不是「全部」或有关键词）。筛选态下按「命中条目」展示，不筛时原样显示区间内所有天。
-const detailFiltered = computed(() => detailKind.value !== 'all' || !!detailQuery.value.trim())
-// 筛选命中做到「条目级」：只保留命中的条目，整天都没有命中条目就整天不显示。
-// 早先只做「整天保留」，某天有一条命中就把当天全部记录都列出来，还得逐天点开找是哪条。
-const detailRows = computed(() => {
-  const base = detailDays.value.slice(-usageRange.value)
-  const kw = detailQuery.value.trim().toLowerCase()
-  const kind = detailKind.value
-  if (kind === 'all' && !kw) return base
-  const out: LedgerDetailDay[] = []
-  for (const d of base) {
-    // 关键词命中日期串（如 09-12）时保留当天全部条目 —— 用户就是按日期找那一天
-    const dateHit = !!kw && d.date.indexOf(kw) >= 0
-    let entries = kind === 'all' ? d.entries : d.entries.filter((e) => e.kind === kind)
-    if (kw && !dateHit) entries = entries.filter((e) => entryText(e).toLowerCase().indexOf(kw) >= 0)
-    if (!dateHit && !entries.length) continue
-    out.push({ date: d.date, usage: d.usage, entries })
-  }
-  return out
+// —— 账本明细（可折叠） ——
+// 整段已沉到 composables/useUsageLedgerDetail.ts（UsageView 有行数棘轮）；
+// 区间取父级的 usageRange，时间 / 金额格式化沿用父级同一份口径。
+const {
+  detailOpen, detailDays, detailQuery, detailKind,
+  detailRows, detailTotal, dayOpen, adjustSumOf, entryTime, entryText,
+  refreshDetail, toggleDetail, toggleDay,
+} = useUsageLedgerDetail({
+  getServices: () => props.services,
+  getCfg: () => props.cfg,
+  getUsageRange: () => usageRange.value,
+  hhmm: (ts) => props.hhmm(ts),
+  fmtMoney: (v) => props.fmtMoney(v),
 })
-const detailTotal = computed(() => detailRows.value.reduce((a, d) => a + d.usage, 0))
-// 筛选态下强制展开：否则命中了还要一天天点开才知道是哪条命中
-function dayOpen(date: string) {
-  return detailFiltered.value || openDays.value.indexOf(date) >= 0
-}
-// 当天「未计入用量」的变动合计（adjust 条目；calibrate 不是余额变动，不参与）
-function adjustSumOf(d: LedgerDetailDay) {
-  return d.entries.reduce((a, e) => a + (e.kind === 'adjust' ? Number(e.amount) || 0 : 0), 0)
-}
-function entryTime(e: LedgerDetailEntry) {
-  const t = Date.parse(e.at)
-  if (!isFinite(t)) return ''
-  return props.hhmm(t)
-}
-function entryText(e: LedgerDetailEntry) {
-  if (e.kind === 'calibrate') return `手动校准：${props.fmtMoney(e.from || 0)} → ${props.fmtMoney(e.to || 0)}`
-  return `${props.fmtMoney(e.amount || 0)} 未计入用量${e.why ? '（' + e.why + '）' : ''}`
-}
-// 今日模型占比（仅令牌模式）：模型明细只有平台用量接口会给，记账模式拿不到，页面不显示
-const todayModels = ref<ModelUsageRow[]>([])
-const modelsLoading = ref(false)
-const modelsErr = ref('')
-const modelsAt = ref(0)
-// 占比条配色：与趋势柱的蓝色系区分开，方便一眼分辨不同模型
-const MODEL_COLORS = ['#5b7fd4', '#7fb0e8', '#57c2b0', '#e0a45c', '#b185d8', '#e07b8e']
-const modelsSum = computed(() => todayModels.value.reduce((a, r) => a + (Number(r.amount) || 0), 0))
-const modelsTimeText = computed(() => {
-  if (!modelsAt.value) return ''
-  return props.hhmm(modelsAt.value)
+// —— 今日模型占比（仅令牌模式） ——
+// 整段已沉到 composables/useUsageTodayModels.ts；父级窗口聚焦时经 defineExpose 调刷新。
+const {
+  todayModels, modelsLoading, modelsErr, MODEL_COLORS,
+  modelsSum, modelsTimeText, modelLabel, modelPct, refreshTodayModels,
+} = useUsageTodayModels({
+  getCfg: () => props.cfg,
+  getServices: () => props.services,
+  hhmm: (ts) => props.hhmm(ts),
 })
-// 模型显示名：平台用量接口回的是模型 id（如 deepseek-v4-flash），原样铺在占比条上不好读。
-// 只做「友好标注」，不合并数据、不改金额；原始 id 放 title 里悬浮可见。
-const MODEL_LABELS: Record<string, string> = {
-  'deepseek-chat': 'DeepSeek Chat',
-  'deepseek-reasoner': 'DeepSeek Reasoner',
-  'deepseek-v4-flash': 'DeepSeek V4 Flash',
-  'deepseek-v4-flash-vision-exp': 'DeepSeek V4 Flash 视觉版（实验）',
-  'deepseek-v4-pro': 'DeepSeek V4 Pro',
-}
-function modelLabel(m: string) {
-  if (!m) return '未知模型'
-  return MODEL_LABELS[m.toLowerCase()] || m
-}
-function modelPct(amount: number) {
-  return modelsSum.value > 0 ? Math.round((amount / modelsSum.value) * 100) : 0
-}
-// 拉取今日各模型金额：一次联网请求，只在令牌模式且本页可见时调用。
-// 父级在窗口聚焦 / 挂载后也直接调它（见 App.vue onWindowActive），故用 defineExpose 暴露。
-async function refreshTodayModels() {
-  if (props.cfg.usageMode !== 'token') {
-    todayModels.value = []
-    modelsErr.value = ''
-    return
-  }
-  modelsLoading.value = true
-  try {
-    const r = await props.services.getTodayModels?.()
-    if (r && r.ok) {
-      todayModels.value = Array.isArray(r.models) ? r.models : []
-      modelsErr.value = ''
-      modelsAt.value = Date.now()
-    } else {
-      todayModels.value = []
-      modelsErr.value = (r && r.error) || '宿主 API 不可用'
-    }
-  } catch (err: any) {
-    todayModels.value = []
-    modelsErr.value = String(err?.message || err)
-  } finally {
-    modelsLoading.value = false
-  }
-}
-// 手动校准今日已用：记账漏采/误判后可直接改成真实金额，余额基准不动，之后继续实时累加
-function calibrateToday() {
-  calibrateFlash.msg = ''
-  calibrateFlash.err = false
-  // v-model.number 清空输入框会得到 ''，Number('')===0，必须先拦掉，否则会误把用量清零
-  if (calibrateInputEmpty.value) {
-    calibrateFlash.err = true
-    calibrateFlash.msg = '请先输入实际金额'
-    return
-  }
-  const v = Number(calibrateInput.value)
-  if (!isFinite(v) || v < 0) {
-    calibrateFlash.err = true
-    calibrateFlash.msg = '请输入不小于 0 的金额'
-    return
-  }
-  try {
-    const r = props.services.calibrateTodayUsage?.(v)
-    if (!r || !r.ok) {
-      calibrateFlash.err = true
-      calibrateFlash.msg = '校准失败：' + (r?.error || '宿主 API 不可用')
-      return
-    }
-    calibrateFlash.msg = `已将今日已用校准为 ${props.fmtMoney(r.to ?? v)}（原 ${props.fmtMoney(r.from ?? 0)}），之后余额继续实时记账`
-    calibrateInput.value = null
-    emit('refresh') // 校准后趋势要重取
-  } catch (err: any) {
-    calibrateFlash.err = true
-    calibrateFlash.msg = '校准失败：' + String(err?.message || err)
-  }
-}
+// 手动校准的输入 / 回执 / 提交整段已沉到 composables/useUsageCalibrate.ts（构造点见上）。
 
 // 暴露给父级：账本相关状态由宿主回填（父级 refreshHistory 拿数据后写回来），
 // 模型占比父级也要主动刷新。全项目此前零 defineExpose，这里是唯一例外 —— 抽卡时已尽量
@@ -451,94 +328,12 @@ defineExpose({ applyHistory, refreshTodayModels, refreshDetail })
          两种覆盖方式可分别使用：全局开关（对所有模型）与「按模型覆盖」的条目（只改列出的）。
          整块收进折叠：多数人用不到，但展开后有四列价格网格 + 按模型覆盖的列表，很长。
          默认展开（与「位置类默认收起」不同——本块只在令牌模式下出现，进来的就是来改价的） -->
-    <div v-if="cfg.usageMode === 'token'" class="price-box">
-      <button class="link-btn utils-btn utils-secondary fold-toggle" type="button" :aria-expanded="priceFold" @click="priceFold = !priceFold">
-        {{ priceFold ? '收起自定义单价' : '自定义单价（调价未更新 / 自定价目）' }}
-      </button>
-      <div v-if="priceFold">
-      <label class="field row check">
-        <span class="label">自定义单价</span>
-        <input type="checkbox" :checked="cfg.tokenPrice.on"
-               @change="emit('token-price-change', { key: 'on', value: ($event.target as HTMLInputElement).checked })" />
-        <span class="hint">整表覆盖（关闭则全用内置价目表）</span>
-      </label>
-      <div v-if="cfg.tokenPrice.on" class="price-row">
-        <label class="price-cell">
-          <span class="price-name">缓存命中</span>
-          <input class="num" type="number" min="0" step="0.01" :value="cfg.tokenPrice.hit"
-                 @change="emit('token-price-change', { key: 'hit', value: Number(($event.target as HTMLInputElement).value) })" />
-        </label>
-        <label class="price-cell">
-          <span class="price-name">缓存未命中</span>
-          <input class="num" type="number" min="0" step="0.01" :value="cfg.tokenPrice.miss"
-                 @change="emit('token-price-change', { key: 'miss', value: Number(($event.target as HTMLInputElement).value) })" />
-        </label>
-        <label class="price-cell">
-          <span class="price-name">输出</span>
-          <input class="num" type="number" min="0" step="0.01" :value="cfg.tokenPrice.out"
-                 @change="emit('token-price-change', { key: 'out', value: Number(($event.target as HTMLInputElement).value) })" />
-        </label>
-      </div>
-      <label class="field row">
-        <span class="label">币种</span>
-        <select :value="cfg.tokenPrice.cur"
-                @change="emit('token-price-change', { key: 'cur', value: ($event.target as HTMLSelectElement).value })">
-          <option value="CNY">人民币 CNY</option>
-          <option value="USD">美元 USD</option>
-        </select>
-        <template v-if="cfg.tokenPrice.cur === 'USD'">
-          <span class="label">汇率</span>
-          <input class="num" type="number" min="0" step="0.01" :value="cfg.tokenPrice.rate"
-                 @change="emit('token-price-change', { key: 'rate', value: Number(($event.target as HTMLInputElement).value) })" />
-          <span class="num-text">元/USD</span>
-        </template>
-      </label>
-      <p class="hint">
-        单价单位：{{ cfg.tokenPrice.cur === 'USD' ? '美元' : '元' }} / 百万 token，填谷价（峰价自动翻倍）。
-        <template v-if="cfg.tokenPrice.cur === 'USD'">按上方汇率折成人民币记账。</template>
-        改动在下次刷新余额时生效。
-      </p>
-
-      <p class="group-title">
-        按模型覆盖 <em>（只改列出的模型，其余用内置价目表；名称按子串匹配）</em>
-      </p>
-      <div v-for="(it, i) in cfg.tokenPrice.models" :key="i" class="price-row">
-        <label class="price-cell price-cell-model">
-          <span class="price-name">模型名</span>
-          <input class="num" type="text" spellcheck="false" placeholder="deepseek-v4-pro"
-                 :value="it.name"
-                 @change="emit('token-price-change', { index: i, key: 'name', value: ($event.target as HTMLInputElement).value })" />
-        </label>
-        <label class="price-cell">
-          <span class="price-name">缓存命中</span>
-          <input class="num" type="number" min="0" step="0.01" :value="it.hit"
-                 @change="emit('token-price-change', { index: i, key: 'hit', value: Number(($event.target as HTMLInputElement).value) })" />
-        </label>
-        <label class="price-cell">
-          <span class="price-name">缓存未命中</span>
-          <input class="num" type="number" min="0" step="0.01" :value="it.miss"
-                 @change="emit('token-price-change', { index: i, key: 'miss', value: Number(($event.target as HTMLInputElement).value) })" />
-        </label>
-        <label class="price-cell">
-          <span class="price-name">输出</span>
-          <input class="num" type="number" min="0" step="0.01" :value="it.out"
-                 @change="emit('token-price-change', { index: i, key: 'out', value: Number(($event.target as HTMLInputElement).value) })" />
-        </label>
-        <button class="export-btn price-del utils-btn utils-outline" type="button"
-                :title="priceDelConfirm === i ? '取消删除' : '删除这一条'"
-                @click="priceDelConfirm = priceDelConfirm === i ? null : i">{{ priceDelConfirm === i ? '取消' : '删' }}</button>
-      </div>
-      <div v-if="priceDelConfirm !== null && cfg.tokenPrice.models[priceDelConfirm]" class="price-row price-confirm">
-        <span>删除「{{ cfg.tokenPrice.models[priceDelConfirm].name || '未命名模型' }}」这条单价覆盖？价格需重新填写。</span>
-        <button class="export-btn utils-btn utils-outline"
-                @click="emit('remove-price-model', priceDelConfirm as number); priceDelConfirm = null">确认删除</button>
-        <button class="link-btn utils-btn utils-secondary" @click="priceDelConfirm = null">取消</button>
-      </div>
-      <button class="export-btn utils-btn utils-outline" type="button"
-              :disabled="cfg.tokenPrice.models.length >= priceModelMax"
-              @click="emit('add-price-model')">＋ 添加模型</button>
-      </div>
-    </div>
+    <!-- 自定义单价（令牌模式）：整块下沉到 views/UsagePriceBox.vue（四列价目网格 + 按模型覆盖） -->
+    <UsagePriceBox :cfg="cfg"
+                   :price-model-max="priceModelMax"
+                   @token-price-change="emit('token-price-change', $event)"
+                   @add-price-model="emit('add-price-model')"
+                   @remove-price-model="emit('remove-price-model', $event)" />
 
     <!-- 趋势图：与「会话统计卡」共用 UsageChart 组件（区间切换器是它的主入口；
           卡片头部另有一份就近快捷按钮，见 .head-actions）。
@@ -647,26 +442,17 @@ defineExpose({ applyHistory, refreshTodayModels, refreshDetail })
       <p v-else class="hint">填「额度总量」后显示进度与剩余（0 = 不显示）；额度仅展示，不影响余额与记账。</p>
     </div>
     <!-- 今日模型占比：模型明细只有平台用量接口会给，因此只在令牌模式显示 -->
-    <div v-if="cfg.usageMode === 'token'" class="model-share">
-      <div class="model-share-head">
-        <span class="model-share-title">今日模型占比</span>
-        <span class="hint model-share-sub">
-          <template v-if="modelsLoading">读取中…</template>
-          <template v-else-if="modelsErr">读取失败：{{ modelsErr }}</template>
-          <template v-else-if="!todayModels.length">今日暂无用量记录</template>
-          <template v-else>共 {{ fmtMoney(modelsSum) }} · 更新于 {{ modelsTimeText }}</template>
-        </span>
-      </div>
-      <div v-for="(row, i) in todayModels" :key="row.model || 'unknown'" class="model-row">
-        <span class="model-name" :title="row.model || '未知模型'">{{ modelLabel(row.model) }}</span>
-        <div class="model-track">
-          <div class="model-fill"
-               :style="{ width: modelPct(row.amount) + '%', background: MODEL_COLORS[i % MODEL_COLORS.length] }"></div>
-        </div>
-        <span class="model-pct">{{ modelPct(row.amount) }}%</span>
-        <span class="model-cost">{{ fmtMoney(row.amount) }}</span>
-      </div>
-    </div>
+    <!-- 今日模型占比（令牌模式）：整块下沉到 views/UsageModelShare.vue -->
+    <UsageModelShare v-if="cfg.usageMode === 'token'"
+                     :rows="todayModels"
+                     :loading="modelsLoading"
+                     :err="modelsErr"
+                     :sum="modelsSum"
+                     :time-text="modelsTimeText"
+                     :label-of="modelLabel"
+                     :pct-of="modelPct"
+                     :colors="MODEL_COLORS"
+                     :fmt-money="fmtMoney" />
     <p v-if="cfg.usageMode === 'ledger' && todayAdjust > 0" class="hint adjust-note">
       今日另有 <strong>{{ fmtMoney(todayAdjust) }}</strong> 余额变动未计入用量<template v-if="lastAdjustWhy">（{{ lastAdjustWhy }}<template v-if="adjustTimeText">，{{ adjustTimeText }}</template>）</template>；如确为消费可用下方校准补回。
     </p>
@@ -692,10 +478,7 @@ defineExpose({ applyHistory, refreshTodayModels, refreshDetail })
    也已在 main.css 作**唯一来源** —— 不再各文件各抄一份，超密档阈值差异由
    UsageChart 的 ultraThreshold prop 表达（本卡传 90）。 */
 
-.head-actions {
-  display: flex;
-  gap: 8px;
-}
+/* 卡头的 .head-actions 与分段标题 .group-title 已上提到 main.css（唯一来源），此处不留副本 */
 .range-tabs {
   display: flex;
   gap: 4px;
@@ -715,18 +498,7 @@ defineExpose({ applyHistory, refreshTodayModels, refreshDetail })
 /* 输入框 / 下拉 / 数值框的表单控件基类已上提 main.css（全局唯一来源），
    此处不再留副本。 */
 
-.group-title {
-  margin: 18px 0 6px;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
-  font-size: 13px;
-  color: var(--fg-dim);
-}
-.group-title em {
-  font-style: normal;
-  font-size: 11px;
-  color: var(--fg-faint);
-}
+/* 分段标题 .group-title 已上提到 main.css（唯一来源），此处不留副本 */
 
 .month-sum {
   margin-top: 6px;
@@ -859,112 +631,11 @@ defineExpose({ applyHistory, refreshTodayModels, refreshDetail })
 .calibrate-input {
   width: 110px;
 }
-/* 今日模型占比（令牌模式）：名称 / 条 / 百分比 / 金额四列对齐 */
-.model-share {
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px dashed var(--line);
-}
-.model-share-head {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin-bottom: 6px;
-}
-.model-share-title {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--fg);
-}
-.model-share-sub {
-  margin: 0;
-}
-.model-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 2px 0;
-}
-.model-name {
-  flex: 0 0 130px;
-  font-size: 12px;
-  color: var(--fg-dim);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.model-track {
-  flex: 1;
-  min-width: 0;
-  height: 10px;
-  background: var(--track);
-  border-radius: 5px;
-  overflow: hidden;
-}
-.model-fill {
-  height: 100%;
-  border-radius: 5px;
-  transition: width 0.3s ease;
-}
-.model-pct {
-  flex: 0 0 34px;
-  font-size: 11px;
-  color: var(--fg-dim);
-  text-align: right;
-}
-.model-cost {
-  flex: 0 0 78px;
-  font-size: 11px;
-  color: var(--fg);
-  text-align: right;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 /* 额度（资源包 / 订阅）：进度条沿用趋势柱的蓝色系，用色阶区分是否接近用尽 */
 .quota {
   margin-top: 10px;
   padding-top: 10px;
   border-top: 1px dashed var(--line);
-}
-/* 自定义单价（令牌模式）：与额度块同样用虚线分隔，三格单价并排一行 */
-.price-box {
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px dashed var(--line);
-}
-.price-row {
-  display: flex;
-  gap: 10px;
-  margin: 6px 0;
-}
-.price-cell {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  flex: 1;
-}
-.price-name {
-  font-size: 12px;
-  color: var(--fg-dim);
-}
-.price-cell .num {
-  width: 100%;
-}
-/* 「按模型覆盖」的模型名要填得下完整模型名（如 deepseek-v4-flash-vision-exp），比三格单价宽些 */
-.price-cell-model {
-  flex: 1.6;
-}
-/* 删除按钮与输入框底边对齐（price-cell 是列布局，标签在上、输入在下） */
-.price-del {
-  align-self: flex-end;
-}
-/* 确认条：复用 .price-row 的间距，但横向排文字与按钮（与模型卡的 .mm-confirm 同款） */
-.price-confirm {
-  flex-wrap: wrap;
-  align-items: center;
-  font-size: 12px;
-  color: var(--fg-dim);
 }
 .quota-reset {
   margin-left: 8px;

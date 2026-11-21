@@ -14,7 +14,7 @@ import os from 'node:os'
 import path from 'node:path'
 import fs from 'node:fs'
 import crypto from 'node:crypto'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-bg-video-test-'))
 after(() => { fs.rmSync(TMP, { recursive: true, force: true }) })
@@ -28,10 +28,9 @@ globalThis.utools = {
   },
 }
 
-const require = createRequire(import.meta.url)
-const bgVideo = require('../public/preload/lib/bg-video.js')
-const constants = require('../public/preload/lib/constants.js')
-const dlp = require('../public/preload/lib/download-progress.js')
+const bgVideo = loadLib('bg-video')
+const constants = loadLib('constants')
+const dlp = loadLib('download-progress')
 const { BG_VIDEO_BYTES, BG_VIDEO_URLS } = constants
 
 const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex')

@@ -1,0 +1,464 @@
+/* ===== dsh 插件市场（.mkt-*）=====
+   列表可能一次渲染 80 条（见 App.vue 的 DSH_MARKET_PAGE），条目因此压到两行：
+   head（名称 + 状态徽章 + 附加说明）与 foot（分类 + 包名 + 操作），描述单独一行。
+   不给左色条：那套（.patch-item / .iso-item）表达的是「启用 / 禁用」，而这里的
+   条目没有「行级开关」语义，色条会被读成状态。 */
+.mkt-list {
+  margin-top: 6px;
+  /* 目录列表自带滚动区：一次渲染 80 条会把整页撑得很长，用户想翻到卡片下方的
+     「待确认计划 / 说明」就得一路滚过上千行。这里给列表一个高度上限，**只有列表滚**，
+     外层页面滚动条不受影响（overscroll-behavior 防止滑到列表两端时把滚动传给页面）。
+
+     高度用 px 而非 vh：本卡下方还有「待确认计划」与说明，用 vh 时窗口一矮（或拉宽后
+     行数变少）列表就会把底下的内容顶出可视区，滚动条还会一直伸到卡片圆角上。
+     7 条 * 约 73px + 间距 ≈ 520px，是「一眼能比几条」与「不淹没卡片」的折中。
+     min() 兜住矮窗口：可视高度不足时按 60vh 收缩，不会占满整屏。
+     ⚠️ 矮窗口下 60vh 可能只剩 200 出头（连两条都放不下，滑块还短到抓不住），
+     所以再配一条 min-height 保底 —— 宁可让页面自己滚，也要保证列表是个能用的滚动区。 */
+  max-height: min(520px, 60vh);
+  min-height: 260px;
+  /* ⚠️ overflow 必须跟着 max-height 一起给：只有上限没有 overflow，浏览器不会生成
+     滚动区，而是把 80 条**全部摊开**——卡片被撑破，列表后面的「再加载 / 下一张卡」
+     会以「夹在条目中间」的样子出现（踩过一次）。 */
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* 滚动条槽位开在列表**外面**（.mkt-scroll 上），而不是自己 padding-right 挤——
+     挤出来的是内容的内边距，条目右边框仍会贴着滚动条，看上去像被压住。
+     开在容器上则由浏览器在列表与卡片边缘之间插一条真正的空白槽，条目完整不被遮。 */
+}
+.mkt-scroll {
+  scrollbar-gutter: stable;
+}
+/* 列表末尾的「再加载」条已改为页码分页（见 .mkt-pager）。这里保留 .iso-axis 的换行能力 */
+/* 页码分页条：放在滚动区外，横向排列、居中。
+   24 类分类 chip 行会很长，所以这行必须能换行 —— 否则窄窗口下「下一页」被挤出可视区 */
+.mkt-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+.mkt-page-btn {
+  min-width: 30px;
+  padding: 2px 8px;
+  text-align: center;
+}
+/* 当前页：用主色描边 + 加粗，而不是实心填充 —— 实心块在深色主题下过重，
+   与周围一圈淡边框按钮不成比例 */
+.mkt-page-on {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+/* 省略号占位：与页码等宽对齐，且不可点（不是按钮，没有 hover） */
+.mkt-page-gap {
+  min-width: 18px;
+  text-align: center;
+  color: var(--fg-dim);
+  font-size: 12px;
+  user-select: none;
+}
+/* 列表外的分页计数：右侧对齐、字号压小，只作补充不作正文 */
+.mkt-rest {
+  margin-top: 6px;
+  text-align: right;
+  font-size: 12px;
+}
+/* ── 安装/卸载进行中的进度区 ──
+   目的只有一个：让「要等几分钟」这件事可见。所以不追求好看，追求**一眼看出在动**：
+   转圈 + 秒表 + 实时输出尾部。 */
+/* ── 待确认单据（安装 / 禁用 / 彻底删除） ──
+   骨架用「左边一条竖向色带 + 淡背景」把这块从卡片里拎出来，表示「这是待你点头才动的事」，
+   比原先两行 hint 更像一张单据。色带随动作变（默认主色、彻底删除走 --err），
+   靠模板上的 `:class="msgCls({ err: ... })"` 拿到 `.err` 类，与 `.msg.err` 同一套变量。 */
+.mkt-plan {
+  position: relative;
+  margin: 10px 0 0;
+  padding: 10px 12px 10px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--card-border);
+  background: rgba(127, 127, 127, 0.07);
+  overflow: hidden;
+}
+.mkt-plan::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: var(--accent);
+  opacity: 0.7;
+}
+.mkt-plan.err::before {
+  background: var(--err);
+  opacity: 0.9;
+}
+/* 头行：动作徽标 + 包名。徽标是「动词」，包名是「宾语」，两者并排让人一秒看懂要干什么 */
+.mkt-plan-head {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.mkt-plan-badge {
+  flex: 0 0 auto;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(127, 127, 127, 0.2);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+}
+.mkt-plan.err .mkt-plan-badge {
+  background: rgba(220, 80, 80, 0.18);
+  color: var(--err);
+}
+/* ⚠️ 包名用等宽：`dshmarket` / `@linxin666/dsh-web-all` 这类串里，等宽字体才分得清
+   `-` 与 `_`、`/` 与 `\`，比例字体下极易看错 */
+.mkt-plan-name {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  word-break: break-all;
+}
+.mkt-plan-sub {
+  margin: 4px 0 0;
+  font-size: 12px;
+  opacity: 0.8;
+}
+.mkt-plan-note {
+  opacity: 0.7;
+}
+/* 从哪一版到哪一版：用户点「装这一版」时最关心的一条，故加粗 + 稍大 */
+.mkt-plan-sub b {
+  font-size: 13px;
+}
+.mkt-plan-arrow {
+  margin: 0 2px;
+  opacity: 0.6;
+}
+/* 宿主给的 message：动词落在等宽字体上（命令原文就是命令原文），但正文保持比例字体，
+   否则一整段中文说明用等宽看着很累 */
+.mkt-plan-msg {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  /* ⚠️ 保留换行：message 里 `\n⚠️ 该来源靠 prepare 脚本构建…` 是独立一段，
+     与主句挤在一条线上会被读丢 */
+  white-space: pre-line;
+}
+/* ── 宿主不兼容警示条（单据卡里） ──
+   ⚠️ 用独立的告警配色而不是复用 `.err` 红：这张单子里「不兼容」**不阻止**用户继续
+   （下面有「仍要强制安装」），标成与「彻底删除」同款的红会让整件事看起来像已被否决。
+   琥珀色表达的是「风险已知、你仍可继续」—— 与这条链路真正的语义对齐。 */
+.mkt-plan-warn {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(214, 158, 46, 0.45);
+  background: rgba(214, 158, 46, 0.1);
+}
+.mkt-plan-warn-head {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+}
+.mkt-plan-warn-body {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  opacity: 0.85;
+}
+/* 「会改什么」清单：用户真正在权衡的是这个，故不用 hint 敷衍，给足行距 */
+.mkt-plan-effects {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 12px;
+  line-height: 1.7;
+  opacity: 0.78;
+}
+.mkt-plan-effects code {
+  font-size: 11px;
+}
+/* 动作行贴在单据底部，与上面的说明拉开一拍 */
+.mkt-plan-actions {
+  margin-top: 10px;
+}
+
+.mkt-progress {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--card-border);
+  background: rgba(127, 127, 127, 0.06);
+}
+.mkt-progress-head {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+/* 纯 CSS 转圈：不引 GIF / SVG（零依赖），靠 border 半透明 + 旋转即可。
+   ⚠️ 本项目只跑 Chromium，animation 无需前缀 */
+.mkt-spin {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  border: 2px solid rgba(127, 127, 127, 0.35);
+  border-top-color: currentColor;
+  animation: mkt-spin 0.8s linear infinite;
+}
+@keyframes mkt-spin {
+  to { transform: rotate(360deg); }
+}
+.mkt-progress-phase {
+  margin: 6px 0 0;
+}
+/* 命令行：允许横向滚动而不是换行 —— 长路径换行会把进度区撑得很高 */
+.mkt-progress-cmd {
+  margin: 4px 0 0;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+/* 「执行的命令」「实时输出」这两个小节标签：次要色 + 稍小字号，用来把标签与内容分开。
+   ⚠️ 用块级 margin 而不是紧跟冒号，是为让 `<code>` / `<pre>` 各自成行（长命令换行时不挤在一起） */
+.mkt-progress-k {
+  display: block;
+  margin: 8px 0 0;
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0.65;
+}
+/* 空态日志：与 `.mkt-progress-log` 同一块骨架，但内容是说明文字而非命令输出，
+   故去掉等宽字体（中文说明用等宽很难看），并去掉背景让它更像提示而不是输出 */
+.mkt-progress-log-empty {
+  font-family: inherit;
+  background: transparent;
+  border: 1px dashed rgba(127, 127, 127, 0.35);
+}
+/* 实时输出尾部：等宽 + 限高 + 内部滚动。
+   ⚠️ `overscroll-behavior: contain` 防止滚到底后把滚动传给外层页面 */
+.mkt-progress-log {
+  margin: 6px 0 0;
+  max-height: 160px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.18);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.mkt-progress-log::-webkit-scrollbar {
+  width: 8px;
+}
+.mkt-progress-log::-webkit-scrollbar-thumb {
+  border-radius: 4px;
+  background: rgba(127, 127, 127, 0.4);
+}
+.mkt-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--card-border);
+  background: rgba(127, 127, 127, 0.05);
+}
+.mkt-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.mkt-name {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+  color: var(--fg);
+  word-break: break-all;
+  min-width: 0;
+}
+/* 下载量/星标这类附加说明：推到行尾、压暗、不换行。
+   用 margin-left: auto 而不是复用 .patch-state —— 徽章样式语义是「状态」，
+   把数据量画成徽章会和真正的「已装 / 已禁用」混淆。 */
+.mkt-pin {
+  margin-left: auto;
+  flex: none;
+  font-size: 11px;
+  color: var(--fg-dim);
+  white-space: nowrap;
+}
+/* 描述只给一行：全展开会把 80 条撑成上千行，列表内滚动区里逐条翻也很费劲 */
+.mkt-desc {
+  margin: 0;
+  font-size: 12px;
+  color: var(--fg-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mkt-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.mkt-cat {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--fg-dim);
+  background: rgba(127, 127, 127, 0.15);
+}
+.mkt-npm {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+  color: var(--fg-dim);
+  word-break: break-all;
+  min-width: 0;
+}
+/* 「v已装 → v目录」：等宽 + 略提亮。它比包名更值得看，但比按钮弱 ——
+   用亮度而不是颜色区分，免得跟同一行的「可更新」绿标抢注意力 */
+.mkt-ver {
+  flex: none;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+  color: var(--fg);
+  opacity: 0.75;
+  white-space: nowrap;
+}
+/* 官方 registry 版本（比目录快照更新）：这一条是「真能升上去」的目标，比目录那行更该被看见，
+   所以把 opacity 补回来并加粗 —— 但不上彩色，一行里已经有「可更新」绿标，再上色就打架了 */
+.mkt-ver-official {
+  opacity: 1;
+  font-weight: 600;
+}
+/* ── 回源查「官方最新版」：卡片顶部一行（按钮 + 范围说明 + 汇总）──
+   与卡片内其它「辅助动作」（刷新目录 / 测速）同一视觉层级，不抢主按钮的注意力 */
+.mkt-latest-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 8px 0 6px;
+}
+.mkt-latest-scope {
+  font-size: 11px;
+  color: var(--fg-dim);
+}
+/* 汇总结论：本次查到几个滞后。⚠️ 有滞后时用橙黄**加粗**——它是要被看见的警告，
+   不是背景信息（与 .mkt-latest-row 的配色同源，见下） */
+.mkt-latest-sum {
+  font-size: 11px;
+  color: var(--fg-dim);
+}
+/* 滞后清单：只列「官方版本 > 目录版本」的条目，每行带「装这一版」。
+   整块用橙黄浅底 + 左边框，与普通条目拉开 —— 这是本次查询的**结论区**，
+   混在列表里会被当成又一个普通条目 */
+.mkt-latest-list {
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  border-left: 3px solid rgba(184, 134, 11, 0.55);
+  border-radius: 4px;
+  background: rgba(184, 134, 11, 0.10);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.mkt-latest-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.mkt-latest-name {
+  flex: none;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+  color: var(--fg);
+  font-weight: 500;
+}
+.mkt-latest-ver {
+  flex: none;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+  color: #b8860b;
+}
+.mkt-latest-ver b {
+  font-weight: 600;
+}
+/* 非 npm 来源条目（如 `dsh-web#packages/...`）的替位说明：这类条目查得出官方版本，
+   却无法按 `包名@版本` 精确安装，故不给按钮、只留一句为什么。
+   压暗 + 常规字重，避免被误当成可点的按钮 */
+.mkt-latest-note {
+  flex: none;
+  font-size: 11px;
+  color: var(--fg-dim);
+}
+/* 把右侧的操作按钮组推到行尾（对应 .mkt-foot 里 <span class="mkt-spacer">）。
+   .btn-row button 的 flex: 1 不适用于这里 —— .mkt-foot 不是 .btn-row。 */
+.mkt-spacer {
+  flex: 1;
+}
+/* 目录来源选择区：一行一个单/复选，右侧留出测速毫秒的位置。
+   刻意不用 .btn-row —— 那是按钮组（flex:1 拉伸），这里要的是纵向列表。 */
+.mkt-src {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  /* 原先写 var(--panel2)，全项目没有该定义且无 fallback → background 整条失效，
+     这个盒子的底其实是透明的，只剩一圈描边。想要「比卡片再深一档的次级块」用 --track。 */
+  background: var(--track);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mkt-src-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.mkt-src-row > span:first-of-type {
+  flex: 1;
+  min-width: 0;
+}
+/* 测速结果：正常绿、测不通红。未测过时整个 span 不渲染（v-if），不会留空位 */
+.mkt-src-ms {
+  font-variant-numeric: tabular-nums;
+  color: var(--ok);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.mkt-src-bad {
+  color: var(--err);
+}
+.mkt-src-btns {
+  margin-top: 2px;
+}
+/* 通用复选框尺寸与配色已上提 main.css（全局唯一来源）。 */
+/* .btn-row 骨架（flex + gap + margin-top + flex-wrap + 按钮等分）与 utils 档位配色
+   都已收进 main.css 作单一来源，这里不再留副本。
+
+   历史 hack 已随之上删：旧版给 .btn-row button.secondary/.danger 追加 background:none，
+   立论是「全局 button 规则更具体、会漏出实心底」—— 实际全局 `button` 是 (0,0,1)，
+   压不过档位类的 (0,1,0)，那两条从未生效过，反倒把次/危险按钮自己的半透明底剥掉过。 */
+/* ===== dsh 分组的按钮（dsh 主控 · 环境诊断 · 配置转储 · 全量导出 · 用量统计 · 插件开关 · 插件市场 · Codex 会话统计）=====
+   这 8 张卡原先各写各的按钮：主控卡用 .btn-row（实心蓝主 + .secondary 灰蓝、font-size 13 / 无 padding），
+   外围四张卡却把 .btn-row 当容器、里面清一色 .secondary（字号掉到按钮默认值），
+   候选行的 .patch-btn 又是 2px/10px 的迷你尺寸，分组轴 .iso-axis-btn 更是自带一套胶囊边框 ——
+   同一条动作链（刷新 → 预览 → 确认）上的按钮高矮胖瘦全不一样。
+
+   **尺寸/配色那半已经上提到 main.css 的 utils 基类**（markup 挂了 .utils-btn + 对应档），
+   这里只剩两件与 dsh 分组强耦合的事：flex 归属（不强制等宽，按钮贴内容宽）与
+   胶囊圆角的例外（.iso-axis-btn）。 */

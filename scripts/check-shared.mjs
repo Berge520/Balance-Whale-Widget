@@ -310,6 +310,9 @@ function uDivisorFromJsComment(marker) {
     return m[1]
   }
 }
+// 注：这三个取数函数原本只认 `const X =` 开头的声明（常量当时在渲染器里、未导出）。
+// 常量已挪到 bubble-metrics.js 并带 export，调用处的 marker 也随之带上 `export ` 前缀，
+// 函数体本身不依赖前缀，无需改动。
 
 // uTools 功能指令名（全局快捷键绑的就是这个字符串）：
 //   设置页侧 → src/constants/commands.ts 里的 `export const CMD_XXX = '中文指令名'`
@@ -381,14 +384,22 @@ const CONSTANTS = 'public/preload/lib/constants.js'
 const FLOATING_PAGE = 'public/floating-page.js'
 const FLOATING_CSS = 'public/floating.css'
 const FLOATING_BUBBLE_CSS = 'public/floating-bubble.css'
-const BUBBLE_RENDER = 'src/bubble/bubble-render.js'
+// 气泡的纯参数层（体积棘轮从渲染器拆出）：BUBBLE_FONT / THEMES / 单位除数注释都住在这里。
+// 渲染器只 import 再导出，所以取数必须指向本文件，指回渲染器会让三条副本校验全部失效
+const BUBBLE_METRICS = 'src/bubble/bubble-metrics.js'
 const STORE = 'public/preload/lib/store.js'
 const APP_VUE = 'src/App.vue'
 // 吸附区宽度上下限随「挂件窗口」卡一起抽到了 WindowView（默认值仍在 App.vue：被 cfg 默认
 // 值与 applyConfig 回填消费），所以这两项的抠取路径指向子组件
 const WINDOW_VIEW = 'src/views/WindowView.vue'
-// dsh 一族的设置页常量随整套逻辑抽到了 useDsh composable（见 src/composables/useDsh.ts），
-// MAX_BATCH / NEWEST_VERSION 两项的抠取路径指向这里；DEFAULT_DSH_PORT 仍留 App.vue（cfg 初始化消费）
+// 缩放三常量（MIN_SCALE / MAX_SCALE / SCALE_STEPS）随档位换算整段沉到了
+// src/composables/useWidgetScale.ts（P2 设置页去枢纽化），故抠取路径指向该文件；
+// 宿主 constants.js 与浮动页 floating-page.js 两份副本不变
+const USE_WIDGET_SCALE = 'src/composables/useWidgetScale.ts'
+// dsh 一族的设置页常量随整套逻辑抽到了 useDsh composable（见 src/composables/useDsh.ts）。
+// ⚠️ 常量会跟着所属代码段搬家：MAX_BATCH 已随 E3 隔离段进了 dsh/useDshIsolate.ts，
+//    NEWEST_VERSION 仍在 useDsh.ts；DEFAULT_DSH_PORT 留 App.vue（cfg 初始化消费）。
+//    搬走带跨文件副本常量的段时，务必同步改对应项的抠取路径，否则单测直接红。
 const USE_DSH = 'src/composables/useDsh.ts'
 // 「今日已赚」的时薪上限在宿主纯函数、设置页回填、设置页输入校验三处各有一份副本：
 // 宿主 offwork.js（判定 / 文案都靠它）、App.vue（applyConfig 回填归一）、OffworkView.vue（输入校验）
@@ -402,12 +413,152 @@ const FLOATING_TODO_EDIT = 'public/floating-todo-edit.js'
 // 专注会话文本截断副本（focus.js 刻意不引 constants，保留纯函数叶子）
 const FOCUS_JS = 'public/preload/lib/focus.js'
 
+// uTools 审核 1.16.0 的**安全不变量**（三条必须整改 / 建议整改的防回退断言）。
+// 与上面那些「两处副本同值」不同：这里验的是「某段代码**允许/不允许**出现某种形态」，
+// 不属于跨文件一致性，但同样只该靠构建期硬拦 —— 事后靠人回忆「上次是怎么收紧的」必漏。
+// 返回 ok 或抛错；pick 直通原文，由各判定函数自己解析。
+//
+// 为什么放在 check-shared 而不是新开脚本：它已经在 `npm run build` 的 prebuild 与
+// test/check-shared.test.mjs 里有执行与自检链路，新增一条判定不需要再铺一套入口；
+// 而它本身就叫「校验」，拦回退正是它存在的意义。
+const SETTINGS_JS = 'public/preload/lib/settings.js'
+// openDir 已沉到 settings/open-dir.js（P1 宿主切面）：门禁跟着实现走
+const OPEN_DIR_JS = 'public/preload/lib/settings/open-dir.js'
+const DSH_EXPORT_JS = 'public/preload/lib/dsh-export.js'
+const SECRET_VIEW_JS = 'public/preload/lib/secret-view.js'
+const MEDIA_JS = 'public/preload/lib/media.js'
+const SKINS_JS = 'public/preload/lib/skins.js'
+// 门禁 1：导出落点只认一次性票。dsh-export.exportAll 的入参若再出现「直接读 opts.outPath 当路径用」
+// 的形态（如 String(o.outPath)），任意写盘的洞就回来了
+function dshExportNeedsTicket(src, file) {
+  const at = src.indexOf('function exportAll(')
+  if (at < 0) throw new Error(`${file} 里找不到 function exportAll(`)
+  const body = src.slice(at, at + 4000)
+  if (!/ticket\.consume\('dsh-export'/.test(body)) {
+    throw new Error(`${file} 的 exportAll 没有经 ticket.consume('dsh-export', ...) 取落点 —— 又接受裸路径了`)
+  }
+  if (/String\(\s*o\.outPath\s*\)/.test(body)) {
+    throw new Error(`${file} 的 exportAll 把 o.outPath 当路径用了 —— 落点必须只认票号`)
+  }
+  return 'ok'
+}
+// 门禁 2：openDir 只收枚举键。出现 path.resolve / path.join(o.key) 之类的「把入参拼成路径」即判红
+function openDirTakesKeyOnly(src, file) {
+  // 只认「方法 / 函数定义」行；允许行首任意缩进与可选 function 前缀
+  // （装配层是两空格缩进的方法，域文件是顶层 `function openDir(`）
+  const m = src.match(/(^|\n)\s*(?:function\s+)?openDir\(/)
+  if (!m) throw new Error(`${file} 里找不到 openDir(`)
+  const at = m.index + m[1].length
+  // 方法体到下一个顶层方法（两个空格缩进 + 名字 + `(`）为止
+  const rest = src.slice(at)
+  const end = rest.search(/\n {2}[a-zA-Z_$][\w$]*\(/)
+  const body = end < 0 ? rest : rest.slice(0, end)
+  if (!/const dirs = \{/.test(body)) {
+    throw new Error(`${file} 的 openDir 不再经 dirs 枚举表取目录 —— 入参可能又被当成路径了`)
+  }
+  if (/path\.(resolve|join|normalize)\(\s*key\b/.test(body)) {
+    throw new Error(`${file} 的 openDir 把入参拼进了路径 —— 入参只能是枚举键`)
+  }
+  return 'ok'
+}
+// 门禁 3：getSecrets 不得把明文密钥回传给渲染层。secret-view 是唯一出口，
+// 判定它里面不能出现 `password` / `apiKey` 这类的**直接透传**（`s.password` 这种取值）
+function secretViewNoPlain(src, file) {
+  // 允许出现字段名（它要判断有没有、取末四位），不允许「原样塞回返回对象」
+  const bad = [
+    /(\w+)\s*:\s*s\.(password|apiKey|token|pass)\b/,
+    /(\w+)\s*:\s*sec\.(password|apiKey|token|pass)\b/,
+  ]
+  for (const re of bad) {
+    const m = src.match(re)
+    if (m) throw new Error(`${file} 里有明文透传：${m[0].trim()}`)
+  }
+  return 'ok'
+}
+
+// 门禁 4：素材导入只认一次性票。审核 1.16.0 点名的原案（mediaImport / importSkinFromPath
+// 采信页面传来的 filePath）是最该防回退的一处，却反而没有闸门。判定两条底层导入函数：
+// 必须经 ticket.consume('<用途>', ...) 取路径，且入参里不许再出现 `o.filePath` 一类的裸路径。
+// 上层 settings.js 只做薄转交（参数名可以叫 filePath，但实参是票号），故只判底层。
+// 例外的 data URL 入口（importBubbleFromData / importSkinFromData）不在此列：它们根本不收路径。
+function mediaImportNeedsTicket(src, file) {
+  const at = src.search(/(^|\n)function importFile\(/)
+  if (at < 0) throw new Error(`${file} 里找不到 function importFile(`)
+  const rest = src.slice(at + (src[at] === '\n' ? 1 : 0))
+  const end = rest.search(/\nfunction\s/)
+  const body = end < 0 ? rest : rest.slice(0, end)
+  if (!/ticket\.consume\('media'/.test(body)) {
+    throw new Error(`${file} 的 importFile 没有经 ticket.consume('media', ...) 取路径 —— 又采信页面传来的路径了`)
+  }
+  if (/\bo\.filePath\b/.test(body)) {
+    throw new Error(`${file} 的 importFile 把 o.filePath 当路径用了 —— 路径必须只认票号`)
+  }
+  return 'ok'
+}
+function skinImportNeedsTicket(src, file) {
+  const at = src.search(/(^|\n)function importSkinFromPath\(/)
+  if (at < 0) throw new Error(`${file} 里找不到 function importSkinFromPath(`)
+  const rest = src.slice(at + (src[at] === '\n' ? 1 : 0))
+  const end = rest.search(/\nfunction\s/)
+  const body = end < 0 ? rest : rest.slice(0, end)
+  if (!/ticket\.consume\('skin'/.test(body)) {
+    throw new Error(`${file} 的 importSkinFromPath 没有经 ticket.consume('skin', ...) 取路径 —— 又采信页面传来的路径了`)
+  }
+  // 形参第一位就必须是票号：别新增一个「文件路径」形参绕过票（tk 是票号，filePath 是 consume 结果）
+  if (!/function importSkinFromPath\(\s*tk\b/.test(body.slice(0, 120))) {
+    throw new Error(`${file} 的 importSkinFromPath 第一个形参不再是票号 —— 可能又接受裸路径了`)
+  }
+  return 'ok'
+}
+
+// 自检：安全不变量本身必须**真挂在 CHECKS 上**并能在真实文件上真跑通。
+// 为什么需要这条：下面 5 个判定函数即使还在，只要有人把某条从 CHECKS 数组里删掉 / 注释掉 /
+// 写错文件名，构建门禁就静默少一道 —— 单测只喂坏样本证明「函数本身有效」，证明不了「它还挂着」。
+// 这里反过来：在真实仓库上逐条把判定函数真跑一遍（真读文件、真解析），任何一条抛错即判红；
+// 「有没有挂在 CHECKS 上」由 test/check-shared.test.mjs 读本文件源码核对（见该测试）。
+const SECURITY_GATES = [
+  { fn: dshExportNeedsTicket, file: DSH_EXPORT_JS, label: 'dsh-export' },
+  { fn: openDirTakesKeyOnly, file: OPEN_DIR_JS, label: 'settings.openDir' },
+  { fn: secretViewNoPlain, file: SECRET_VIEW_JS, label: 'secret-view' },
+  { fn: mediaImportNeedsTicket, file: MEDIA_JS, label: 'media.importFile' },
+  { fn: skinImportNeedsTicket, file: SKINS_JS, label: 'skins.importSkinFromPath' },
+]
+function securityGatesWired(_src, _file) {
+  const broken = []
+  for (const g of SECURITY_GATES) {
+    try {
+      g.fn(read(g.file), g.file)
+    } catch (err) {
+      broken.push(`${g.label}：${err.message}`)
+    }
+  }
+  if (broken.length) throw new Error(`真实仓库上有 ${broken.length} 条安全不变量不通过：\n    ` + broken.join('\n    '))
+  return 'ok'
+}
+
+// 可被 CS_CHECKS 按名字调起的自定义判定。只放**单文件安全不变量**那几条 ——
+// 自检必须能喂坏样本（把 `ticket.consume` 删掉 / 把 `const dirs = {` 改掉 / 塞回明文密钥 /
+// 把票号换回 filePath），否则闸门「坏了也会绿」这件事永远暴露不出来。
+const INJECTED = {
+  dshExportNeedsTicket: (src, file) => dshExportNeedsTicket(src, file),
+  openDirTakesKeyOnly: (src, file) => openDirTakesKeyOnly(src, file),
+  secretViewNoPlain: (src, file) => secretViewNoPlain(src, file),
+  mediaImportNeedsTicket: (src, file) => mediaImportNeedsTicket(src, file),
+  skinImportNeedsTicket: (src, file) => skinImportNeedsTicket(src, file),
+  securityGatesWired: (_src, _file) => securityGatesWired(_src, _file),
+}
+// 注入样本只服务于自检（test/check-shared.test.mjs），故 pick 只支持三种简单取法 + `raw`：
+// raw 表示「原文直通」，供单文件不变量那种「由 compare 自己解析全文」的判定使用 ——
+// 否则自定义 compare 拿不到整份源码，自检根本没法喂坏样本。
+const PICK = { literal: jsLiteral, number: jsNumber, string: jsString, raw: () => (src) => src }
 const CHECKS = process.env.CS_CHECKS
   ? JSON.parse(process.env.CS_CHECKS).map((c) => ({
       name: c.name,
+      // CS_CHECKS 走 JSON 传不进函数，故自定义判定只给名字、从下面的 INJECTED 里取
+      compare: c.compare ? INJECTED[c.compare] : undefined,
       parts: c.parts.map((p) => ({
         file: p.file,
-        pick: { literal: jsLiteral, number: jsNumber, string: jsString }[p.pick](p.marker),
+        pick: PICK[p.pick](p.marker),
       })),
     }))
   : [
@@ -438,7 +589,7 @@ const CHECKS = process.env.CS_CHECKS
     name: '时薪上限 WAGE_MAX',
     parts: [
       { file: OFFWORK_JS, pick: jsNumber('const WAGE_MAX') },
-      { file: APP_VUE, pick: jsNumber('const OFFWORK_WAGE_MAX') },
+      { file: 'src/composables/useConfigApply.ts', pick: jsNumber('const OFFWORK_WAGE_MAX') },
       { file: OFFWORK_VIEW, pick: jsNumber('const WAGE_MAX') },
     ],
   },
@@ -498,7 +649,7 @@ const CHECKS = process.env.CS_CHECKS
     parts: [
       { file: CONSTANTS, pick: jsNumber('const MIN_SCALE') },
       { file: FLOATING_PAGE, pick: jsNumber('MIN_SCALE') },
-      { file: APP_VUE, pick: jsNumber('const MIN_SCALE') },
+      { file: USE_WIDGET_SCALE, pick: jsNumber('const MIN_SCALE') },
     ],
   },
   {
@@ -506,7 +657,7 @@ const CHECKS = process.env.CS_CHECKS
     parts: [
       { file: CONSTANTS, pick: jsNumber('const MAX_SCALE') },
       { file: FLOATING_PAGE, pick: jsNumber('MAX_SCALE') },
-      { file: APP_VUE, pick: jsNumber('const MAX_SCALE') },
+      { file: USE_WIDGET_SCALE, pick: jsNumber('const MAX_SCALE') },
     ],
   },
   {
@@ -514,7 +665,7 @@ const CHECKS = process.env.CS_CHECKS
     parts: [
       { file: CONSTANTS, pick: jsNumber('const SCALE_STEPS') },
       { file: FLOATING_PAGE, pick: jsNumber('SCALE_STEPS') },
-      { file: APP_VUE, pick: jsNumber('const SCALE_STEPS') },
+      { file: USE_WIDGET_SCALE, pick: jsNumber('const SCALE_STEPS') },
     ],
   },
   {
@@ -637,7 +788,7 @@ const CHECKS = process.env.CS_CHECKS
     name: '音效实播槽位清单 SOUND_ROLES',
     parts: [
       { file: 'public/preload/lib/sounds.js', pick: soundRoleList('const PLAY_ROLES') },
-      { file: APP_VUE, pick: soundRoleList('const SOUND_ROLES') },
+      { file: 'src/composables/useSounds.ts', pick: soundRoleList('const SOUND_ROLES') },
     ],
   },
   // 一键隔离的单次写入上限：宿主 dsh-isolate.js 拿它做准入判断（超限直接拒绝），
@@ -647,7 +798,7 @@ const CHECKS = process.env.CS_CHECKS
     name: '一键隔离写入上限 MAX_BATCH',
     parts: [
       { file: 'public/preload/lib/dsh-isolate.js', pick: jsNumber('const MAX_BATCH') },
-      { file: USE_DSH, pick: jsNumber('const DSH_ISOLATE_MAX_BATCH') },
+      { file: 'src/composables/dsh/useDshIsolate.ts', pick: jsNumber('const DSH_ISOLATE_MAX_BATCH') },
     ],
   },
   // 「最新（含测试版）」哨兵值：宿主 constants.js 与设置页各一份 ——
@@ -674,31 +825,31 @@ const CHECKS = process.env.CS_CHECKS
       { file: FLOATING_PAGE, pick: jsFallbackNumber('var port') },
     ],
   },
-  // 气泡字号基准：CSS 的四条 font-size 是未缩小时默认值，渲染器的 BUBBLE_FONT 是
+  // 气泡字号基准：CSS 的四条 font-size 是未缩小时默认值，bubble-metrics.js 的 BUBBLE_FONT 是
   // 超框缩小时的基准。两边不等会让「内容超框」前后字号跳变。
   {
     name: '气泡字号基准 BUBBLE_FONT',
     parts: [
-      { file: BUBBLE_RENDER, pick: bubbleFontFromJs('const BUBBLE_FONT =') },
+      { file: BUBBLE_METRICS, pick: bubbleFontFromJs('export const BUBBLE_FONT =') },
       { file: FLOATING_BUBBLE_CSS, pick: bubbleFontFromCss },
     ],
   },
-  // 气泡配色默认主题：渲染器的 THEMES.default（会写入）与 CSS 的 var(--dshwv-xxx, #兜底)（首帧兜底）
-  // 必须一致，否则主题应用前后的颜色不同。
+  // 气泡配色默认主题：bubble-metrics.js 的 THEMES.default（会写入）与 CSS 的 var(--dshwv-xxx, #兜底)
+  // （首帧兜底）必须一致，否则主题应用前后的颜色不同。
   {
     name: '气泡默认配色 THEMES.default',
     parts: [
-      { file: BUBBLE_RENDER, pick: themeDefaultFromJs('const THEMES =') },
+      { file: BUBBLE_METRICS, pick: themeDefaultFromJs('export const THEMES =') },
       { file: FLOATING_BUBBLE_CSS, pick: themeDefaultFromCss },
     ],
   },
-  // 气泡字号单位 u 的除数：CSS 的 --dshw-u 定义 vs 渲染器 BUBBLE_FONT 上方的注释。
+  // 气泡字号单位 u 的除数：CSS 的 --dshw-u 定义 vs bubble-metrics.js 里 BUBBLE_FONT 上方的注释。
   // 除数改动而不动另一边会让字号基准整体错位且无任何报错。
   {
     name: '气泡字号单位除数 --dshw-u',
     parts: [
       { file: FLOATING_BUBBLE_CSS, pick: uDivisorFromCss },
-      { file: BUBBLE_RENDER, pick: uDivisorFromJsComment('const BUBBLE_FONT =') },
+      { file: BUBBLE_METRICS, pick: uDivisorFromJsComment('export const BUBBLE_FONT =') },
     ],
   },
   // 到点留言长度上限三处副本：宿主 constants（清洗用）、挂件页（菜单输入框取用）、
@@ -767,6 +918,59 @@ const CHECKS = process.env.CS_CHECKS
       { file: 'public/plugin.json', pick: (src) => src },
     ],
     compare: cmdsSubset,
+  },
+  // ── 安全不变量（uTools 审核 1.16.0 防回退，见上方各判定函数的注释）──
+  // 这三条不是「两边同值」，而是「单文件里不许出现某种形态」，故用 compare 单边判定、
+  // 第二个 part 只作占位（compare 只读第一个）—— 结构上沿用同一套循环，不另开分支
+  {
+    name: '安全不变量：dsh 导出落点只认一次性票',
+    parts: [
+      { file: DSH_EXPORT_JS, pick: (src) => src },
+      { file: DSH_EXPORT_JS, pick: (src) => src },
+    ],
+    compare: (src, file) => dshExportNeedsTicket(src, file),
+  },
+  {
+    name: '安全不变量：openDir 只收枚举键',
+    parts: [
+      { file: OPEN_DIR_JS, pick: (src) => src },
+      { file: OPEN_DIR_JS, pick: (src) => src },
+    ],
+    compare: (src, file) => openDirTakesKeyOnly(src, file),
+  },
+  {
+    name: '安全不变量：getSecrets 不返回明文密钥',
+    parts: [
+      { file: SECRET_VIEW_JS, pick: (src) => src },
+      { file: SECRET_VIEW_JS, pick: (src) => src },
+    ],
+    compare: (src, file) => secretViewNoPlain(src, file),
+  },
+  {
+    name: '安全不变量：素材导入只认一次性票（媒体）',
+    parts: [
+      { file: MEDIA_JS, pick: (src) => src },
+      { file: MEDIA_JS, pick: (src) => src },
+    ],
+    compare: (src, file) => mediaImportNeedsTicket(src, file),
+  },
+  {
+    name: '安全不变量：素材导入只认一次性票（形象）',
+    parts: [
+      { file: SKINS_JS, pick: (src) => src },
+      { file: SKINS_JS, pick: (src) => src },
+    ],
+    compare: (src, file) => skinImportNeedsTicket(src, file),
+  },
+  {
+    // 上面 5 条「还挂着且真能跑」的自检：真实仓库上逐条跑判定函数，任何一条抛错即判红。
+    // 单测（test/check-shared.test.mjs）另核「SECURITY_GATES 里的每条都出现在了 CHECKS 里」。
+    name: '安全不变量：5 条闸门在真实仓库上全通过',
+    parts: [
+      { file: SETTINGS_JS, pick: (src) => src },
+      { file: SETTINGS_JS, pick: (src) => src },
+    ],
+    compare: (src, file) => securityGatesWired(src, file),
   },
 ]
 

@@ -13,7 +13,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
 // ── utools 桩（log.js 会取临时目录写 whale-debug.log）──
 globalThis.utools = {
@@ -21,8 +21,7 @@ globalThis.utools = {
   dbStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
 }
 
-const require = createRequire(import.meta.url)
-const dsh = require('../public/preload/lib/dsh.js')
+const dsh = loadLib('dsh')
 
 // ── 夹具：造一个假的 $DSH_HOME 并喂给模块（模块走 homeDir({env:'DSH_HOME'})）──
 let tmpRoot = ''

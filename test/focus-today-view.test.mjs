@@ -4,6 +4,12 @@ import fs from 'node:fs'
 
 const read = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
 const view = read('src/views/FocusView.vue')
+// 2026-11-21：两张清单（未完成 / 已完成）与行内高级设置整段下沉到 views/TodoList.vue，
+// 行级模板 / 样式断言改读该组件；卡壳（今日区、添加框、撤回条）仍读 FocusView。
+const list = read('src/views/TodoList.vue')
+const listTpl = list.slice(list.indexOf('<template>'), list.lastIndexOf('</template>'))
+const listTplCode = listTpl.replace(/<!--[\s\S]*?-->/g, '')
+const listCss = list.slice(list.lastIndexOf('<style'))
 const tpl = view.slice(view.indexOf('<template>'), view.lastIndexOf('</template>'))
 // 去掉注释后的模板：注释里允许写「为什么移除某物」，判断运行时行为时不能把注释算进去
 const tplCode = tpl.replace(/<!--[\s\S]*?-->/g, '')
@@ -19,9 +25,12 @@ const block = (src, start, end) => {
 }
 
 test('分区顺序：今日 → 待办 → 已完成', () => {
-  // 折叠分区（class 上多挂 card-sub-toggle），故允许修饰类
+  // 折叠分区（class 上多挂 card-sub-toggle），故允许修饰类。
+  // 「已完成」随两张清单下沉到 TodoList.vue，分段顺序按两个文件合起来看
   const heads = [...tpl.matchAll(/<h3 class="card-sub(?=[\s"])[^>]*>([^<]*)/g)].map((m) => m[1].trim())
-  assert.deepEqual(heads, ['今日', '待办清单', '已完成'])
+  assert.deepEqual(heads, ['今日', '待办清单'])
+  const doneHeads = [...listTpl.matchAll(/<h3 class="card-sub(?=[\s"])[^>]*>([^<]*)/g)].map((m) => m[1].trim())
+  assert.deepEqual(doneHeads, ['已完成'])
 })
 
 const todayStart = () => tpl.search(/<h3 class="card-sub(?=[\s"])[^>]*>\s*今日/)
@@ -51,21 +60,22 @@ test('待办行不再挂「当前任务 / 专注中」标签', () => {
   // focusId 到点 / 暂停 / 打完卡都不会清，任何常驻标签都会像「还在专注」——
   // 状态只靠行底色 + 按钮淡化暗示，模板里不留这块
   assert.doesNotMatch(tpl, /class="todo-tag"/, '当前任务标签应已移除')
+  assert.doesNotMatch(listTpl, /class="todo-tag"/, '当前任务标签应已移除（清单组件里也不许回魂）')
   assert.doesNotMatch(tpl, />专注中</, '专注中标签应已移除')
   assert.doesNotMatch(css, /\.todo-tag/, '无用的 .todo-tag 样式应清掉')
   assert.doesNotMatch(tplCode, /今日 \{\{ todayRoundsOf/, '今日轮数徽标应已下线')
   // 累计轮数（后续版本恢复）：宿主回填的派生值，只在 >0 时占位，不解释口径
-  assert.match(tplCode, /class="todo-rounds"/, '累计轮数徽标应显示')
-  assert.match(tplCode, /v-if="it\.rounds > 0"/, '没有轮数时不该占位')
-  assert.doesNotMatch(tpl, /it\.est/, '模板仍引用预估 est')
+  assert.match(listTplCode, /class="todo-rounds"/, '累计轮数徽标应显示')
+  assert.match(listTplCode, /v-if="it\.rounds > 0"/, '没有轮数时不该占位')
+  assert.doesNotMatch(listTpl, /it\.est/, '模板仍引用预估 est')
   assert.doesNotMatch(view, /todoSetEst\?\./, '脚本仍调用 todoSetEst')
 })
 
 test('已完成条目：实线划掉但留在原位，不删除', () => {
   // 一条 1px 实线（不是默认细到看不见的 line-through），条目仍在 doneList 里渲染
-  assert.match(css, /\.todo-item\.done \.todo-text \{[^}]*line-through/, '已完成应划掉')
-  assert.match(css, /text-decoration-thickness: 1px/, '划线要显式给 1px 实线')
-  assert.match(tplCode, /v-for="it in doneList"/, '已完成条目应仍渲染在清单里（不删）')
+  assert.match(listCss, /\.todo-item\.done \.todo-text \{[^}]*line-through/, '已完成应划掉')
+  assert.match(listCss, /text-decoration-thickness: 1px/, '划线要显式给 1px 实线')
+  assert.match(listTplCode, /v-for="it in doneItems"/, '已完成条目应仍渲染在清单里（不删）')
   // 挂件：到点自动勾掉当前专注项，且勾掉的那条留在原位（todoJustDone 不随回推清空）
   assert.match(page, /function autoCompleteFocusedTodo/, '缺少到点自动完成')
   const fin = block(page, 'function finishTimer', '\n  function ')
@@ -87,13 +97,15 @@ test('已完成项独立折叠，与未完成分开渲染', () => {
 })
 
 test('行内提醒默认收起，收起态仍有摘要', () => {
-  assert.match(view, /const remindOpen = ref<Record<string, boolean>>\(\{\}\)/, '提醒应自持折叠态且默认收起')
-  assert.match(tpl, /v-if="remindOpen\[it\.id\]" class="todo-remind"/, '提醒控件应受折叠控制')
-  assert.match(tpl, /todo-remind-brief/, '收起态缺提醒摘要')
+  // 2026-11-21：提醒域整段沉到该 composable（FocusView 有行数棘轮），折叠态断言改读域文件
+  assert.match(read('src/composables/useTodoRemind.ts'), /const remindOpen = ref<Record<string, boolean>>\(\{\}\)/, '提醒应自持折叠态且默认收起')
+  assert.match(listTpl, /v-if="remindOpen\[it\.id\]" class="todo-remind"/, '提醒控件应受折叠控制')
+  assert.match(listTpl, /todo-remind-brief/, '收起态缺提醒摘要')
 })
 
 test('待办清单不再有「先开专注记录」的旧提示', () => {
   assert.doesNotMatch(tpl, /todo-focus-off/)
+  assert.doesNotMatch(listTpl, /todo-focus-off/)
 })
 
 test('今日块只说开关影响，不再提轮次规则', () => {

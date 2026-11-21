@@ -12,10 +12,9 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
-const require = createRequire(import.meta.url)
-const store = require('../public/preload/lib/store.js')
+const store = loadLib('store')
 
 const env = {
   models: [],
@@ -32,7 +31,7 @@ Object.assign(store, {
   todayKey: () => env.today,
   keyFingerprint: () => 'fp',
 })
-const createModelsRefresh = require('../public/preload/lib/models-refresh.js')
+const createModelsRefresh = loadLib('models-refresh')
 
 const tick = () => new Promise((r) => setTimeout(r, 0))
 

@@ -1,0 +1,165 @@
+.pin-scope {
+  display: flex;
+  flex-direction: column;
+}
+/* 组首三段「行内说明」的 order 必须小于置顶卡的基数（脚本里的 PIN_ORDER_BASE = -1000），
+   否则置顶卡会跑到 Tab 描述 / 搜索命中 / 置顶标题上面去。
+   它们与普通卡的 DOM 顺序不变，这里只钉住「永远在置顶块之前」。 */
+.pin-scope > .tab-desc { order: -3001; }
+.pin-scope > .search-hits,
+.pin-scope > .search-empty { order: -3000; }
+.pin-scope > .pin-head { order: -2001; }
+/* 置顶区标题：告诉用户「下面这几张是置顶卡」；只出一行，太长省略避免撑高组首。
+   位置由上面的 order 钉到置顶卡块之前，不搬 DOM。 */
+.pin-head {
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: var(--fg-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 卡片搜索：与 Tab 条同处吸顶区。输入框沿用各卡表单的观感（--input-bg / --line），
+   type=search 在各平台自带清空叉，这里不再自绘 */
+.search-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+.search-input {
+  flex: 1;
+  padding: 5px 10px;
+  font-size: 13px;
+  color: var(--fg);
+  background: var(--input-bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.search-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.search-clear {
+  flex: none;
+}
+/* 命中卡片一览：一张卡一行，标出它本来的分组 —— 搜索结果是跨组混排的，不给来源就找不到北 */
+.search-hits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 2px 12px;
+}
+/* 命中标签是按钮（点击滚到对应卡片）：压掉按钮默认样式，hover 时描边高亮，给出可点提示 */
+.search-hit-tag {
+  padding: 2px 8px;
+  font-size: 11px;
+  font-family: inherit;
+  color: var(--fg-dim);
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 999px;
+  cursor: pointer;
+}
+.search-hit-tag:hover {
+  color: var(--fg);
+  border-color: var(--accent);
+}
+/* 已隐藏的卡片在搜索结果中标记：半透明 + 删除线，提示用户这张卡当前不可见 */
+.search-hit-tag.hidden {
+  opacity: 0.5;
+  text-decoration: line-through;
+}
+.hidden-badge {
+  margin-left: 4px;
+  font-size: 10px;
+  color: var(--err);
+}
+.search-empty {
+  color: var(--fg-dim);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+/* 卡片组之间的纯分界线（如 dsh 组与 Codex 卡之间）：只划线不写字 ——
+   文字会和紧邻的卡标题重复。纯装饰，不抢卡片标题的视觉权重。
+   上下间距要自己给足：卡片只在下侧留 margin-bottom，紧挨着的下一张卡没有 margin-top，
+   若线只留 margin-top，线就会贴着下一张卡的边框（上图留白 16、下图 0，看着像贴歪）。 */
+.group-sep {
+  margin: 0 0 16px;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+/* 卡头里的危险操作：配色已由全局 .utils-danger 提供，这里不再复写。 */
+/* 勾选行（.field.check）：标签独占剩余宽度，复选框固定靠右不被挤出卡片。
+   这类标签的 <em> 补充说明最长（如 dsh 的三条），是横向溢出的主要来源 */
+
+/* 输入框 / 下拉 / 数值框 / 复选框的表单控件基类已上提 main.css（全局唯一来源），
+   此处不再留副本。 */
+
+.range {
+  flex: 1;
+  accent-color: var(--accent);
+}
+.ver {
+  font-size: 13px;
+  color: var(--fg-dim);
+  /* 值是版本号或安装路径（dsh 的「实际使用 / 全局安装 / 插件目录」），可能很长：
+     作为 .field.row 的 flex 项默认 min-width:auto 不肯收缩，长路径会把卡片撑出边界。
+     与 .field.check .label 同一处理，见那里的说明。 */
+  min-width: 0;
+  word-break: break-all;
+}
+/* 复制 / 定位的就地反馈：只靠颜色区分成败（文案相同），与 .msg.ok / .msg.err 同色系 */
+.ver.ok {
+  color: var(--ok);
+}
+.ver.err {
+  color: var(--err);
+}
+/* dsh 最近执行的命令：等宽小字，可换行，方便核对/复制 */
+.cmdline {
+  font-family: ui-monospace, Consolas, 'Courier New', monospace;
+  font-size: 12px;
+  color: var(--fg-dim);
+  word-break: break-all;
+}
+/* dsh 状态行里的小标签（来源 / 有新版本） */
+.tag {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  color: var(--fg-dim);
+  background: rgba(127, 127, 127, 0.16);
+}
+.tag-new {
+  color: #fff;
+  background: var(--accent);
+}
+/* dsh 日志：中性框（普通输出不是错误，别用红框） */
+.log-box {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--card-border);
+  background: rgba(127, 127, 127, 0.08);
+  color: var(--fg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 200px;
+  overflow: auto;
+  /* 日志是等宽 pre-wrap，出不出滚动条只影响右侧留白；预留槽位免得日志变长时整块抖一下 */
+  scrollbar-gutter: stable;
+  user-select: text;
+}
+/* 悬停时轨道浮出来（滚动条配色统一在 main.css，这里只补「何时显现」）。
+   伪元素上挂不了 :hover，只能写成「元素:hover 伪元素」；挂到真有滚动条的容器上，
+   鼠标在页面别处时不会误亮。 */
+.log-box:hover::-webkit-scrollbar-track,
+.detail-entries:hover::-webkit-scrollbar-track,
+.mkt-list:hover::-webkit-scrollbar-track {
+  background-color: rgba(120, 134, 170, 0.1);
+}

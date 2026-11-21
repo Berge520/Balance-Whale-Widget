@@ -20,12 +20,15 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
 // ── utools 桩：dsh.js 只用到 getPath / dbStorage / shellOpenExternal ──
+// 诊断与转储缓存自 v1.17.0 起落本地磁盘（<userData>/cache/），不再进 dbStorage；
+// getPath 必须指到本用例独占的临时目录，否则会读写开发机真实的 %TEMP%\cache
 const store = new Map()
+const USER_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-diag-user-'))
 globalThis.utools = {
-  getPath: () => os.tmpdir(),
+  getPath: () => USER_DATA,
   dbStorage: {
     getItem: (k) => (store.has(k) ? store.get(k) : null),
     setItem: (k, v) => store.set(k, v),
@@ -34,9 +37,9 @@ globalThis.utools = {
   shellOpenExternal: () => {},
 }
 
-const require = createRequire(import.meta.url)
-const diag = require('../public/preload/lib/diagnostics.js')
-const { K } = require('../public/preload/lib/constants.js')
+const diag = loadLib('diagnostics')
+const pure = loadLib('diagnostics-pure')
+const diskCache = loadLib('disk-cache')
 
 // ── 夹具：造一个假的 $DSH_HOME ──
 let tmpRoot = ''
@@ -54,8 +57,12 @@ function cleanup() {
 }
 test.afterEach(() => {
   store.clear()
+  // 转储 / 诊断缓存现在落在磁盘上，不跟着 store.clear() 一起没
+  diskCache.removeCache('dsh-dump')
+  diskCache.removeCache('dsh-diagnose')
   cleanup()
 })
+test.after(() => { try { fs.rmSync(USER_DATA, { recursive: true, force: true }) } catch (_) {} })
 
 // ── 纯函数：severity 三态映射（D26 的核心）──
 test('severestLevel：error 压过 warn，无 finding 返回空串', () => {
@@ -300,7 +307,7 @@ test('runChecks：单项抛错只标记该项 threw，其余项照常出结果�
 //   · 我起的探针 → 裸 `node -e "net.createServer().listen(3080)"`
 // 判据必须把这三种分开：前 true，后两种 false。
 test('looksLikeDsh：真 dsh 命令行 → true；别的 node 程序 → false；空/拿不到 → null', () => {
-  const dsh = require('../public/preload/lib/dsh.js')
+  const dsh = loadLib('dsh')
   assert.equal(dsh.looksLikeDsh(
     '"D:\\nodejs\\node.exe" D:\\nodejs\\npm-global\\node_modules\\@deepseek-ai\\dsh\\lib\\bin.js web --no-open'), true)
   // 全局 dsh 的 .cmd / .js 包装入口
@@ -322,7 +329,7 @@ test('looksLikeDsh：真 dsh 命令行 → true；别的 node 程序 → false�
 // 真正监听 3080 的是它的子进程 node.exe(12488)，单比 pid 会把自己的 dsh 误报成「外部」。
 // 参数是 `pid → 父pid` 邻接表，纯函数，不碰真实进程。
 test('isDescendantOf：沿父链能认出「孙进程」，中间隔一层 cmd 也要认出来', () => {
-  const dsh = require('../public/preload/lib/dsh.js')
+  const dsh = loadLib('dsh')
   // 本机实测链：插件(100) → cmd.exe(28260) → node.exe(12488 监听 3080)
   const parents = { 12488: 28260, 28260: 100, 100: 0 }
   assert.equal(dsh.isDescendantOf(12488, 100, parents), true, '隔一层 cmd 的孙进程必须认出')
@@ -335,7 +342,7 @@ test('isDescendantOf：沿父链能认出「孙进程」，中间隔一层 cmd �
 })
 
 test('isDescendantOf：限量与防环，坏数据不得死循环', () => {
-  const dsh = require('../public/preload/lib/dsh.js')
+  const dsh = loadLib('dsh')
   // 环：父 pid 被复用造成的 a→b→a，必须在 seen 处停下
   const cyc = { 1: 2, 2: 1 }
   assert.equal(dsh.isDescendantOf(1, 100, cyc), false, '环必须被 seen 拦住')
@@ -358,7 +365,7 @@ test('isDescendantOf：限量与防环，坏数据不得死循环', () => {
 // 蹭上了正在跑的那一轮，而那一轮的 netstat 是在 dsh 还没 bind 时跑的（空结果）。
 // 修法：detectPort 传 force=true 另起一轮，并用 gen 保证只让最新一轮写结果/放行 waiters。
 test('probePort：force 另起一轮，旧轮不得覆盖新轮结果（gen 是唯一写口）', () => {
-  const dsh = require('../public/preload/lib/dsh.js')
+  const dsh = loadLib('dsh')
   assert.equal(typeof dsh.probePort, 'function', 'probePort 必须导出（白盒验证 gen 行为）')
   assert.equal(typeof dsh.__probeState, 'function', '需要 __probeState 读内部 probe 供断言')
   // 不真跑 netstat（环境相关、慢），只验 gen 单调递增 + 旧轮 stale 判定
@@ -372,7 +379,7 @@ test('probePort：force 另起一轮，旧轮不得覆盖新轮结果（gen 是�
 // ── 端口精确匹配：就绪检测「一直显示启动中」/ 误报的根因之一 ──
 // 旧实现用 parts[1].indexOf(':' + state.port) 做**子串**匹配，127.0.0.1:30800 也被算成 3080 在监听。
 test('parsePortPid：按最后一个冒号取纯端口号，不做子串匹配', () => {
-  const dsh = require('../public/preload/lib/dsh.js')
+  const dsh = loadLib('dsh')
   const st = dsh.__probeState()
   if (process.platform !== 'win32') return // 只有 Windows 走 netstat 解析分支
   // 构造 netstat -ano 的典型行：Proto 本地地址 外部地址 状态 PID
@@ -489,12 +496,12 @@ test('C1：声明了但本地没装 → warn（可能起不来，但不是路径
 // `^- id:` 故一个都没进 entries。本机真相是「12 条 patch 里 11 条合法，只有 config-manager
 // 真的不存在」，比对 entries 会报 9 条（8 假阳性 + 1 真阳性），靠巧合才没漏掉真的那个。
 // 所以测试一律「喂一份含 warnings 的 dump 缓存」，钉住「dsh 说谁是 not found 才是 not found」。
-// 往共享的 dbStorage 桩里塞一份转储缓存（test.afterEach 会 store.clear()，不会串到下一条）。
+// 往本地磁盘缓存里塞一份转储缓存（test.afterEach 会清掉，不会串到下一条）。
 // 传 null 表示「没有缓存」。notFound 是 dsh 报告的 not-found id 数组（省略即「dsh 没报任何」）。
 function stubDumpCache(notFound, profile) {
-  if (!notFound) { store.delete(K.dshDump); return }
+  if (!notFound) { diskCache.removeCache('dsh-dump'); return }
   const warnings = (notFound === true ? [] : notFound).map((id) => ({ id: id, line: 1 }))
-  store.set(K.dshDump, {
+  diskCache.writeCache('dsh-dump', {
     ok: true, at: Date.now(), profile: profile || 'web', layers: [], entries: [], warnings: warnings,
   })
 }
@@ -586,7 +593,7 @@ test('C2：dump 缓存的 profile 与当前 profile 不符时不拿来判定（�
 // 老版本（v1.6.2 之前）的缓存里没有 warnings 字段。此时必须按「拿不到」处理 ——
 // 若把它当成空数组，就等于宣称「dsh 没报任何 not found」，会把真错也判成合法（假通过）。
 test('C2：缓存里没有 warnings 字段（旧缓存）时按「拿不到」处理，不得当成「没问题」', () => {
-  store.set(K.dshDump, { ok: true, at: Date.now(), profile: 'web', layers: [], entries: [] })
+  diskCache.writeCache('dsh-dump', { ok: true, at: Date.now(), profile: 'web', layers: [], entries: [] })
   const home = makeHome({
     'profiles/web/cordis.patch.yml': '- id: config-manager\n  disabled: true\n',
   })
@@ -668,6 +675,30 @@ test('extractPatchIds 抽出 id 与行号，跳过注释行与带引号形式', 
   assert.deepEqual(ids, [{ id: 'alpha', line: 2 }, { id: 'beta', line: 3 }])
 })
 
+// ── 纯函数层 diagnostics-pure.js ──
+// 拆出去的实现与 diagnostics.js 的再导出必须是同一引用：否则两处各持一份，
+// 改了一边另一边静默不动（单测全绿但界面走的是旧口径）。
+test('diagnostics-pure：可直接加载，且 diagnostics 的再导出是同一引用', () => {
+  assert.equal(diag.scanPatchLines, pure.scanPatchLines)
+  assert.equal(diag.extractPatchIds, pure.extractPatchIds)
+  assert.equal(diag.severestLevel, pure.severestLevel)
+  assert.equal(diag.severityOf, pure.severityOf)
+  assert.equal(diag.orderResults, pure.orderResults)
+})
+
+test('scanSettingsYaml：顶层键计数 / Tab 缩进 / 漏冒号 / 空文件兜底', () => {
+  const ok = pure.scanSettingsYaml('model: gpt-5\nport: 3080\n')
+  assert.equal(ok.keys, 2)
+  assert.deepEqual(ok.findings, [])
+  const bad = pure.scanSettingsYaml('model:\n\tgpt-5\nbad line\n')
+  const texts = bad.findings.map((x) => x.text).join(' | ')
+  assert.match(texts, /Tab 缩进/)
+  assert.match(texts, /疑似漏了冒号/)
+  const empty = pure.scanSettingsYaml('')
+  assert.equal(empty.keys, 0)
+  assert.match(empty.findings[0].text, /没读到任何顶层配置项/)
+})
+
 // C3 的 detect 必须真去读 profiles/<n>/cordis.patch.yml。
 // （原先只有 scanPatchLines 纯函数测试，路径少一层 profiles/<n> 的 bug 因此完全没被覆盖）
 test('C3：能从 profiles/<n>/cordis.patch.yml 读到内容并报出行级问题', () => {
@@ -739,21 +770,23 @@ test('C5：摘要按 ctx.port 渲染（换成 4080 时不得出现 3080）', () 
 
 // ── 缓存（D6）──
 test('缓存三件套：写入后可读回，清除后读不到', () => {
+  diskCache.removeCache('dsh-diagnose')
   assert.equal(diag.readCache(), null)
   const payload = { ok: true, at: Date.now(), cached: false, pass: 5, bad: 0, results: [], env: {} }
   diag.writeCache(payload)
   const back = diag.readCache()
   assert.equal(back.pass, 5)
-  assert.equal(store.has(K.dshDiagnose), true, '键必须走 constants 的 K 表，不能手写字符串')
+  assert.equal(diskCache.readCache('dsh-diagnose').pass, 5, '缓存名必须与 disk-cache 约定一致')
   diag.clearDshDiagnoseCache()
   assert.equal(diag.readCache(), null)
 })
 
 test('readCache 对残缺缓存（缺 at / 缺 results）返回 null，不会让调用方拿到半截数据', () => {
-  store.set(K.dshDiagnose, { pass: 1 })
+  diskCache.writeCache('dsh-diagnose', { pass: 1 })
   assert.equal(diag.readCache(), null)
-  store.set(K.dshDiagnose, { at: Date.now(), results: 'not-an-array' })
+  diskCache.writeCache('dsh-diagnose', { at: Date.now(), results: 'not-an-array' })
   assert.equal(diag.readCache(), null)
+  diskCache.removeCache('dsh-diagnose')
 })
 
 // ── cacheHit（设置页按钮接线曾把 force 写死成 true，导致缓存永远不生效）──

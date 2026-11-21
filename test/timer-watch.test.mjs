@@ -10,10 +10,9 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
-const require = createRequire(import.meta.url)
-const { dueTimer, runTimerWatch, timerDoneText } = require('../public/preload/lib/timer-watch.js')
+const { dueTimer, runTimerWatch, timerDoneText } = loadLib('timer-watch')
 
 const NOW = 1_800_000_000_000
 const base = { mode: 'down', running: true, paused: false, endAt: NOW - 1000, arg: '1500', isBreak: false }

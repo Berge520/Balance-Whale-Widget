@@ -18,10 +18,9 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
-const require = createRequire(import.meta.url)
-const util = require('../public/preload/lib/util.js')
+const util = loadLib('util')
 
 // ── 夹具 ──
 let tmpRoot = ''
@@ -79,7 +78,21 @@ test('homeDir 支持「字符串 env 名」与「对象形态」两种调用，�
   }
 })
 
-test('homeDir 环境变量不存在时回退 fallback，两者都不存在返回空串', () => {
+// 家目录写禁用的机器（如 Win11 下 C:\Users\<name> 被 ACL 收紧）没法在家目录侧建目录，
+// 这里给出统一跳过理由，避免把环境问题伪装成回归。
+// 判据必须实测一次 mkdir —— accessSync(W_OK) 在本机仍报可写，真正 mkdir 才 EPERM。
+const HOME_ERR = (() => {
+  const probe = path.join(os.homedir(), '.whale-wtest-' + Date.now())
+  try {
+    fs.mkdirSync(probe)
+    fs.rmdirSync(probe)
+    return ''
+  } catch (e) {
+    return `家目录不可写（${e.code}），跳过依赖它的用例`
+  }
+})()
+
+test('homeDir 环境变量不存在时回退 fallback，两者都不存在返回空串', { skip: HOME_ERR }, () => {
   const home = os.homedir()
   const fallbackName = '.whale-util-fallback-' + Date.now()
   const fb = path.join(home, fallbackName)
@@ -95,7 +108,7 @@ test('homeDir 环境变量不存在时回退 fallback，两者都不存在返回
   }
 })
 
-test('homeDir 只在 expand:true 时展开 `~`（D22：codex 口径不展开，dsh 口径展开）', () => {
+test('homeDir 只在 expand:true 时展开 `~`（D22：codex 口径不展开，dsh 口径展开）', { skip: HOME_ERR }, () => {
   // 用一个**必定不存在**的 `~` 下的路径，避开各平台对裸 `~` 的实际解析差异：
   // 不展开时原始串 '~/no-such-sub' 不可能存在于文件系统；展开后才指向家目录下的同名路径，
   // 我们把它建出来，从而只验证「展开确实发生了」这一件事

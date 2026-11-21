@@ -1,0 +1,211 @@
+/* ===== 表单控件基类：全页唯一来源 =====
+   输入框 / 下拉 / 数值框 / 复选框。原先 App.vue 与 Notify / Usage / Look / Backup /
+   Assets / Window / Privacy / About / Bubble 各写一份**逐字相同**的 scoped 副本；
+   而 ModelsView（模型与余额卡）拆分出去后**一份都没有** —— 跨组件哈希匹配不上 App.vue 的
+   scoped 规则，于是那张卡的输入框全掉成浏览器默认控件（这就是「添加模型表单太丑」的根因）。
+   上提到这里后：所有 .vue 一次性获得同一套控件外观，新卡也不必再补副本。
+
+   ⚠️ 与顶部「含局部主题变量的规则别放全局」的警告不冲突：这里只用 :root / html.dark 的全局令牌。
+
+   ⚠️ 有意保留的例外，不要顺手统一：
+   · FirstRunGuide.vue 的 input[type='password']：引导页刻意更松（padding 8px 10px），
+     且带 fallback 色值，属引导页专属排版。
+   · NotifyView 的 .time：免打扰时刻专用的窄框（96px），只此一处用。
+   · App.vue 的 .iso-item input[type='checkbox'] / AccelView 的 .gh-accel input[type='checkbox']：
+     尺寸与对齐随各自容器布局，不是通用复选框。 */
+input[type='password'],
+/* 裸文本输入框：属性选择器匹配的是「显式属性」，不带 type 的 input 会漏掉，掉成浏览器默认外观 */
+input:not([type]),
+input[type='text'],
+select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 9px;
+  font-size: 13px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--input-bg);
+  color: var(--fg);
+}
+/* 下拉展开后的选项：必须显式给出背景与文字色。
+   否则深色模式下选项文字（浅色）会落在系统浅色弹层上，完全看不清。 */
+select option {
+  background: var(--input-bg);
+  color: var(--fg);
+}
+input[type='password']:focus,
+input:not([type]):focus,
+input[type='text']:focus,
+select:focus,
+.num:focus,
+.time:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(83, 107, 169, 0.18);
+}
+/* 行内数值框（贴边间距 / 阈值 / 倍数等）：窄、透明底，与同行的 .num-text 单位对齐 */
+.num {
+  width: 56px;
+  padding: 5px 6px;
+  font-size: 13px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+}
+.num-text {
+  width: 44px;
+  text-align: right;
+  font-size: 13px;
+  color: var(--fg-dim);
+}
+/* 通用复选框：略放大 + 主题色勾选（.field.check 行里的开关） */
+input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+.hint {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--fg-faint);
+  line-height: 1.6;
+}
+.hint a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.msg {
+  margin: 10px 0 0;
+  font-size: 12px;
+}
+.msg.ok {
+  color: var(--ok);
+}
+.msg.err {
+  color: var(--err);
+}
+.fold {
+  margin-top: 12px;
+}
+.fold > .link-btn {
+  margin-top: 0;
+}
+/* 折叠开关：.fold 里既有折叠钮、也有纯动作钮（「打开所在文件夹」「新手引导」），
+   所以折叠钮显式带 .fold-toggle，不能按 .fold > .link-btn 一刀切。
+   整行可点 + 右侧三角 + 悬停底色 —— 收起后也能一眼看出「这块能展开」；
+   去掉 .link-btn 的下划线，避免和动作类文字链混成同一类。 */
+.fold-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  color: var(--fg-dim);
+  font-size: 13px;
+  text-decoration: none;
+}
+.fold-toggle:hover,
+.fold-toggle:focus-visible {
+  background: var(--track);
+  color: var(--fg);
+}
+.fold-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+/* 三角字符在小字号下会继承 600 字重糊成一道短横，固定宽度并显式 400（与 .card-toggle .caret 同口径） */
+.fold-toggle::after {
+  content: '▸';
+  flex: 0 0 auto;
+  margin-left: auto;
+  width: 1em;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--fg-faint);
+  text-align: center;
+}
+.fold-toggle[aria-expanded="true"]::after {
+  content: '▾';
+}
+.fold-toggle:hover::after,
+.fold-toggle:focus-visible::after {
+  color: var(--fg);
+}
+.fold + .fold {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+/* 折叠面板正文（.fold / 教程面板里的说明块）：带底色的卡片式说明容器。
+   .guide 系列原先被 6 个组件（App / Notify / Codex / About / Help / Assets）逐字复制，
+   与上方 .fold 同属「折叠展开」这一类，一并上提为全局唯一来源。
+   ⚠️ 有意保留的局部变体，不要合并：FirstRunGuide.vue 的 .guide-use/.guide-meta/
+   .guide-note/.guide-steps（引导页用 --accent 淡底、间距更松）、AccelView.vue 的
+   .gh-accel .guide（子卡内退一层）、App.vue 的 .guide2/.guide-steps/.guide-note/
+   .guide-meta（嵌套说明的第二层级）。 */
+.guide {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--input-bg);
+  font-size: 12px;
+  line-height: 1.6;
+  /* 折叠展开过渡：淡入 + 轻微上移，让展开/收起更流畅 */
+  animation: fold-in 0.2s ease-out;
+}
+@keyframes fold-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.guide-use {
+  margin: 0;
+  color: var(--fg);
+}
+.guide-use + .guide-use {
+  margin-top: 6px;
+}
+/* 折叠面板里的首个标题紧贴顶部，不额外留白 */
+.guide > .link-btn:first-child {
+  margin-top: 0;
+}
+.guide code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(127, 127, 127, 0.18);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  word-break: break-all;
+}
+/* 「数据目录」里那几行只读路径：等宽字体 + 输入框底色做底衬，长路径单行省略（完整值在 title 上）。
+   原先只在 AssetsView 的 scoped 块里，概览卡下沉成子组件后匹配不上，故上提到全局当唯一来源。 */
+.dir-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--input-bg);
+  color: var(--fg-dim);
+  font-size: 11px;
+  font-family: ui-monospace, Consolas, monospace;
+}
+.guide a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}

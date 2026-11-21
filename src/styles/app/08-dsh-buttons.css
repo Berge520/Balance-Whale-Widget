@@ -1,0 +1,72 @@
+.dsh-card .btn-row button {
+  flex: 1 1 auto;
+}
+/* 「打开 Web UI」的招揽脉动：dsh 起来后它才是可用入口，但同排四个按钮等宽同形，
+   光靠实心色仍不够醒目（「启动」本来就是实心，视线会先落在已经禁用变灰的那个上）。
+   这里搬运 AccelView 的 .btn-busy 手法：强调色描边 + 亮度呼吸，让视线自己找过来。
+
+   ⚠️ 关键坑（照抄 AccelView 的结论）：不能动 opacity —— 按钮在 dshBusy（更新/查版本）期间
+   会同时带 disabled，而 `button.utils-btn:disabled { opacity: .45 }`（0,2,1）特异性高于
+   `.dsh-web-hint`，会把 keyframe 里的 opacity 压成固定值，呼吸完全看不出来。
+   filter 是独立属性，不与之打架。 */
+.dsh-card .dsh-web-btn.dsh-web-hint {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  animation: dsh-web-hint 1.2s ease-in-out infinite;
+}
+@keyframes dsh-web-hint {
+  0%, 100% { filter: brightness(0.9); }
+  50% { filter: brightness(1.3); }
+}
+/* 尊重系统「减少动态效果」：与 .btn-busy 同策略 —— 不直接 animation:none
+   （该动效承载「这里可以点了」的功能信息，关掉后用户就看不出这个按钮有特殊地位了），
+   只把节奏放慢、幅度收窄，减轻前庭负担仍保留「在动」的感知 */
+@media (prefers-reduced-motion: reduce) {
+  .dsh-card .dsh-web-btn.dsh-web-hint {
+    animation-duration: 2.4s;
+  }
+}
+
+/* 「运行详情」的次要动作行：全是文字按钮，贴内容宽即可 ——
+   继承上面的 flex:1 会把「刷新状态 / 定位 dsh 目录 …」也拉成等宽块状，
+   看着还是一条主按钮行，白降一级。.link-btn 的尺寸仍由基类给，这里只管排版。 */
+.dsh-card .btn-row.row-link {
+  margin-top: 6px;
+}
+.dsh-card .btn-row.row-link button {
+  flex: none;
+}
+/* 「更新版本」行：版本下拉 + 更新按钮。下拉吃满剩余宽度（.field.row select 已给 flex:1），
+   按钮贴内容宽；与上面的主操作行留一点间距，免得看成同一行。
+   注意这条按钮不在 .btn-row 里，所以不受 `.btn-row button { flex:1 }` 影响，无需再覆盖 flex。 */
+.dsh-card .dsh-update-row {
+  margin-top: 8px;
+}
+/* .iso-axis-btn 是分组轴，豁免基准圆角（胶囊），只借 utils-btn 的尺寸；
+   .dsh-card .iso-axis-btn 的 (0,2,0) 压过 .utils-btn 的 (0,1,0) */
+.dsh-card .iso-axis-btn {
+  border-radius: 999px;
+}
+.dsh-card .patch-btn,
+.dsh-card .iso-axis-btn {
+  flex: none;
+}
+/* 分组轴里「当前生效的那一轴」：.iso-axis-on 原规则靠背景+主色字表示选中，
+   这里必须排在上面的规则之后 —— 同为 (0,2,0)，后写的覆盖背景色，
+   否则选中态会被统一底色盖掉、三个分组按钮看起来一模一样。 */
+.dsh-card .iso-axis-btn.iso-axis-on {
+  border-color: var(--accent);
+  background: var(--accent-weak);
+  color: var(--accent);
+}
+/* 危险档配色全由 .utils-danger 提供（旧版这里的复写与其三值逐字相同，纯冗余已删）。 */
+.dsh-card .bak-confirm {
+  border-color: var(--err);
+  color: var(--err);
+}
+
+/* 有新版本时结果行可点，直接去插件市场更新 */
+.msg.clickable {
+  cursor: pointer;
+  text-decoration: underline;
+}

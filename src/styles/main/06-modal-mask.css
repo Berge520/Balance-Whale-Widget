@@ -1,0 +1,26 @@
+/* ===== 全屏遮罩弹层底：三个弹窗共用（单一来源）=====
+   SkinCropper / SoundTrimmer / FirstRunGuide 各写了一份**逐字一致**的 .overlay，
+   这是「全屏遮罩」这一通用语义，本就该是全局的，所以收到这里。
+   放全局的另一个理由与上面的按钮同源：这几个 .vue 全是 scoped，规则只对本组件模板
+   直接写的元素生效；改一处漏一处正是要避免的。
+
+   ⚠️ 这里只放**不含主题变量**的部分（纯固定色 + 几何）。下面 .panel 那类用
+   var(--input-bg) / var(--fg) 的规则**必须留在各组件 scoped**：主题变量是各 .page
+   作用域内定义的局部变量（App.vue 与 AccelView.vue 各一套，且深色模式下会换值），
+   main.css 的 :root 里没有它们，写在这里会静默 fallback 成写死的浅色值，
+   深色模式下直接串色。 */
+.whale-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(20, 26, 42, 0.55);
+}
+
+textarea {
+  display: block;
+  margin: 0;
+}

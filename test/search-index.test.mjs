@@ -82,9 +82,10 @@ test('生成器：能从模板提取卡片文本并生成归一化索引', () =>
 test('生成器：SEARCH_INDEX 与模板锚点不一致会红', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsi-'))
   writeSample(dir)
-  // 模板加一张 SEARCH_INDEX 没登记的卡
+  // 模板加一张 SEARCH_INDEX 没登记的卡（必须插在 <template> 内：生成器只认模板段）
   const appPath = path.join(dir, 'App.vue')
-  fs.appendFileSync(appPath, '<section class="card" data-search="ghost"><h2>幽灵</h2></section>\n')
+  const app = fs.readFileSync(appPath, 'utf8')
+  fs.writeFileSync(appPath, app.replace('</template>', '<section class="card" data-search="ghost"><h2>幽灵</h2></section>\n</template>'), 'utf8')
   const err = runFail({ GSI_APP: appPath, GSI_DISPLAY_CONST: path.join(dir, 'constants/display.ts'), GSI_OUT: path.join(dir, 'out.ts') })
   assert.ok(err, '漏登记应导致非零退出')
   assert.match(String(err.stderr), /SEARCH_INDEX 未登记/)
@@ -130,8 +131,12 @@ test('真实仓库：search-index.gen.ts 与当前模板一致（等价 --check�
   assert.ok(!err, `全文索引已过期（模板改了但没重新生成）：${err ? err.message : ''}`)
 })
 
-test('真实仓库：App.vue 已接入 CARD_TEXT（断链 = 全文匹配静默失效）', () => {
+test('真实仓库：搜索域已接入 CARD_TEXT（断链 = 全文匹配静默失效）', () => {
+  // P2 第十九批：searchHits 随卡片搜索域沉到 composables/useCardSearch.ts，故断言改读该文件；
+  // 同时守住 App.vue 侧的接线（构造了本域，否则全文第三档在设置页里根本没被调用）
+  const search = fs.readFileSync(path.join(root, 'src/composables/useCardSearch.ts'), 'utf8')
+  assert.match(search, /import \{ CARD_TEXT \} from '\.\.\/search-index\.gen'/, 'useCardSearch 没有 import CARD_TEXT')
+  assert.match(search, /CARD_TEXT\[k\]/, 'searchHits 没有使用 CARD_TEXT，全文第三档没接上')
   const app = fs.readFileSync(path.join(root, 'src/App.vue'), 'utf8')
-  assert.match(app, /import \{ CARD_TEXT \} from '\.\/search-index\.gen'/, 'App.vue 没有 import CARD_TEXT')
-  assert.match(app, /CARD_TEXT\[k\]/, 'searchHits 没有使用 CARD_TEXT，全文第三档没接上')
+  assert.match(app, /useCardSearch\(\)/, 'App.vue 没有接入 useCardSearch')
 })

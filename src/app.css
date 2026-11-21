@@ -1,0 +1,17 @@
+/* 设置页样式：原先以 <style scoped> 内联在 App.vue，后抽成本文件（体积棘轮）。
+   再拆成 src/styles/app/*.css，本文件只留清单 —— Vite 会把 @import 内联进同一个 chunk，
+   不产生额外请求。抽离时已核对：原 scoped 块 0 处 :deep / ::v-deep，样式几乎全部作用于
+   App.vue 自己的模板；子组件共享的类不由这里定义。顶部壳层裸元素选择器已加 .page 前缀。
+   顺序即级联优先级，别随手重排。 */
+@import "./styles/app/01-shell-tabs.css";
+@import "./styles/app/02-search.css";
+@import "./styles/app/03-dsh-diagnose.css";
+@import "./styles/app/04-dsh-patch.css";
+@import "./styles/app/05-dsh-isolate.css";
+@import "./styles/app/06-backup.css";
+@import "./styles/app/07-market.css";
+@import "./styles/app/08-dsh-buttons.css";
+@import "./styles/app/09-result-notes.css";
+@import "./styles/app/10-guide-tests.css";
+@import "./styles/app/11-stats-focus.css";
+@import "./styles/app/12-assets-skins.css";

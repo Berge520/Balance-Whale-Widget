@@ -112,6 +112,13 @@
   img.src = IMG_URL;
   img.alt = 'DeepSeek 余额';
   img.draggable = false;
+  // 解码失败退回默认形象（判定在 floating-skin-fallback.js；命中探针的 onerror 走同一条回退）
+  img.addEventListener('error', function () {
+    var fb = window.WhaleSkinFallback(IMG_URL, BUILTIN_SKINS[DEFAULT_SKIN], function () { return img.src === BUILTIN_SKINS[DEFAULT_SKIN]; });
+    if (!fb) return;
+    logErr('[whale][page] 形象加载失败，回退默认形象', String(IMG_URL).slice(0, 64));
+    if (!retryHitAfterFallback(fb)) logErr('[whale][page] 回退默认形象写 img.src 失败');
+  });
 
   // 计时器环形进度条：与鲸鱼形象同位置同尺寸，计时进行中才可见
   var ringSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -1029,53 +1036,33 @@
   // —— 待办块折叠 ——
   // 待办是「选任务」才看的东西，常驻会把「开始计时」挤到滚动区以下。
   // 默认收起，只留一行「待办 (N 条未做)」标题；当前有专注任务时在标题上写出任务名，
-  // 收起也不至于不知道在做哪条。展开态不落盘：每次开菜单都回到「开始」优先的布局
-  var todoFoldHead = document.createElement('button');
-  todoFoldHead.type = 'button';
-  todoFoldHead.className = 'dshwv-group-head dshwv-todo-fold-head';
-  var todoFoldArrow = document.createElement('span');
-  todoFoldArrow.className = 'dshwv-group-arrow';
-  todoFoldArrow.textContent = '▸';
-  var todoFoldName = document.createElement('span');
-  var todoFoldSum = document.createElement('span');
-  todoFoldSum.className = 'dshwv-group-sum';
-  todoFoldHead.appendChild(todoFoldArrow);
-  todoFoldHead.appendChild(todoFoldName);
-  todoFoldHead.appendChild(todoFoldSum);
-  var todoFoldBody = document.createElement('div');
-  todoFoldBody.className = 'dshwv-group-body';
-  var todoFoldInner = document.createElement('div');
-  todoFoldInner.className = 'dshwv-group-inner';
-  todoFoldBody.appendChild(todoFoldInner);
-  todoBlock.appendChild(todoFoldHead);
-  todoBlock.appendChild(todoFoldBody);
-  var todoFoldOpen = false;
-  function applyTodoFold() {
-    todoFoldOpen = todoFoldOpen && todoOn;
-    todoBlock.classList.toggle('dshwv-group-open', todoFoldOpen);
-    todoFoldArrow.textContent = todoFoldOpen ? '▾' : '▸';
-    todoFoldHead.setAttribute('aria-expanded', todoFoldOpen ? 'true' : 'false');
-    var all = (todoState && todoState.items) || [];
-    var left = 0;
-    for (var i = 0; i < all.length; i++) if (!all[i].done) left++;
-    var f = todoFocusItem();
-    var name = f ? '待办 · ' + String(f.text || '') : '待办';
-    if (todoFoldName.textContent !== name) todoFoldName.textContent = name;
-    var sum = left > 0 ? left + ' 条未做' : (all.length ? '都已做完' : '暂无');
-    if (todoFoldSum.textContent !== sum) todoFoldSum.textContent = sum;
-    todoFoldHead.title = (f ? '当前专注：' + String(f.text || '') + '；' : '')
-      + '点开查看（共 ' + all.length + ' 条，' + left + ' 条未做）';
-  }
-  todoFoldHead.addEventListener('click', function (e) {
-    e.stopPropagation();
-    todoFoldOpen = !todoFoldOpen;
-    applyTodoFold();
+  // 收起也不至于不知道在做哪条。展开态不落盘：每次开菜单都回到「开始」优先的布局。
+  // 折叠开合与组头 DOM 已沉到 floating-todo-menu.js（floating-page.js 卡在体积棘轮上）：
+  // 清单 / 专注 / 编辑态这些**状态仍归本文件**，那边只读不写
+  var todoMenu = window.WhaleTodoMenu.create({
+    block: todoBlock,
+    list: todoListEl,
+    foot: rowTodoFoot,
+    clearBtn: todoClearDoneBtn,
+    deps: {
+      on: function () { return todoOn; },
+      state: function () { return todoState; },
+      focusItem: function () { return todoFocusItem(); },
+      justDone: function (id) { return !!todoJustDone[id]; },
+      editId: function () { return todoEdit && todoEdit.id; },
+      summaries: function () { refreshMenuSummaries(); },
+      status: function () { updateTimerStatus(); },
+      hint: function (text) { return menuHint(text); },
+      hintAct: function (text) { return menuHintAct(text); },
+      row: function (it) { return todoRow(it); },
+      editor: function (it) { return todoEditor(it); },
+    },
   });
   // 添加框原挂在 todoBlock 顶部，折叠后要跟着挪进 inner，否则收起时它还在外面露着
   todoBlock.removeChild(rowTodoAdd);
-  todoFoldInner.appendChild(rowTodoAdd);
-  todoFoldInner.appendChild(todoListEl);
-  todoFoldInner.appendChild(rowTodoFoot);
+  todoMenu.inner.appendChild(rowTodoAdd);
+  todoMenu.inner.appendChild(todoListEl);
+  todoMenu.inner.appendChild(rowTodoFoot);
 
   // 合并组装配：「开始」置顶是这块的核心 —— 快捷四档 + 计时行 + 当前行，
   // 点开菜单第一眼就能开始下一轮；待办排在计时之后。
@@ -1087,53 +1074,17 @@
   // 再存一份「计时历史」等于让同一件事有两本账。
   // 所以这项能力是「把宿主已经记下的东西在挂件里露出来」，不是挂件自己记
   var RECENT_MAX = 3;
-  var focusStats = null; // 宿主推来的今日轮数快照 { summary: { today: { r, m } } }，跨零点由宿主重推
-  var recentDone = [];   // 已落库的会话，最新在前；本次运行内有效，重载即清
   var rowTimerHistory = menuRow();
   rowTimerHistory.className = 'dshwv-menu-row dshwv-timer-hist';
   rowTimerHistory.style.display = 'none';
-  function renderTimerHistory() {
-    rowTimerHistory.textContent = '';
-    // 今日轮数来自宿主按本地零点算好的快照（跨零点重推）；两样都空时整行不占位
-    var today = focusStats && focusStats.summary ? focusStats.summary.today : null;
-    var hasToday = !!(today && today.r > 0);
-    if (!recentDone.length && !hasToday) { rowTimerHistory.style.display = 'none'; return; }
-    rowTimerHistory.style.display = '';
-    var cap = document.createElement('span');
-    cap.className = 'dshwv-timer-hist-cap';
-    cap.textContent = hasToday ? '今日 ' + today.r + ' 轮 · ' + today.m + ' 分' : '最近';
-    cap.title = hasToday ? '今天完成的专注轮数与分钟（倒计时走完才算一轮，休息与中途放弃不计）' : '最近结束的计时（来自专注记录，最多显示 ' + RECENT_MAX + ' 条）';
-    rowTimerHistory.appendChild(cap);
-    for (var i = 0; i < recentDone.length; i++) {
-      var s = recentDone[i];
-      var mins = s.m >= 1 ? s.m : 1;
-      var chip = document.createElement('span');
-      chip.className = 'dshwv-timer-hist-item' + (s.b ? ' dshwv-timer-hist-break' : '') + (s.a ? ' dshwv-timer-hist-a' : '');
-      // 文案顺序：时长 → 结束时刻；休息轮加「休」，中途放弃加「· 弃」
-      var txt = (s.b ? '休 ' : '') + mins + ' 分 · ' + fmtHm(s.t) + (s.a ? ' · 弃' : '');
-      chip.textContent = txt;
-      var tip = [];
-      tip.push(s.b ? '休息' : (s.k === 'up' ? '正计时' : s.k === 'at' ? '定时刻' : '倒计时'));
-      if (s.s > 0 && s.s <= s.t) tip.push(fmtHm(s.s) + '–' + fmtHm(s.t));
-      tip.push(mins + ' 分钟');
-      if (s.a) tip.push('中途放弃');
-      if (s.todoText) tip.push('待办：' + s.todoText);
-      chip.title = tip.join(' · ');
-      rowTimerHistory.appendChild(chip);
-    }
-  }
-  // 「最近」那一行不占位置：没有记录时整行 display:none，有记录才出现；
-  // 重复推送同一条（id 相同）直接忽略，避免同一笔记两遍
-  function pushRecentSession(s) {
-    if (!s || !s.t) return;
-    var id = String(s.id || ('t' + s.t));
-    for (var i = 0; i < recentDone.length; i++) {
-      if (String(recentDone[i].id || ('t' + recentDone[i].t)) === id) return;
-    }
-    recentDone.unshift(s);
-    if (recentDone.length > RECENT_MAX) recentDone.length = RECENT_MAX;
-    renderTimerHistory();
-  }
+  // 渲染与去重已沉到 floating-timer-history.js（floating-page.js 卡在体积棘轮上）：
+  // 宿主推来的今日轮数快照与「最近」会话列表都收在那个闭包里，本文件只负责接线
+  var timerHistory = window.WhaleTimerHistory.create({
+    host: rowTimerHistory,
+    fmtHm: function (ts) { return fmtHm(ts); },
+    max: RECENT_MAX,
+  });
+  function pushRecentSession(s) { timerHistory.push(s); }
 
   groupFocus.body.appendChild(rowTimerQuick);
   groupFocus.body.appendChild(rowTimer);
@@ -1221,39 +1172,18 @@
     if (m.balance === null || m.balance === undefined) return '--';
     return fmtModelMoney(m.balance, m.currency);
   }
-  function renderModelsMenu() {
-    // 只有内置 DeepSeek 时整组收起，菜单保持原样；添加过模型才出现
-    var hasExtra = models.length > 1;
-    groupModels.el.style.display = hasExtra ? '' : 'none';
-    refreshMenuSummaries(); // 模型组折叠摘要（几个模型）
-    modelsListEl.textContent = '';
-    if (!hasExtra) return;
-    models.forEach(function (m) {
-      var row = document.createElement('button');
-      row.type = 'button';
-      var on = m.id === mainModelId;
-      row.className = 'dshwv-model-row' + (on ? ' dshwv-model-on' : '');
-      var mark = document.createElement('span');
-      mark.className = 'dshwv-model-mark';
-      mark.textContent = on ? '✓' : '';
-      var name = document.createElement('span');
-      name.className = 'dshwv-model-name';
-      name.textContent = m.name + (m.builtin ? '（内置）' : '');
-      var val = document.createElement('span');
-      val.className = 'dshwv-model-val' + (m.error ? ' dshwv-model-err' : '');
-      val.textContent = modelValueText(m);
-      // Codex 的订阅窗口塞进悬浮提示：菜单行只有一行，放不下窗口信息，鼠标停一下就能看到
-      var winTip = m.kind === 'codex' ? codexWinParts(m.codexWindows) : '';
-      row.title = (m.error ? m.error : (on ? '当前挂件主显示' : '点击设为挂件主显示')) + (winTip ? ' · ' + winTip : '');
-      row.appendChild(mark); row.appendChild(name); row.appendChild(val);
-      row.addEventListener('click', function (e) {
-        e.stopPropagation();
-        if (on) return;
-        whaleApi.setMainModel(m.id);
-      });
-      modelsListEl.appendChild(row);
-    });
-  }
+  // 模型行渲染已沉到 floating-models-menu.js（floating-page.js 卡在体积棘轮上）：
+  // 列表与主显示 id 由下方 setModels 推进那个闭包，本文件不再持有菜单侧副本。
+  // 数值文案 / Codex 窗口摘要 / 点击回调用现成的工具函数注入，避免同一逻辑写两份
+  var modelsMenu = window.WhaleModelsMenu.create({
+    host: modelsListEl,
+    deps: {
+      valueText: function (m) { return modelValueText(m); },
+      codexWin: function (w) { return codexWinParts(w); },
+      onPick: function (id) { whaleApi.setMainModel(id); },
+      onAfterRender: function () { refreshMenuSummaries(); }, // 模型组折叠摘要（几个模型）
+    },
+  });
 
   // —— 待办菜单渲染 ——
   // 当前专注的那条（宿主侧保证 focusId 一定指向未完成项，这里再兜一层）
@@ -1338,47 +1268,9 @@
     });
   }
   function renderTodoMenu() {
-    todoBlock.style.display = todoOn ? '' : 'none';
-    // 折叠标题上的「N 条未做 / 当前任务」要跟着清单与专注任务实时变，不能只在开菜单时算一次
-    applyTodoFold();
-    refreshMenuSummaries();
-    updateTimerStatus();
-    if (!todoOn) return;
-    // 拖拽排序的容器级监听只挂一次（清单容器常驻，行是每次重画出来的）
-    if (window.WhaleTodoEdit.bindDrag) window.WhaleTodoEdit.bindDrag();
-    todoListEl.textContent = '';
-    var all = (todoState && todoState.items) || [];
-    var doneN = 0;
-    for (var di = 0; di < all.length; di++) if (all[di].done) doneN++;
-    if (todoClearDoneBtn) {
-      todoClearDoneBtn.textContent = doneN > 0 ? '清除已完成（' + doneN + '）' : '清除已完成';
-      todoClearDoneBtn.style.display = doneN > 0 ? '' : 'none';
-    }
-    rowTodoFoot.style.display = doneN > 0 ? '' : 'none';
-    // 只画未完成项 + 本次菜单里刚勾掉的（置灰留在原位，顺序不变）
-    var items = [];
-    for (var i = 0; i < all.length; i++) {
-      if (!all[i].done || todoJustDone[all[i].id]) items.push(all[i]);
-    }
-    if (!items.length) {
-      // 空态直接铺说明行（和计时 / 专注组同一对 class），不再套一层自带缩进的容器：
-      // 容器再 pad 一次，行上的文字就和上面的清单错开一截
-      if (all.length) {
-        todoListEl.appendChild(menuHint('待办都完成了，去设置页加新的'));
-      } else {
-        todoListEl.appendChild(menuHint('还没有待办'));
-        todoListEl.appendChild(menuHintAct('点击下方输入框快速添加'));
-        // 补一句「这里看不到什么」：勾掉的待办不留在挂件里，用户看不到时容易以为丢了
-        todoListEl.appendChild(menuHint('勾选即完成；已完成的到设置页查看'));
-      }
-      return;
-    }
-    // 编辑态跟着条目走：只在对应行之后插一整个全宽编辑器 ——
-    // 塞进 todo-row（flex 单行）会被挤成窄条，所以由这里负责插入
-    items.forEach(function (it) {
-      todoListEl.appendChild(todoRow(it));
-      if (todoEdit && todoEdit.id === it.id) todoListEl.appendChild(todoEditor(it));
-    });
+    // 「插哪一行 / 插不插编辑器 / 空态说明」已沉到 floating-todo-menu.js；
+    // 这里只提供读状态与造行的能力（todoRow / todoEditor 仍在本文件，因为要缝进页面动作）
+    todoMenu.render();
   }
 
   // dsh 状态渲染（宿主回推快照；菜单打开与启动时也会主动问一次）
@@ -1455,6 +1347,24 @@
   }
   whaleApi.onDsh(function (s) { dshRender(s); });
 
+  // 按压气泡（bubble v3）的模块取值在 floating-bubble-mods.js：文本 / 取图 / 峰谷配色三组回调。
+  // 页面只把实时数据源按名注入（全部是「取当前值」的回调，不传入快照），
+  // 「上次抽中下标」那张 WeakMap 收在分片闭包里。
+  var bubbleMods = window.WhaleBubbleMods.create({
+    deps: {
+      placeholder: linePlaceholderValue,
+      renderPlaceholders: renderLinePlaceholders,
+      weightedPick: weightedPick,
+      timeLabel: timeLabel,
+      mainAmount: mainAmountText,
+      peakLabel: peakLabelText,
+      peakCountdown: peakCountdownLeftText,
+      bubbleImgSrc: bubbleImgSrc,
+      randImgSrc: sharedPoolMod.randImgSrc,
+      isPeak: function () { return !!state.isPeak; },
+    },
+  });
+
   // 气泡 DOM 构建与渲染算法（setGifSrc / fit / applyLines / gif 失败状态机）在共享渲染器里，
   // 这里只接线：click 处理依赖页面状态（菜单命中 / 台词队列 / bubbleShown），留在页面。
   // onGifError / gifFailLines 两个回调引用的台词区函数是声明提升，运行时才触发，无时序问题
@@ -1473,13 +1383,13 @@
     bubbleSrc: bubbleImgSrc,
     modelText: linePlaceholderValue,
     randText: randSegText,
-    randImgSrc: randImgSrc,
+    randImgSrc: sharedPoolMod.randImgSrc,
     // 按压气泡模块取值回调（v3 bubble 模型）：文本与图片都由页面按实时数据现算，渲染器只负责排版
-    modText: bubbleModText,
-    modImageSrc: bubbleModImageSrc,
-    modStyle: bubbleModStyle,
-    // random 模块抽中台词的样式（字号/配色逐条带）；与 modText 共用同一次抽签，见 bubbleRandomPick
-    modPick: bubbleModPick,
+    modText: bubbleMods.text,
+    modImageSrc: bubbleMods.imageSrc,
+    modStyle: bubbleMods.style,
+    // random 模块抽中台词的样式（字号/配色逐条带）；与 modText 共用同一次抽签，见 floating-bubble-mods.js
+    modPick: bubbleMods.pick,
   });
   var textBox = renderer.els.textBox;
   // 「今日已过百分比」细进度条：倒计时开启时挂在文字块下方，
@@ -1641,26 +1551,18 @@
   // 宿主推送的自定义气泡图片（whale:bubbles，base64 data URL 数组）。与形象不同，这里没有
   // 「当前用哪张」：抽到「动图组」时从里面随机取一张，空数组则回退内置 rua.webp
   var customBubbles = [];
-  // 宿主推送的「已装官方可下载形象」**清单**（whale:shared-skins：[{ id, ext, size }]，不含本体）：
-  // 台词 v2 randimg 段的共享角色图池。与 customBubbles 分开 —— randimg 抽的是共享角色的
-  // 形象图（上游 gif 模块能力），不是用户自定义气泡图；清单为空时 randimg 段整段丢。
-  // 为什么推清单而不是整池：整池实测 39MB 原图 / 52MB base64，读盘 + 编码 + 跨进程克隆
-  // 全压在「打开挂件」那一下，而且本页要常驻一份、宿主再存一份。现在抽到哪张按 id 单张
-  // 来要（whale:randimg → whale:randimg-data），到手存在 sharedImgs（有字节预算，超了淘汰最旧）。
-  // 下标语义：randimg 段的 imgs 是「池里第几张」（1 起算），指向 sharedPool 的顺序。
-  var sharedPool = [];
-  var sharedImgs = {};        // id → data URL（已到手的本体）
-  var sharedImgsBytes = 0;    // 已到手本体的原图字节合计（按清单里的 size 记账）
-  var sharedPending = {};     // 已发出、还没回包的 id（去重，避免同一张反复要）
-  var sharedDead = {};        // 回包为空串的 id：文件已经不在，别再抽它、也别再要它
-  var sharedReady = [];       // 已到手的清单项。只在清单/缓存变化时换数组身份 ——
-  //                           pickOne 的「不与上次重复」记在数组引用上，每次都新建数组就记不住
-  // 本体的字节预算：按清单里的**原图字节**记账，页面里实际是 base64（约 1.37 倍），12MB 原图 ≈ 16MB 字符串。
-  // 整池是 39MB 原图 / 52MB base64，且宿主那一份现在完全不留 —— 这里是唯一的一份常驻。
-  var SHARED_CACHE_BYTES = 12 * 1024 * 1024;
-  var SHARED_PREFETCH = 4;    // 预取的**下限**张数（预算没满就一直预取到满，见 prefetchSharedImgs）
-  var SHARED_PREFETCH_FIRST_MS = 800; // 等首帧画完再开始搬图，别跟首帧抢主线程
-  var SHARED_PREFETCH_GAP_MS = 200;   // 每张之间隔一下，避免连着几张 1.5MB 克隆挤在同一 tick
+  // 共享角色图池（台词 v2 randimg 段的取图）在 floating-shared-pool.js：
+  // 清单登记 / 单张本体按需索取 / 12MB 字节预算淘汰 / 首帧后预取全部收在那个闭包里，
+  // 与 customBubbles（用户自定义气泡图）分开 —— 这里抽的是共享角色形象图。
+  var sharedPoolMod = window.WhaleSharedPool.create({
+    deps: {
+      pickOne: pickOne,
+      toList: toList,
+      isLite: function () { return liteMode; },
+      canSend: function () { return !!whaleApi.requestRandimg; },
+      send: function (id) { try { whaleApi.requestRandimg(id); return true; } catch (err) { return false; } },
+    },
+  });
   var skinId = DEFAULT_SKIN;   // 当前形象：BUILTIN_SKINS 的键，或 'custom'（用户导入）
   var themeId = 'default';     // 当前气泡配色：'default' | 'dark' | 'sakura' | 'fantasy'
   var opacityPct = 100;        // 窗口透明度 20–100
@@ -1924,301 +1826,11 @@
     if (i <= 0) return pickBubbleUrl() || null;
     return customBubbles[Math.min(i, customBubbles.length) - 1] || null;
   }
-  // randimg 段的取图回调（渲染器 randImgSrc / bubbleModImageSrc）：每次显示从「已装共享角色图」
-  // 池里随机抽一张**已经到手**的（不连续重复，复用 pickOne 的 WeakMap 机制）。
-  // imgs 是「本段可抽的共享角色下标集」（1 起算，模块编辑器填的就是它）：非空时只在该子集里抽，
-  // 空数组 = 不设限、整池随机。没有这个过滤，「随机图池」就成了空设置（曾踩：填了只抽这几张也不生效）。
-  // 池子为空、或想要的那几张一张都还没到手时回 null —— 渲染器据此整段丢；
-  // 与此同时已经把想要的那张发出去要了，下一次按压（或预取到位）就有图。
-  function randImgSrc(imgs) {
-    if (!sharedPool.length) return null;
-    var cand = filterSharedPool(imgs);
-    var want = pickOne(cand);
-    // 顺手把「这次想抽的那张」要回来（一次按压至多要一张，免得一口气搬回一堆本体）。
-    // 已到手 / 在途 / 已知要不到的 id 由 requestSharedImg 自己跳过
-    if (want) requestSharedImg(want.id);
-    var ready = readySharedPool(imgs);
-    if (!ready.length) return null;
-    var one = pickOne(ready);
-    return (one && sharedImgs[one.id]) || null;
-  }
-  // 把 imgs 下标集翻译成 sharedPool 的子集：下标 1 起算（0 / 空 = 随机，落到整池），越界项忽略；
-  // 过滤后一张不剩（全是脏值 / 越界）时回退整池，宁可多抽几张也不让整段凭空消失。
-  // 整池这一支必须返回 sharedPool 本身：pickOne 的「不与上次重复」记在数组引用上，
-  // 每次新建数组等于没有避重（同一张连着抽出来给用户看）。
-  function filterSharedPool(imgs) {
-    if (!Array.isArray(imgs) || !imgs.length) return sharedPool;
-    var out = [];
-    for (var i = 0; i < imgs.length; i++) {
-      var idx = Math.round(Number(imgs[i]) || 0);
-      var e = (idx >= 1 && idx <= sharedPool.length) ? sharedPool[idx - 1] : null;
-      if (e && !sharedDead[e.id]) out.push(e);
-    }
-    return out.length ? out : sharedPool;
-  }
-  // 「已到手」的那几张（同样按 imgs 限 —— 注意 imgs 的下标指池子位置，不是到手列表的位置）。
-  // 不限子集时直接交回 sharedReady，理由同上（数组身份稳定才有避重）。
-  function readySharedPool(imgs) {
-    if (!Array.isArray(imgs) || !imgs.length) return sharedReady;
-    var cand = filterSharedPool(imgs);
-    if (cand === sharedPool) return sharedReady;
-    var out = [];
-    for (var i = 0; i < cand.length; i++) { if (sharedImgs[cand[i].id]) out.push(cand[i]); }
-    return out;
-  }
-  // 重建「已到手」列表：清单换了、新到手一张、淘汰一张、得知一张要不到，都要走这里
-  function rebuildSharedReady() {
-    var out = [];
-    for (var i = 0; i < sharedPool.length; i++) {
-      var e = sharedPool[i];
-      if (e && sharedImgs[e.id]) out.push(e);
-    }
-    sharedReady = out;
-  }
-  // 清单里某张的原图字节数（预算记账用）；清单里没有就按 0，不让预算算飞
-  function sharedSizeOf(id) {
-    for (var i = 0; i < sharedPool.length; i++) {
-      if (sharedPool[i].id === id) return Number(sharedPool[i].size) || 0;
-    }
-    return 0;
-  }
-  // 某张在预算里算多少字节。清单一定带 size（宿主按真实文件大小给），这里是异常兜底：
-  // 已到手 → 按 base64 长度反推（每 4 字符 ≈3 字节）；还没到手 → 按最坏的一张估。
-  // 记账与淘汰必须用同一个口径，否则「加的时候算 90万、减的时候算 0」会把预算一路加爆、
-  // 接着把整池淘汰光。
-  function sharedCostOf(id) {
-    var size = sharedSizeOf(id);
-    if (size) return size;
-    var url = sharedImgs[id];
-    return url ? Math.round(url.length * 0.75) : 900 * 1024;
-  }
-  // 向宿主单张要一张本体：已到手 / 在途 / 已知要不到的都跳过。
-  // 没有真实桥接（单独打开页面调试）时直接不做事，randimg 段维持「没图就不显示」。
-  function requestSharedImg(id) {
-    if (!id || !whaleApi.requestRandimg) return;
-    if (sharedImgs[id] || sharedPending[id] || sharedDead[id]) return;
-    sharedPending[id] = true;
-    try { whaleApi.requestRandimg(id); } catch (err) { delete sharedPending[id]; }
-  }
-  // 回包落地。空串 = 那张文件已经不在（用户在文件管理器里清了 userData/whale-skins）：
-  // 记成死链，本次会话不再抽它，免得每次按压都白要一次。
-  function takeSharedImg(id, url) {
-    delete sharedPending[id];
-    if (typeof url !== 'string' || !url) { sharedDead[id] = true; rebuildSharedReady(); return; }
-    // 重复回包（重推清单时恰好有在途的那次）：本体已经在手里，不必再占一遍预算
-    if (sharedImgs[id]) { rebuildSharedReady(); return; }
-    sharedImgs[id] = url;
-    sharedImgsBytes += sharedCostOf(id);
-    // 超预算就淘汰最旧：id 都以字母开头（画廊自生成 k…、官方 DSniang…/s…），
-    // 对象键按插入顺序遍历，所以第一个 key 就是最旧那张
-    while (sharedImgsBytes > SHARED_CACHE_BYTES) {
-      var oldest = null;
-      for (var k in sharedImgs) { oldest = k; break; }
-      if (oldest === null) break;
-      sharedImgsBytes -= sharedCostOf(oldest);
-      delete sharedImgs[oldest];
-    }
-    rebuildSharedReady();
-  }
-  // 首帧后空闲预取：在字节预算内把本地尽量填满（预算装不下下一张才停，SHARED_PREFETCH 是下限）。
-  // 没这一步的话「打开挂件后第一次按压」大概率没图（要一张、回一张十几毫秒，那一泡早就收起来了）。
-  // 预取的是**随机**几张而不是「清单前几张」：前几张永远是先下载的那几张，用户会以为随机池坏了。
-  // 按预算而不是固定 4 张：整池可能有 36 张，只留 4 张会让随机永远在那几个角色里打转 ——「抽到不同的共享角色」正是这模块的看点，预算封顶约 10 张。
-  var sharedPrefetchTimer = null;
-  function prefetchSharedImgs() {
-    if (sharedPrefetchTimer) { clearTimeout(sharedPrefetchTimer); sharedPrefetchTimer = null; }
-    if (!sharedPool.length || !whaleApi.requestRandimg) return;
-    if (sharedReady.length >= SHARED_PREFETCH && sharedImgsBytes + sharedCostOf(sharedPool[0].id) > SHARED_CACHE_BYTES) return;
-    var want = [];
-    for (var i = 0; i < sharedPool.length; i++) {
-      var id = sharedPool[i].id;
-      if (!sharedImgs[id] && !sharedDead[id]) want.push(id);
-    }
-    // 洗牌后逐张排空（每张之间隔一下，别把几张 1.5MB 的克隆挤进同一个 tick）
-    for (var j = want.length - 1; j > 0; j--) {
-      var s = Math.floor(Math.random() * (j + 1)), t = want[j];
-      want[j] = want[s]; want[s] = t;
-    }
-    var n = 0;
-    var step = function () {
-      sharedPrefetchTimer = null;
-      if (n >= want.length) return;
-      var id = want[n];
-      var cost = sharedCostOf(id);
-      if (sharedReady.length >= SHARED_PREFETCH && sharedImgsBytes + cost > SHARED_CACHE_BYTES) return;
-      requestSharedImg(id);
-      n++;
-      if (n < want.length) sharedPrefetchTimer = setTimeout(step, SHARED_PREFETCH_GAP_MS);
-    };
-    sharedPrefetchTimer = setTimeout(step, SHARED_PREFETCH_FIRST_MS);
-  }
-  // 收到清单（首推 / 设置页下载或删除后重推）：本体缓存里已经不在池中的那几张当场丢掉，
-  // 删一张共享角色不该在挂件里留 1.5MB 尸体。死链标记一并清掉 —— 重新下载过的图要能再试。
-  function applySharedPool(data) {
-    if (liteMode) return; // 极简：宿主不推清单、气泡也关着，整池登记 / 预取都没有意义
-    var list = toList(data), next = [];
-    for (var i = 0; i < list.length; i++) {
-      var e = list[i];
-      if (e && typeof e === 'object' && typeof e.id === 'string' && e.id) next.push(e);
-    }
-    sharedPool = next;
-    var keep = {}, bytes = 0;
-    for (var j = 0; j < sharedPool.length; j++) {
-      var id = sharedPool[j].id;
-      keep[id] = true;
-      if (sharedImgs[id]) bytes += sharedCostOf(id);
-    }
-    for (var k in sharedImgs) { if (!keep[k]) delete sharedImgs[k]; }
-    sharedImgsBytes = bytes;
-    sharedDead = {};
-    sharedPending = {};
-    rebuildSharedReady();
-    if (!liteMode) prefetchSharedImgs();
-  }
-  // —— 按压气泡模块取值（渲染器 modText / modImageSrc 回调）——
-  // 模板占位符与旧台词同一套（renderLinePlaceholders）；另加四个上游专属 token：
-  //   {balance_ds} 余额（同 {balance}）·{expense_ds} 今日已用（同 {today}）·{status} 峰谷状态字·{countdown} 倒计时
-  // 认不出的 token 原样留着（与 alertLines 同口径，便于用户发现写错）。模块自带 tpl 为空时用内置自动文本。
-  function bubbleModTokenMap() {
-    return {
-      balance_ds: linePlaceholderValue('balance'),
-      expense_ds: linePlaceholderValue('today'),
-      status: linePlaceholderValue('peak'),
-      countdown: linePlaceholderValue('countdown'),
-      balance: linePlaceholderValue('balance'),
-      today: linePlaceholderValue('today'),
-      peak: linePlaceholderValue('peak'),
-      next: linePlaceholderValue('next'),
-      change: linePlaceholderValue('change'),
-      model: linePlaceholderValue('model'),
-      currency: linePlaceholderValue('currency'),
-      date: linePlaceholderValue('date'),
-      time: linePlaceholderValue('time'),
-      weekday: linePlaceholderValue('weekday'),
-      session: bubbleSessionText(),
-    };
-  }
-  function bubbleApplyTpl(tpl, autoText) {
-    var s = String(tpl == null ? '' : tpl);
-    if (!s) return autoText;
-    var map = bubbleModTokenMap();
-    var keys = Object.keys(map).sort(function (a, b) { return b.length - a.length; });
-    for (var i = 0; i < keys.length; i++) {
-      var v = map[keys[i]];
-      if (v === null || v === undefined) continue;
-      s = s.split('{' + keys[i] + '}').join(String(v));
-    }
-    return s;
-  }
-  // session 模块：本项目暂无「对话名」数据源，一律占位「—」（锁定决策：全做但占位）
-  function bubbleSessionText() {
-    return '—';
-  }
-  // 峰谷状态字（peak 模块按自身 peakStyle 取，不再依赖全局 peakMode；本项目暂只支持 text/mini 两式的语义合并）
-  function bubblePeakStatusText(mod) {
-    var st = mod && mod.peakStyle;
-    var peak = !!state.isPeak;
-    if (st === 'mini') return peak ? '峰' : '谷';
-    return peakLabelText(peak);
-  }
-  function bubblePeakModuleText(mod) {
-    var st = mod && mod.peakStyle;
-    if (st === 'count') return peakCountdownLeftText() || '—';
-    return bubblePeakStatusText(mod);
-  }
-  // 数值模块（balance/bonus/recharge/today）：balance/today 有数据源；bonus/recharge 本项目暂无，回「—」
-  function bubbleAmountModuleText(type) {
-    if (type === 'balance') return mainAmountText();
-    if (type === 'today') return linePlaceholderValue('today');
-    return '—';
-  }
-  // 模块文本回调：按 type 现算自动文本，再套模板（tpl），无数据源回占位「—」
-  function bubbleModText(mod) {
-    if (!mod || typeof mod !== 'object') return '';
-    var type = mod.type;
-    if (type === 'text') return renderLinePlaceholders(String(mod.text || ''));
-    if (type === 'random') {
-      var lines = Array.isArray(mod.lines) ? mod.lines : [];
-      if (!lines.length) return '';
-      var pick = bubbleRandomPick(mod);
-      return renderLinePlaceholders(String((pick && pick.t) || ''));
-    }
-    if (type === 'link') return renderLinePlaceholders(String(mod.text || mod.url || ''));
-    // 报时模块（本插件自有扩展）：自动文本 = 按当前时段取「报时文案池」一句（同小鲸鱼报时口径），
-    // 套模板后可写成 {time} / {weekday} 等自定义报时
-    if (type === 'time') return bubbleApplyTpl(mod.tpl, timeLabel());
-    if (type === 'balance' || type === 'bonus' || type === 'recharge' || type === 'today') {
-      return bubbleApplyTpl(mod.tpl, bubbleAmountModuleText(type));
-    }
-    if (type === 'peak') return bubbleApplyTpl(mod.tpl, bubblePeakModuleText(mod));
-    if (type === 'session') return bubbleApplyTpl(mod.tpl, bubbleSessionText());
-    if (type === 'quota' || type === 'plan') return bubbleApplyTpl(mod.tpl, bubbleQuotaModuleText(mod));
-    return '';
-  }
-  // random 模块抽取：按台词自带权重 w 抽一条（缺省 1），并按模块对象避重（连着两次不抽同一条）。
-  // 口径与 randSegText（段级句池）一致 —— 用模块对象当 WeakMap 键，同一模块跨多次渲染记住上次下标。
-  // 抽签结果只在这里定一次，bubbleModText 与 bubbleModPick 都来取它，
-  // 保证「文本」与「字号/配色」来自同一条：各自 Math.random() 一次会错位（文本 A、样式 B）
-  var randModLast = new WeakMap();
-  function bubbleRandomPick(mod) {
-    var lines = Array.isArray(mod && mod.lines) ? mod.lines : [];
-    if (!lines.length) return null;
-    if (lines.length === 1) return lines[0];
-    var last = randModLast.get(mod);
-    var idx = weightedPick(lines, function (l) { return (l && !Array.isArray(l) && l.w) || 1; }, function () { return last; });
-    if (idx < 0) idx = 0;
-    randModLast.set(mod, idx);
-    return lines[idx];
-  }
-  // 压中那条台词自带样式的回调（渲染器只认 { size, color, rgb, bold, italic, ul }）：
-  // 上游 random 口径就是「字色 / 字号逐条带」，模块级 size 只是兜底；纯字符串台词无色无号 → 回 null
-  function bubbleModPick(mod) {
-    if (!mod || typeof mod !== 'object' || mod.type !== 'random') return null;
-    var pick = bubbleRandomPick(mod);
-    if (!pick || typeof pick !== 'object' || Array.isArray(pick)) return null;
-    var o = {};
-    if (pick.size != null) o.size = pick.size;
-    if (pick.color) o.color = pick.color;
-    if (pick.rgb) o.rgb = pick.rgb;
-    if (pick.bold === true) o.bold = true;
-    if (pick.italic === true) o.italic = true;
-    if (pick.ul === true) o.ul = true;
-    return o;
-  }
-  // quota/plan 模块：本项目暂无订阅额度 / 订阅窗口数据源，一律占位「—」（全做但占位；tpl 为空时给「—」）
-  function bubbleQuotaModuleText() {
-    return '—';
-  }
-  // 模块取图回调：image 用自定义气泡图（imgId 语义同 v1 台词的 img：空/0 = 随机抽一张，
-  // 1..N = 指定第 N 张，见 bubbleImgSrc）；randimg 用共享角色池随机抽（与 randimg 段同源）
-  function bubbleModImageSrc(mod) {
-    if (!mod || typeof mod !== 'object') return null;
-    if (mod.type === 'image') return bubbleImgSrc(mod.imgId);
-    if (mod.type === 'randimg') return randImgSrc(mod.imgs);
-    return null;
-  }
-  // 模块动态样式回调（渲染器 modStyle）：只有峰谷模块需要 —— 它自带两套配色，取哪套取决于
-  // 当前是峰还是谷，而这个是运行时状态，渲染器无从得知。回 null 表示「不覆盖，用模块自带值」
-  function bubbleModStyle(mod) {
-    if (!mod || typeof mod !== 'object' || mod.type !== 'peak') return null;
-    var peak = !!state.isPeak;
-    // 对象里只放有值的键：空串键会被渲染器当成「没回」而忽略，与不回等价，但白占内存
-    var o = {};
-    if (peak) {
-      if (mod.peakColor) o.color = mod.peakColor;
-      if (mod.peakRgb) o.rgb = mod.peakRgb;
-      if (mod.peakBg) o.bg = mod.peakBg;
-      // 峰态徽章底：默认模板把「峰」做成白字压 rouge 底；漏传它会让白字压在白卡上、整个字隐形（显示不清楚）
-      if (mod.peakBgRgb) o.bgRgb = mod.peakBgRgb;
-    } else {
-      if (mod.offColor) o.color = mod.offColor;
-      if (mod.offRgb) o.rgb = mod.offRgb;
-      if (mod.offBg) o.bg = mod.offBg;
-      if (mod.offBgRgb) o.bgRgb = mod.offBgRgb;
-    }
-    return o;
-  }
+  // 共享角色图池的取图与登记实现已搬到 public/floating-shared-pool.js（window.WhaleSharedPool），
+  // 上方接线处注入抽签 / 列表兜底 / 极简判定 / 请求通道四个只读回调。
   // —— 拖拽台词 ——
+  // 按压气泡的模块取值（modText / modImageSrc / modStyle / modPick）已搬到
+  // public/floating-bubble-mods.js（window.WhaleBubbleMods），上方接线处注入数据源。
   // 真把挂件拖出一段距离（松手位移 ≥100px）才弹：drag.moved 3px 就置位，日常挪一下位置不该触发。
   // 独立键 cfg.dragLines，不进 QUOTES：它不属固定文案池，但**可在设置页单独编辑**，
   // 由 applyConfig 覆盖。字面量须与宿主 store.js 的 DRAG_LINES_DEFAULT 一致（check-shared 钉住）
@@ -4686,7 +4298,8 @@
     var prev = mainModelId;
     models = Array.isArray(data.list) ? data.list : [];
     mainModelId = String(data.mainModelId || 'deepseek');
-    renderModelsMenu();
+    // 菜单侧不再持有模型的第二份副本：列表与主显示 id 一起推进去，由它自绘
+    modelsMenu.set(models, mainModelId);
     applyModelVisibility();
     positionMenu(); // 行数变化后重新夹取高度，避免菜单被窗口边缘裁掉
     // 主显示切换：DeepSeek 侧的比对基准作废。留着旧 state.balance，切回来第一次采样会拿
@@ -5499,44 +5112,30 @@
       var hitCanvas = document.createElement('canvas');
       hitCanvas.width = 610;
       hitCanvas.height = 610;
-      var probe = new Image();
-      probe.onload = function () {
-        try {
-          var ctx = hitCanvas.getContext('2d');
-          ctx.drawImage(probe, 0, 0, 610, 610);
-          // 一次性读回整张画布的 alpha（每像素第 4 个字节），之后命中判定不再碰 canvas
-          var rgba = ctx.getImageData(0, 0, 610, 610).data;
-          var alpha = new Uint8Array(610 * 610);
-          for (var i = 0, n = alpha.length; i < n; i++) alpha[i] = rgba[i * 4 + 3];
-          // 采样自检：画布读回在个别环境下会被抹成全透明（隐私保护 / 指纹防护），
-          // 此时 alpha 全是 0，命中判定会处处判假 → 整只挂件点不动，而 hitReady 仍为 true
-          // 就走不到降级分支。6×6 网格扫一遍，一个不透明像素都取不到就判命中表不可用
-          var opaque = 0;
-          for (var gy = 0; gy < 6 && !opaque; gy++) {
-            for (var gx = 0; gx < 6; gx++) {
-              var px = Math.min(609, Math.floor(gx * 610 / 6 + 305 / 6));
-              var py = Math.min(609, Math.floor(gy * 610 / 6 + 305 / 6));
-              if (alpha[py * 610 + px] > 10) { opaque = 1; break; }
-            }
-          }
-          if (!opaque) {
-            hitFailed = true;
-            logErr('[whale][page] 命中测试画布读回全透明，降级为矩形判定');
-            return;
-          }
-          hitAlpha = alpha;
-          hitReady = true;
-        } catch (err) {
-          hitFailed = true;
-          logErr('[whale][page] 命中测试画布绘制失败', err && err.message);
-        }
+      // 轮廓读回与「读回不可用」判定在 floating-skin-fallback.js（本文件行数棘轮只缩不涨）
+      var loadHit = function (probe) {
+        var r = window.WhaleHitMap(probe, hitCanvas);
+        if (r.failed) { hitFailed = true; logErr('[whale][page] ' + r.msg, r.err && r.err.message); return; }
+        hitAlpha = r.alpha;
+        hitReady = true;
       };
+      var probe = new Image();
+      probe.onload = function () { loadHit(probe); };
       probe.onerror = function () {
+        // 探针与 img 同址：这张图坏了就退回默认形象，命中表交给换图触发的 setupHitTest 重建；
+        // 直接判 hitFailed 会让轮廓永远「都点不中」，只能等下一次配置推送
+        var fb = window.WhaleSkinFallback(IMG_URL, BUILTIN_SKINS[DEFAULT_SKIN], function () { return img.src === BUILTIN_SKINS[DEFAULT_SKIN]; });
+        if (fb && retryHitAfterFallback(fb)) { logErr('[whale][page] 命中测试图片加载失败，回退默认形象', IMG_URL); return; }
         hitFailed = true;
         logErr('[whale][page] 命中测试图片加载失败', IMG_URL);
       };
       probe.src = IMG_URL;
     } catch (err) {}
+  }
+  // 换图并重建命中表（IMG_URL 一起换）：成功返回 true；写 img.src 抛错返回 false，由调用方降级
+  function retryHitAfterFallback(fb) {
+    IMG_URL = fb;
+    try { img.src = fb; setupHitTest(); return true; } catch (err) { return false; }
   }
   // 命中表不可用时的降级判定：只在**图片矩形内**算命中。
   // 关键：绝不能在这里返回 true 兜底 —— 那等于「整个窗口（含四周 200px 透明留白）都是鲸鱼」，
@@ -6003,7 +5602,8 @@
     // 待办条数上限（宿主 constants.js 的 TODO_MAX，随 init 下发）：满额时页面先拦一道，
     // 否则宿主会静默丢弃这次 add，用户看到的是「输入框清空但清单没变」
     todoMax = Number(data.todoMax) || 0;
-    focusStats = data.focusStats || null; renderTimerHistory(); // 今日轮数快照：菜单「最近」行标题据此显示
+    // 今日轮数快照：菜单「最近」行标题据此显示（快照落在 floating-timer-history.js 的闭包里）
+    timerHistory.setStats(data.focusStats || null);
     applyConfig(data.config);
     renderTodoMenu();
     passNoticeReady = true; // 之后的配置变更（快捷键/设置页切换）才弹说明气泡
@@ -6068,7 +5668,7 @@
     }
   });
   // 专注统计回推（记一轮 / 设置页刷新 / 跨零点都会推）：只重画「最近」行标题，最近几条仍由 onFocusSession 单条推
-  if (whaleApi.onFocusStats) whaleApi.onFocusStats(function (d) { focusStats = d || null; renderTimerHistory(); });
+  if (whaleApi.onFocusStats) whaleApi.onFocusStats(function (d) { timerHistory.setStats(d || null); });
   // 刚落库的那一段计时（宿主 whale:focus 记账后回推单条会话）：
   // 菜单里的「最近」直接拿它插到列表头，不必为了一段刚结束的计时拉整份历史
   if (whaleApi.onFocusSession) whaleApi.onFocusSession(function (s) { pushRecentSession(s); });
@@ -6103,10 +5703,8 @@
       // 走 toggleMenu 而不是自己拼「打开」流程：关着就开、开着就收起 —— 指令重复按两次不该越开越乱；
       // toggleMenu 里「每次打开一律全折叠」会顺手收起刚展开的待办组，所以展开要放在它之后
       if (!menuOpen) toggleMenu();
-      if (menuOpen && !todoFoldOpen) {
-        todoFoldOpen = true;
-        applyTodoFold();
-      }
+      // 每次打开都是全折叠，所以这里直接展开（todoMenu.expand 内部会按 todoOn 再收一次，与旧逻辑同口径）
+      if (menuOpen && !todoMenu.isOpen()) todoMenu.expand();
       // 输入框在折叠组里，展开后菜单高度变了，得按新高度重摆一次（方向 / 最大高度）
       try { positionMenu(); } catch (err) {}
       try { todoAddInput.focus(); } catch (err) {}
@@ -6141,14 +5739,14 @@
   });
   if (whaleApi.onSharedSkins) whaleApi.onSharedSkins(function (data) {
     // 设置页下载/删除共享角色后宿主重推**清单**；没有「当前用哪张」，下次抽到 randimg 段自然生效
-    applySharedPool(data);
+    sharedPoolMod.applyPool(data);
   });
   if (whaleApi.onRandimgData) whaleApi.onRandimgData(function (data) {
     // 单张本体的回包（要那张就回那张，取不到时 url 为空串）。挂到 randimg 段上是异步的：这一泡多半已经按「没图」画完了，落地后下一次按压才用得上 —— 所以不必重画气泡。
     // 极简：气泡已关、宿主也不推单张图，先判再校验 id（省一次 clone）
     if (liteMode) return;
     if (!data || typeof data.id !== 'string' || !data.id) return;
-    takeSharedImg(data.id, data.url);
+    sharedPoolMod.takeImg(data.id, data.url);
   });
   whaleApi.onSnapped(function (data) {
     flipped = !!(data && data.flipped);

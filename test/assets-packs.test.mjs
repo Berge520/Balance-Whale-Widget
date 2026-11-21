@@ -21,7 +21,7 @@ import assert from 'node:assert/strict'
 import os from 'node:os'
 import path from 'node:path'
 import fs from 'node:fs'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
 // ── utools 桩：内存 dbStorage + userData 指向本次测试的临时目录 ──
 const store = new Map()
@@ -37,10 +37,9 @@ globalThis.utools = {
   },
 }
 
-const require = createRequire(import.meta.url)
-const assetsPacks = require('../public/preload/lib/assets-packs.js')
-const constants = require('../public/preload/lib/constants.js')
-const sounds = require('../public/preload/lib/sounds.js')
+const assetsPacks = loadLib('assets-packs')
+const constants = loadLib('constants')
+const sounds = loadLib('sounds')
 
 const {
   _fileUrl: fileUrl, _sourceChain: sourceChain, listSharedSkins, listSharedSounds,
@@ -413,7 +412,7 @@ test('downloadSharedSkin：opts.thumb 会随下载一起落盘（回归：老代
     const { impl } = fetchStub({ [cdnOf(origin)]: bytes })
     const r = await downloadSharedSkin(meta.id, { fetchImpl: impl, prefix: '', thumb: thumb })
     assert.equal(r.ok, true, r.error)
-    const item = require('../public/preload/lib/skins.js').listSkins().items.find((x) => x.id === meta.id)
+    const item = loadLib('skins').listSkins().items.find((x) => x.id === meta.id)
     assert.match(item.thumb, /^data:image\/webp;base64,/, '缩略图必须在下载时就落盘，否则画廊只能回落读原图')
   } finally {
     meta.sha256 = saved
@@ -477,7 +476,7 @@ test('downloadSharedSkin：未知 id 直接拒绝，不发请求', async () => {
 
 test('downloadSharedSkin：已装的不重下、不重写（回归：已装判断）', async () => {
   const meta = SHARED_SKIN_PACK_SKINS[4]
-  const seed = require('../public/preload/lib/skins.js')
+  const seed = loadLib('skins')
   const bytes = Buffer.alloc(Number(meta.size) || 8, 1)
   const seeded = seed.installBuiltin(meta.id, 'png', bytes, '')
   assert.ok(seeded && seeded.ok, '预置已装角色失败：' + ((seeded && seeded.error) || ''))

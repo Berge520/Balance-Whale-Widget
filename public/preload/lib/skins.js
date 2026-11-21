@@ -15,6 +15,8 @@ const { K, MEDIA_IMPORT_MAX_BYTES: MAX_BYTES, MEDIA_LIMIT_TEXT } = require('./co
 const { logErr } = require('./log')
 const { errMsg, writeFileAtomicSync } = require('./util')
 const { dataDir } = require('./data-dir')
+// 一次性路径票：pickImage 登记、importSkinFromPath 消费（页面拿不到也回传不了真实路径）
+const ticket = require('./path-ticket')
 
 // Chromium 能直接渲染的位图格式（不要 SVG：外部 SVG 可带脚本，且挂件是本地页面，没必要开这个口子）
 // apng 的 MIME 与签名都是 image/png，Chromium 原生播放动画
@@ -211,7 +213,10 @@ function pickImage(title) {
   }
   if (!stat.isFile()) return { error: '请选择一张图片' }
   if (stat.size > MAX_BYTES) return { error: '文件过大（限 ' + MEDIA_LIMIT_TEXT + '），建议方形透明底 PNG' }
-  return { filePath: filePath, ext: ext }
+  // 路径不出宿主：登记一张 skin 用途的票（见 path-ticket.js 文件头）
+  const tk = ticket.issue('skin', filePath)
+  if (!tk) return { error: '登记文件失败，请重新选择' }
+  return { filePath: filePath, ext: ext, ticket: tk }
 }
 
 function newId() {
@@ -283,7 +288,7 @@ function addItem(name, ext, write, thumb, opts) {
   // 配额只数「用户自己导入的」：官方图不算，否则用户导入几张就装不下官方那 12 张
   const ownCount = raw.items.filter((x) => x.builtin !== true).length
   if (!o.id && ownCount >= MAX_ITEMS) {
-    return { ok: false, error: '最多保留 ' + MAX_ITEMS + ' 张形象，请先删掉不用的' }
+    return { ok: false, error: '自己导入的形象最多保留 ' + MAX_ITEMS + ' 张（官方形象不占这个名额），请先删掉不用的' }
   }
   const dir = skinsDir()
   try { fs.mkdirSync(dir, { recursive: true }) } catch (err) {}
@@ -322,8 +327,11 @@ function importSkin() {
 }
 
 // 已选好的文件直接复制（不裁剪）：动图（gif/apng）走这条路径以保留动画，
-// canvas 对动图只取首帧，裁剪路径会丢掉动画帧
-function importSkinFromPath(filePath, name, thumb) {
+// canvas 对动图只取首帧，裁剪路径会丢掉动画帧。
+// **按票取路径**：页面拿到的是 pickImageFile 给的票号，回传票号而非真实路径
+function importSkinFromPath(tk, name, thumb) {
+  const filePath = ticket.consume('skin', tk)
+  if (!filePath) return { ok: false, error: '这次选择已失效，请重新选图片' }
   const ext = String(path.extname(filePath) || '').replace(/^\./, '').toLowerCase()
   if (OK_EXT.indexOf(ext) < 0) return { ok: false, error: '只支持 ' + OK_EXT.join(' / ') + ' 格式' }
   return addItem(name || path.basename(filePath), ext,
@@ -342,11 +350,12 @@ function pickImageFile() {
     return { ok: false, error: '读取文件失败：' + errMsg(err) }
   }
   const mime = MIME[picked.ext] || 'image/png'
+  // dataUrl 给裁剪框预览，ticket 给「不裁剪直接导入」时回传 —— 两者都不含真实路径
   return {
     ok: true,
     name: path.basename(picked.filePath),
     ext: picked.ext,
-    filePath: picked.filePath,
+    ticket: picked.ticket,
     dataUrl: 'data:' + mime + ';base64,' + buf.toString('base64'),
   }
 }

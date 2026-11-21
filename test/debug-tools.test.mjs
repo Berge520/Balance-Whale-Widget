@@ -10,10 +10,13 @@ import fs from 'node:fs'
 const read = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
 const store = read('public/preload/lib/store.js')
 const settings = read('public/preload/lib/settings.js')
+const windowDomain = read('public/preload/lib/settings/window.js')
 const debug = read('public/preload/lib/debug-tools.js')
 const ipc = read('public/preload/lib/ipc.js')
 const media = read('public/preload/lib/media.js')
 const app = read('src/App.vue')
+// P2 第三十四批：applyConfig 整段沉到 composables/useConfigApply.ts，回填断言改读该文件
+const applySrc = read('src/composables/useConfigApply.ts')
 const dev = read('src/views/DevView.vue')
 const display = read('src/constants/display.ts')
 
@@ -26,8 +29,9 @@ test('配置四处同步：default / read / write / patch 都有 debugTools，�
 })
 
 test('设置页默认配置也带 debugTools: false', () => {
-  assert.match(app, /notifyMailOn: false,[\s\S]{0,20}debugTools: false/)
-  assert.match(app, /cfg\.debugTools = c\.debugTools === true/)
+  // P2 第四十一批：cfg 出厂默认值整段沉到 constants/config-defaults.ts
+  assert.match(read('src/constants/config-defaults.ts'), /notifyMailOn: false,[\s\S]{0,20}debugTools: false/)
+  assert.match(applySrc, /cfg\.debugTools = c\.debugTools === true/)
 })
 
 test('调试入口在服务层二次校验开关（UI 关了也调不动）', () => {
@@ -86,7 +90,9 @@ test('调试入口不是卡片：不进 SEARCH_INDEX（否则会出现在管理�
   // 极简模式（liteMode）再叠一层：调试入口与余额无关，开极简就不挂载
   assert.match(app, /v-if="!liteOn && devMode && !searchActive && activeTab === 'dev'"/)
   assert.match(app, /const devMode = computed\(\(\) => \{[\s\S]{0,120}services\.isDev\?\.\(\)/)
-  assert.match(settings, /isDev\(\) \{[\s\S]{0,120}utools\.isDev\(\)/)
+  // isDev 实现已沉到 settings/window.js（P1 宿主切面），断言改读域模块；装配层只许转发
+  assert.match(windowDomain, /isDev\(\) \{ try \{ return !!utools\.isDev\(\) \} catch \(err\) \{ return false \} \}/)
+  assert.match(settings, /^ {2}isDev: \(\.\.\.a\) => windowDomain\.isDev\(\.\.\.a\),$/m)
   assert.doesNotMatch(app, /activeTab === 'dev'" class="card"/)
 })
 

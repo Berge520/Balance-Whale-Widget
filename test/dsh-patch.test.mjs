@@ -17,10 +17,9 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
-const require = createRequire(import.meta.url)
-const P = require('../public/preload/lib/dsh-patch.js')
+const P = loadLib('dsh-patch')
 
 // 本机实测的 patch 形态（D23：真实文件里的写法，不是理想化的最小样例）
 const REAL_PATCH = [

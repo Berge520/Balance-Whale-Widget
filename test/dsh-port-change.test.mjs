@@ -15,7 +15,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import os from 'node:os'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
 // ── utools 桩 ──
 // configure() 的入参是**完整配置对象**（调用方一律走 syncConfig → readConfig()），
@@ -32,8 +32,7 @@ globalThis.utools = {
   },
 }
 
-const require = createRequire(import.meta.url)
-const dsh = require('../public/preload/lib/dsh.js')
+const dsh = loadLib('dsh')
 const { configure, snapshot, readConfig, __state: st, __probe: probe } = dsh
 
 // 端口变更一律经 readConfig() 归一化后再 configure()，与 syncConfig() 同路径

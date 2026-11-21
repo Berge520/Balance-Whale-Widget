@@ -17,7 +17,7 @@ const UPDATE_FETCH_TIMEOUT_MS = 15000
 const UPDATE_CHECK_URL = 'https://ghfast.top/https://raw.githubusercontent.com/Berge520/Balance-Whale-Widget/refs/heads/main/package.json'
 // 当前插件版本。uTools 未提供读取插件自身版本的 API，此处由 scripts/sync-version.mjs
 // 在构建前从 package.json 的 version 自动写入，无需手动维护
-const PLUGIN_VERSION = '1.16.0'
+const PLUGIN_VERSION = '1.17.1'
 const UPDATE_TTL_MS = 12 * 3600 * 1000
 
 const MIN_SCALE = 0.6
@@ -375,7 +375,6 @@ const K = {
   config: 'whale:config',   // dbStorage：挂件配置
   ledger: 'whale:ledger',   // dbStorage：本地账本
   win: 'whale:window',      // dbStorage：窗口锚点
-  update: 'whale:update',   // dbStorage：上次检查更新结果缓存
   timer: 'whale:timer',     // dbStorage：计时状态（重建挂件后恢复）
   // dbStorage：上一次「邮件发送失败」系统提示的时间戳（epoch ms）。只用于 24h 节流，
   // 发送成功即删；纯运行时状态，不进备份
@@ -388,29 +387,24 @@ const K = {
   // （sessions 是唯一事实源，days 只是它的派生视图：r = 合格轮，m = 专注分钟；
   //   k = down/up/at，b = 休息，a = 放弃；90 天窗口，进备份）
   focus: 'whale:focus',
-  dshVersions: 'whale:dshVersions', // dbStorage：dsh 可用版本列表缓存（查询结果，重载后仍可选用）
-  // dbStorage：dsh 版本「查过没有」的标记。与 dshVersions 分开存：列表可能为空（上游下架），
-  // 但「查过」这件事决定界面是否还要自动重查、按钮是否还挂着
-  dshVersionsQueried: 'whale:dshVersionsQueried',
   // dbStorage：设置页「进入开发者 Tab 自动刷新可用版本」勾选的 true 标记（只在设置页侧读写）。
-  // 默认不勾 —— 查询要联网，自动联网行为须用户显式授权
+  // 默认不勾 —— 查询要联网，自动联网行为须用户显式授权。
+  // 注意它不是派生缓存，而是用户偏好，所以**留在**同步库（v1.17.0 缓存迁移时唯一留下的 dsh 键）
   dshAutoRefreshVersions: 'whale:dshAutoRefreshVersions',
-  // dbStorage：dsh release 说明正文的持久缓存 { version, at, items: { <版本号>: <markdown> } }。
-  // 只存「上游正文」这一层，不存聚合结果 —— 聚合随所选区间变，落库反而会出现「版本号是新的、说明还是旧的」。
-  // 正文本身是不可变的（某个 tag 的 release notes 写完就不再改），所以跨会话复用恒安全，
-  // 目的就是免掉每次展开都重下 380KB 全量、把 2~3s 的网络等待缩成 0（详见 dsh-notes.js 的 load）
-  dshNotes: 'whale:dshNotes',
   sounds: 'whale:sounds',   // dbStorage：自定义音效元信息，六槽位 press/release/low/budget/peak/pass 各 {name,ext,at}|null
   skins: 'whale:skins',     // dbStorage：自定义挂件形象画廊 { items: [{ id, name, ext, at }], current: id }
   bubbles: 'whale:bubbles', // dbStorage：自定义气泡图片（点鲸鱼时随机显示一张）[{ id, name, ext, at }]
   media: 'whale:media',     // dbStorage：背景/片头媒体库 { items: [{ id, name, ext, type, size, at }] }
-  models: 'whale:models',   // dbStorage：多厂商模型的运行时状态（余额/今日已用/额度，不进备份）
-  codex: 'whale:codex',     // dbStorage：Codex 会话统计缓存（各文件 size/mtime + 聚合，不含凭据）
-  dshUsage: 'whale:dshUsage', // dbStorage：dsh 用量统计缓存（会话缓存的 size/mtime + 解析结果，不含凭据）
-  dshDiagnose: 'whale:dshDiagnose', // dbStorage：dsh 只读诊断结果缓存（60s TTL，纯派生数据，不进备份）
-  dshDump: 'whale:dshDump',     // dbStorage：dsh 配置转储（五层分层 + 树 diff）缓存（60s TTL，纯派生数据，不进备份）
-  dshMarket: 'whale:dshMarket', // dbStorage：插件市场目录的**离线兜底**副本（官方/镜像都挂时仍能看上次的目录）
-  taskbar: 'whale:taskbar',   // dbStorage：任务栏方向/厚度探测结果（纯派生数据，不进备份；用于免去冷启动同步起 reg.exe）
+  // ⚠️ v1.17.0 起下面这些**派生缓存键已废弃**，实际数据落在本地磁盘缓存目录（见 disk-cache.js）。
+  // 保留键名只为「启动时一次性清理旧数据」：老版本用户升级后，同步库里还留着这些不值钱的缓存。
+  // 新增派生缓存不要再往 K 里加键，直接用 diskCache.readCache/writeCache。
+  models: 'whale:models',   // 已迁 disk-cache 'models'：多厂商模型的运行时状态（余额/今日已用/额度）
+  codex: 'whale:codex',     // 已迁 disk-cache 'codex'：Codex 会话统计缓存（size/mtime + 聚合）
+  dshUsage: 'whale:dshUsage', // 已迁 disk-cache 'dsh-usage'：dsh 用量统计缓存
+  dshDiagnose: 'whale:dshDiagnose', // 已迁 disk-cache 'dsh-diagnose'：dsh 只读诊断结果缓存（60s TTL）
+  dshDump: 'whale:dshDump',     // 已迁 disk-cache 'dsh-dump'：dsh 配置转储缓存（60s TTL）
+  dshMarket: 'whale:dshMarket', // 已迁 disk-cache 'dsh-market'：插件市场目录的离线兜底副本
+  taskbar: 'whale:taskbar',   // 已迁 disk-cache 'taskbar'：任务栏方向/厚度探测结果
   // dbStorage：联网更新的节假日表覆盖层 { fetchedAt, dates:[YYYY-MM-DD], years:[...], sources:{年:源序号} }。
   // 只存「放假日子」（holidays），不含调休补班；与内置 CN_HOLIDAYS 取并集参与峰谷判定
   cnHolidays: 'whale:cnHolidays',

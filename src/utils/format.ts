@@ -52,6 +52,22 @@ export async function fetchAsDataUrl(url: string): Promise<string> {
   }
 }
 
+// token 数按万/亿缩写，避免长串数字撑破布局。
+// 从 App.vue 搬来：dsh 用量卡下沉成 views/DshUsageCard.vue 后它只剩这一张卡在用，
+// 就近放到共用纯函数里，模型列表 / 图表几处一起从这里取（单一来源）
+export function fmtTokens(n?: number): string {
+  const v = Number(n) || 0
+  if (v >= 1e8) return (v / 1e8).toFixed(2) + ' 亿'
+  if (v >= 1e4) return (v / 1e4).toFixed(1) + ' 万'
+  return String(v)
+}
+
+// 'YYYY-MM-DD' → 'M-D'（图表横轴，省宽度）
+export function codexDayLabel(date: string): string {
+  const p = String(date || '').split('-')
+  return p.length === 3 ? Number(p[1]) + '-' + Number(p[2]) : date
+}
+
 // 柱高百分比：最大值为满格（100%），最小留 min% 让「有量但极少」也看得见。
 // 最大值就地算：各卡传进来的 days 已按档位切好（最多 31 个元素），不值得为它单开 computed，
 // 且共用组件（UsageChart.vue）拿不到各卡的 computed，只能靠这个函数（见 hasBars）。

@@ -13,11 +13,12 @@
  *   1. defaultConfig / readConfig（空存储）/ writeConfig 落盘 / patchConfig 回读，四处键集完全一致
  *   2. patchConfig 的逐键分支表覆盖全部配置键 —— 用 fixtures 表强制「加键必须同时加 fixture」
  *   3. patchConfig 只打补丁的键，未传的键保持现值（不是被打回默认）
+ *   4. 配置 schema 版本（cfgVersion）：只写盘不回读、老数据补版本号不改值、已最新不重写
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import os from 'node:os'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
 // ── utools 桩：store.js 全程用属性访问 utools.dbStorage，挂全局即可（不需要重载模块）──
 const store = new Map()
@@ -30,9 +31,8 @@ globalThis.utools = {
   },
 }
 
-const require = createRequire(import.meta.url)
-const S = require('../public/preload/lib/store.js')
-const { K } = require('../public/preload/lib/constants.js')
+const S = loadLib('store')
+const { K } = loadLib('constants')
 
 const { defaultConfig, readConfig, writeConfig, patchConfig } = S
 
@@ -48,18 +48,66 @@ test('四处键集一致：defaultConfig / readConfig(空存储) / writeConfig(�
   // 空存储：readConfig 必须给出与 defaultConfig 完全相同的键集（键不能少，也不能凭空多）
   assert.deepEqual(keysOf(readConfig()), dftKeys, 'readConfig(空存储) 与 defaultConfig 键集不一致')
 
-  // 落盘：writeConfig 会把 updatedAt 一并写进去，这时存储里的键 = 配置键 + updatedAt
+  // 落盘：writeConfig 会把 cfgVersion + updatedAt 一并写进去，这时存储里的键 = 配置键 + 这两个元数据
   clearCfg()
   assert.equal(writeConfig(S.patchConfig({})), true)
   const persisted = store.get(K.config)
   assert.deepEqual(
     keysOf(persisted),
-    [...dftKeys, 'updatedAt'].sort(),
+    [...dftKeys, 'cfgVersion', 'updatedAt'].sort(),
     'writeConfig 落盘的键集与 defaultConfig 不一致（漏写或多写）',
   )
 
-  // 回读：readConfig 会把 updatedAt 去掉，键集回到与 defaultConfig 一致
+  // 回读：readConfig 会把 cfgVersion / updatedAt 去掉，键集回到与 defaultConfig 一致
   assert.deepEqual(keysOf(readConfig()), dftKeys, 'readConfig(有存储) 与 defaultConfig 键集不一致')
+})
+
+// ── 配置 schema 版本（docs/spec/13-evolution.md §13.5 · P4）──
+test('cfgVersion：只写盘不读回，版本元数据不进用户设置', () => {
+  clearCfg()
+  patchConfig({ scale: 1.3 })
+  assert.equal(store.get(K.config).cfgVersion, S.CFG_VERSION, '落盘必须带当前 schema 版本')
+  assert.equal(readConfig().cfgVersion, undefined, 'cfgVersion 是存储元数据，不该进 readConfig 返回值')
+  assert.equal('cfgVersion' in readConfig(), false)
+})
+
+test('cfgVersion：老数据（无版本号）读一次即补写版本，且不改动任何用户值', () => {
+  clearCfg()
+  // 模拟升级上来的老盘：没有 cfgVersion 键，值都是当前语义
+  store.set(K.config, { scale: 1.55, soundOn: false, skin: 'DSniang5' })
+  // 先断言「读之前盘上没有版本号」，再读：readConfig 一被调用就会补写版本号
+  assert.equal(S.storedCfgVersion(), 0, '无版本号应视为初版之前（0）')
+  const before = readConfig()
+  const after = readConfig()
+  assert.equal(store.get(K.config).cfgVersion, S.CFG_VERSION, '读一次后必须把版本号补上并落盘')
+  // 迁移只补版本号，用户值一个都不许变。注意不能拿「首次读」与「再读」比：bubbleOn 的升降级
+  // 归一要看盘上的 bubble.on，首次读时盘上还是老形态，写回后才是稳定态 —— 故取第二、三次读比
+  assert.deepEqual(readConfig(), after, '补版本号不该改动任何配置值')
+  assert.equal(after.scale, before.scale)
+  assert.equal(after.soundOn, false, '老值必须原样保留')
+  assert.equal(after.skin, 'DSniang5')
+})
+
+test('cfgVersion：已是当前版本的配置不再重写（避免每次读都触发一次写盘）', () => {
+  clearCfg()
+  patchConfig({ scale: 1.3 })
+  const stamp = store.get(K.config).updatedAt
+  readConfig()
+  assert.equal(store.get(K.config).updatedAt, stamp, '版本已是最新时 readConfig 不该触发写盘')
+})
+
+test('cfgVersion：非法版本号按 0 处理，空存储不写盘', () => {
+  clearCfg()
+  for (const bad of ['abc', -1, null, {}, NaN]) {
+    store.set(K.config, { scale: 1.3, cfgVersion: bad })
+    assert.equal(S.storedCfgVersion(), 0, `非法版本号应视为 0：${String(bad)}`)
+    readConfig()
+    assert.equal(store.get(K.config).cfgVersion, S.CFG_VERSION, '非法版本号也要被迁到当前版本')
+  }
+  // 空存储：readConfig 走默认值分支，不落盘（首次保存由 patchConfig / 设置页触发）
+  clearCfg()
+  readConfig()
+  assert.equal(store.has(K.config), false, '空存储读配置不该凭空写盘')
 })
 
 // ── patchConfig 逐键覆盖：每个配置键都必须有一份「能让它变」的夹具 ──
@@ -255,7 +303,7 @@ test('patchConfig 非法值不写入（保持现值），不抛错', () => {
 
 test('scale 归一到整数档：越界夹取 + 非整档吸附到最近档（1.3 这类旧值不再落盘）', () => {
   clearCfg()
-  const { MIN_SCALE, MAX_SCALE, SCALE_STEPS } = require('../public/preload/lib/constants.js')
+  const { MIN_SCALE, MAX_SCALE, SCALE_STEPS } = loadLib('constants')
   const step = (MAX_SCALE - MIN_SCALE) / (SCALE_STEPS - 1)
   // 档位 k 的倍率 = MIN_SCALE + (k-1)*step，第 6 档才是「1.3」这位数的家
   assert.equal(S.normScale(3, 1), MAX_SCALE, '越上界夹到 MAX_SCALE')

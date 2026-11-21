@@ -19,7 +19,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
 // ── utools 桩 ──
 // store.js 各读函数都有 try/catch 兜底，且写函数都是「先 try 再返回布尔」，
@@ -44,9 +44,8 @@ globalThis.utools = {
   dbCryptoStorage: mem(vault),
 }
 
-const require = createRequire(import.meta.url)
-const backup = require('../public/preload/lib/backup.js')
-const bubbles = require('../public/preload/lib/bubbles.js')
+const backup = loadLib('backup')
+const bubbles = loadLib('bubbles')
 
 const { _encryptSecrets, _decryptSecrets, applyBackup, pickBackup, clearPending } = backup
 

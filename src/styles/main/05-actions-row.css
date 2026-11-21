@@ -1,0 +1,14 @@
+/* ===== 按钮行：全页统一（单一来源）=====
+   各 .vue 里散落着 .btn-row 的逐字副本（App.vue / AccelView / FirstRunGuide /
+   SkinCropper / SoundTrimmer），其中 FirstRunGuide 一份 margin-top 还不同（18px），
+   统一收进全局这一个定义。横向排 + 换行 + 每枚按钮均分宽度。 */
+.btn-row {
+  display: flex;
+  gap: 10px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+
+.btn-row > button {
+  flex: 1;
+}

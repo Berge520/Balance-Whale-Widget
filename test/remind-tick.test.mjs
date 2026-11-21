@@ -6,10 +6,9 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
-const require = createRequire(import.meta.url)
-const { REMIND_TICK_DEBOUNCE_MS, createRemindTicker } = require('../public/preload/lib/remind-tick.js')
+const { REMIND_TICK_DEBOUNCE_MS, createRemindTicker } = loadLib('remind-tick')
 
 function makeDeps() {
   const calls = { due: [], log: [], err: [] }

@@ -1,0 +1,104 @@
+.guide2 {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border-left: 2px solid var(--accent);
+  background: var(--card-bg);
+  font-size: 12px;
+  line-height: 1.6;
+}
+/* 分组折叠（使用说明 / 故障排查）：组间留白并用分隔线隔开 */
+
+/* SMTP 已配置时的一行摘要：替代整块表单，让「提醒与通知」卡回到「只有开关」的清爽态。
+   与 .link-btn 的 inline 变体配合 —— 摘要里嵌一个「重新配置」链接 */
+.link-btn.inline {
+  margin-top: 0;
+  font-size: 12px;
+}
+.guide-steps {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  color: var(--fg);
+}
+.guide-steps li {
+  margin-bottom: 4px;
+}
+.guide-steps li:last-child {
+  margin-bottom: 0;
+}
+.guide-note {
+  margin: 8px 0 0;
+  color: var(--fg-dim);
+}
+/* 保存位置 / 安全性 / 可靠性：与「注意」同色，但行距更紧凑 */
+.guide-meta {
+  margin: 6px 0 0;
+  color: var(--fg-dim);
+}
+/* 需要用户动手的提示（如「dsh 正在运行」）：只用颜色提级，不换图标不换字号 ——
+   这类提示是「建议」不是「错误」，做成红色警告框会与真失败（.msg.err）混淆 */
+.hint-warn {
+  color: var(--warn);
+}
+
+/* 测试连接结果 */
+.test-list {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.test-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.test-item.ok {
+  background: rgba(47, 162, 76, 0.1);
+  border-color: rgba(47, 162, 76, 0.32);
+}
+.test-item.err {
+  background: rgba(224, 67, 63, 0.1);
+  border-color: rgba(224, 67, 63, 0.32);
+}
+.test-icon {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  color: #fff;
+}
+.test-item.ok .test-icon {
+  background: var(--ok);
+}
+.test-item.err .test-icon {
+  background: var(--err);
+}
+.test-body {
+  flex: 1;
+  min-width: 0;
+}
+.test-label {
+  font-weight: 600;
+}
+.test-msg {
+  color: var(--fg-dim);
+  word-break: break-word;
+}
+.test-time {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--fg-faint);
+  text-align: right;
+}

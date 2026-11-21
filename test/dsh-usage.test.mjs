@@ -15,17 +15,20 @@
  * 时间相关：dayKeyFromTs 按本地时区归日，且 summary 有 5s memo。固定时间戳会跟机器时钟错位，
  * 所以全部用 Date.now() 相对值 + 「往前拨时钟」突破 memo（与 codex.test.mjs 同范式）。
  */
-import test from 'node:test'
+import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
-// ── utools 桩：dbStorage（缓存 whale:dshUsage）+ getPath（log.js 取临时目录）──
+// ── utools 桩：dbStorage（本模块已不再用它存缓存）+ getPath ──
+// 会话缓存自 v1.17.0 起落本地磁盘（<userData>/cache/dsh-usage.json），不再进 dbStorage；
+// getPath 指到本文件独占的临时目录，避免读写开发机真实的 %TEMP%\cache
 const store = new Map()
+const USER_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-usage-user-'))
 globalThis.utools = {
-  getPath: () => os.tmpdir(),
+  getPath: () => USER_DATA,
   dbStorage: {
     getItem: (k) => (store.has(k) ? store.get(k) : null),
     setItem: (k, v) => store.set(k, v),
@@ -33,9 +36,8 @@ globalThis.utools = {
   },
 }
 
-const require = createRequire(import.meta.url)
-const usage = require('../public/preload/lib/dsh-usage.js')
-const { K } = require('../public/preload/lib/constants.js')
+const usage = loadLib('dsh-usage')
+const diskCache = loadLib('disk-cache')
 
 // ── 夹具 ──
 let tmpRoot = ''
@@ -121,8 +123,10 @@ function nextRound() {
 test.afterEach(() => {
   Date.now = realNow
   delete process.env.DSH_HOME
+  diskCache.removeCache('dsh-usage') // 缓存已落磁盘，不跟着 store.clear() 一起没
   cleanup()
 })
+after(() => { try { fs.rmSync(USER_DATA, { recursive: true, force: true }) } catch (_) {} })
 
 // ── 数据目录定位 ──
 test('dshHome 认 $DSH_HOME；未设时回落到家目录下 .dsh（可能不存在则返回空串）', () => {
@@ -319,7 +323,7 @@ test('缓存指纹只绑 size/mtime：两者都相同就复用缓存 agg（不�
   // 塞一条「size/mtime 与真实文件一致、但 token 数不同」的缓存条目：实现只比 size/mtime，
   // 所以会把这个 agg 当缓存复用 —— 这是当前设计的既定行为（非内容哈希），此处钉住它。
   // 真实 dsh 写会话缓存是新文件/整体重写，size 或 mtime 必然变化，故不构成漏检。
-  store.set(K.dshUsage, {
+  diskCache.writeCache('dsh-usage', {
     version: 1,
     files: { [file]: { size: st.size, mtimeMs: st.mtimeMs, agg: { tokens: 9999, inTok: 9999, cached: 0, outTok: 0, reason: 0, turns: 0, cost: 0, at: 0, day: '2000-01-01', model: 'stale', provider: '' } } },
     builtAt: Date.now(),
@@ -381,13 +385,13 @@ test('5 秒内重复调用走 memo，不重扫文件（changed 不累加）', ()
   assert.equal(r2, r1) // 同一引用
 })
 
-test('clearDshUsageCache 清掉 memo 与 dbStorage 缓存，下一轮必重解析', () => {
+test('clearDshUsageCache 清掉 memo 与磁盘缓存，下一轮必重解析', () => {
   freshStart()
   writeSession(process.env.DSH_HOME, 's1.json', { at: Date.now(), lastUsedModel: 'm', uncachedInputTokens: 3 })
   usage.dshUsageSummary()
-  assert.ok(store.has(K.dshUsage))
+  assert.ok(diskCache.readCache('dsh-usage'))
   usage.clearDshUsageCache()
-  assert.equal(store.has(K.dshUsage), false)
+  assert.equal(diskCache.readCache('dsh-usage'), null)
   const r = usage.dshUsageSummary() // 不拨时钟，memo 已清
   assert.equal(r.changed, 1)
   assert.equal(r.totalTokens, 3)

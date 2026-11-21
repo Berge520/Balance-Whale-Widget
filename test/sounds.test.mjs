@@ -18,7 +18,7 @@ import assert from 'node:assert/strict'
 import os from 'node:os'
 import path from 'node:path'
 import fs from 'node:fs'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
 // ── utools 桩：内存 dbStorage + userData 指向本次测试的临时目录 ──
 const store = new Map()
@@ -34,9 +34,8 @@ globalThis.utools = {
   },
 }
 
-const require = createRequire(import.meta.url)
-const sounds = require('../public/preload/lib/sounds.js')
-const constants = require('../public/preload/lib/constants.js')
+const sounds = loadLib('sounds')
+const constants = loadLib('constants')
 const K = constants.K
 
 const {

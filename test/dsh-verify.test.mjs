@@ -3,10 +3,9 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
-const require = createRequire(import.meta.url)
-const dsh = require('../public/preload/lib/dsh.js')
+const dsh = loadLib('dsh')
 const { verifyInstalledPkg, snapshotManifests, restoreManifests } = dsh
 
 // 每个用例一个独立的临时包目录，用完即删

@@ -204,10 +204,11 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import {
-  CORE_CARDS, CARD_DEPENDENCIES, CARD_FOLDS, FOLD_DEFAULTS, MERGED_CARD_ROOT,
-  cardRootKey, isCardHidden, pinnedInTab, sortByOrder, sortCardsByOrder,
+  sortByOrder, sortCardsByOrder,
 } from '../constants/display'
-import type { TabKey } from '../constants/display'
+import { useDisplayRules } from '../composables/useDisplayRules'
+import { useDisplayDragSort } from '../composables/useDisplayDragSort'
+import { useDisplayFoldDefaults } from '../composables/useDisplayFoldDefaults'
 
 type TabItem = { key: string; label: string; desc: string; devOnly?: boolean }
 type DisplayAction = {
@@ -252,6 +253,21 @@ const emit = defineEmits<{
   update: [action: DisplayAction]
 }>()
 
+// —— 显隐 / 置顶 / 计数规则 ——
+// 整段已沉到 composables/useDisplayRules.ts（DisplayManager 有行数棘轮）；
+// 勾选动作只把动作上抛给父级，规则本身是纯读。
+const {
+  isCoreCard, cardHiddenBy, cardSelfHidden, tabOff, tabHasCoreCard, tabLocked, getCardWarning,
+  sortPinnedFirst, isPinnedCard, pinRank, isPinnedRoot,
+  totalCards, hiddenTabCount, hiddenCount, pinnedCount, pinnedHiddenCount,
+  hiddenInTab, canShowAllInTab, showAllInTab, onTabToggle, onCardToggle,
+} = useDisplayRules({
+  getCfg: () => props.cfg,
+  getTabs: () => props.tabs,
+  getSearchIndex: () => props.searchIndex,
+  onUpdate: (a) => emit('update', a),
+})
+
 const keyword = ref('')
 const searchEl = ref<HTMLInputElement | null>(null)
 // 恢复默认的页面内二次确认（不用原生 confirm）
@@ -262,31 +278,7 @@ const kw = computed(() => keyword.value.trim().toLowerCase())
 // 排序口径与 App.vue#visibleTabs 共用 sortByOrder（隐藏的分组也保留位置）
 const orderedTabs = computed(() => sortByOrder(props.tabs, props.cfg.tabOrder, (t) => t.key))
 
-// 置顶次序表：按分组把「当前可见的置顶卡」排成 1..N（与 App.vue#syncPinned 共用 pinnedInTab）。
-// 卡片列表也按它把置顶卡提到组首 —— 否则徽章写「第 2 位」、卡片却排在列表中间，看着自相矛盾
-const pinRankMap = computed(() => {
-  const map = new Map<string, number>()
-  for (const tab of props.tabs) {
-    const list = pinnedInTab(props.cfg.pinnedCards, tab.key as TabKey, props.cfg.hiddenTabs, props.cfg.hiddenCards)
-    for (let i = 0; i < list.length; i++) map.set(list[i], i + 1)
-  }
-  return map
-})
-
-// 置顶卡按名次提前，其余保持模板顺序（稳定排序：同名次的相对顺序不变）
-function sortPinnedFirst<T extends { key: string }>(list: T[]): T[] {
-  const rank = pinRankMap.value
-  return list.slice().sort((a, b) => {
-    // 名次表按卡根归一：合并卡的次要行（timer）也要跟主卡（focus）一起提到组首
-    const ra = rank.get(cardRootKey(a.key)) || 0
-    const rb = rank.get(cardRootKey(b.key)) || 0
-    if (ra && rb) return ra - rb
-    if (ra) return -1
-    if (rb) return 1
-    return 0
-  })
-}
-
+// 置顶次序表与置顶优先排序已沉到 composables/useDisplayRules.ts（sortPinnedFirst）。
 function tabHit(tab: TabItem): boolean {
   if (!kw.value) return true
   // 命中判定全部收在 cardsOf：分组名命中 → 整组列出；否则只列卡片名 / 同义词命中的。
@@ -314,77 +306,8 @@ function cardsOf(tabKey: string) {
   return sortPinnedFirst(ordered.filter((c) => `${c.label} ${c.keys}`.toLowerCase().includes(kw.value)))
 }
 
-function isCoreCard(key: string): boolean {
-  return CORE_CARDS.includes(key)
-}
-
-// 卡片当前是否不可见（自身被藏 或 所属分组被藏），判定收在 display.ts
-function cardHiddenBy(key: string): boolean {
-  return isCardHidden(props.cfg.hiddenTabs, props.cfg.hiddenCards, key)
-}
-// 仅「卡片自己」被藏（分组是显示的）—— 这种才需要给「撤销」按钮与警告文案
-function cardSelfHidden(key: string): boolean {
-  if (isCoreCard(key)) return false
-  return !!props.cfg.hiddenCards?.includes(key) && !tabOff(props.searchIndex[key]?.tab || '')
-}
-
-function tabOff(tabKey: string): boolean {
-  return !!props.cfg.hiddenTabs?.includes(tabKey)
-}
-
-// Tab 里是否含有核心卡片：有则整个 Tab 不可隐藏（否则核心卡片会被连带藏掉）
-function tabHasCoreCard(tabKey: string): boolean {
-  return Object.keys(props.searchIndex).some((k) => CORE_CARDS.includes(k) && props.searchIndex[k].tab === tabKey)
-}
-
-function tabLocked(tab: TabItem): boolean {
-  if (tabHasCoreCard(tab.key)) return true
-  return !!tab.devOnly && !props.cfg.dshNodeDir
-}
-
-function getCardWarning(key: string): string {
-  return CARD_DEPENDENCIES[key]?.warning || ''
-}
-
-// —— 置顶 ——
-// 置顶不限核心卡：核心卡只是「不可隐藏」，把凭据卡顶上最前反而更顺手
-function isPinnedCard(key: string): boolean {
-  // 按卡根判：合并卡在配置里可能存的是 focus 也可能历史存成 timer，勾选态必须一致
-  return isPinnedRoot(cardRootKey(key))
-}
-// 该卡在**本组**置顶里的次序（1 起算）：多张置顶时按点击先后排，标出来用户才知道排第几。
-// 与 App.vue#syncPinned 共用 pinnedInTab（次序表见上方 pinRankMap）：隐藏的置顶卡不参与排名
-// （否则弹窗说「第 2 位」，实际排在第一位）。返回 0 = 当前不参与排名（自己被藏 / 整组被藏）。
-function pinRank(key: string): number {
-  return pinRankMap.value.get(cardRootKey(key)) || 0
-}
-
-// —— 计数 ——
-const totalCards = computed(() => Object.keys(props.searchIndex).length)
-const hiddenTabCount = computed(() => (props.cfg.hiddenTabs || []).length)
-const hiddenCount = computed(() =>
-  Object.keys(props.searchIndex).filter((k) => cardHiddenBy(k)).length,
-)
-// 置顶只统计索引里还存在的卡片（卸载掉的旧卡 id 留在配置里也不该出现在计数里）。
-// 按卡根去重：合并卡的 focus / timer 是同一张卡，历史配置里存了两个也只算一张
-const pinnedKeys = computed(() => {
-  const seen = new Set<string>()
-  const out: string[] = []
-  for (const k of props.cfg.pinnedCards || []) {
-    if (!props.searchIndex[k]) continue
-    const root = cardRootKey(k)
-    if (seen.has(root)) continue
-    seen.add(root)
-    out.push(root)
-  }
-  return out
-})
-const pinnedCount = computed(() => pinnedKeys.value.length)
-// 置顶但当前看不见（自己被藏 / 所在分组被藏）：要明说，否则用户会以为置顶失效了
-const pinnedHiddenCount = computed(() =>
-  pinnedKeys.value.filter((root) => Object.keys(props.searchIndex).some((x) => cardRootKey(x) === root && cardHiddenBy(x))).length,
-)
-
+// 显隐规则 / 锁定判定 / 置顶名次 / 计数已沉到 composables/useDisplayRules.ts（构造点见上）。
+// 置顶判定与汇总计数已随规则域搬走（isPinnedCard / pinRank / pinnedCount 等由解构接回）。
 // —— 排序按钮可用性：按「可见分组」判定首尾（隐藏组看不到，不能因为它挡着而让 ↑ 变灰） ——
 const visibleTabKeys = computed(() => orderedTabs.value.filter((t) => !tabOff(t.key)).map((t) => t.key))
 function isFirstVisible(key: string): boolean {
@@ -394,168 +317,28 @@ function isLastVisible(key: string): boolean {
   return visibleTabKeys.value[visibleTabKeys.value.length - 1] === key
 }
 
-// 本组有多少张卡被**单独**藏掉（不含整组隐藏：整组隐藏已由「整组已隐藏」提示，再报数会重复）
-function hiddenInTab(tabKey: string): number {
-  if (tabOff(tabKey)) return 0
-  return Object.keys(props.searchIndex).filter(
-    (k) => props.searchIndex[k].tab === tabKey && !isCoreCard(k) && props.cfg.hiddenCards?.includes(k),
-  ).length
-}
-
-// 本组是否存在「被单独隐藏」的卡片（有才显示「全显示」按钮）
-function canShowAllInTab(tab: TabItem): boolean {
-  return hiddenInTab(tab.key) > 0
-}
-// 一次放出整组：直接算出「去掉本组后的完整隐藏清单」整份上抛（父级用 setHiddenCards 落地）。
-// 不逐张 emit —— 逐个 emit 会各写一次盘，且中间态会让界面闪一下
-function showAllInTab(tab: TabItem) {
-  const rest = (props.cfg.hiddenCards || []).filter((k) => props.searchIndex[k]?.tab !== tab.key)
-  emit('update', { type: 'cards', list: rest })
-}
-
-function onTabToggle(tabKey: string, checked: boolean) {
-  emit('update', { type: 'tab', key: tabKey, hidden: !checked })
-}
-
-function onCardToggle(cardKey: string, checked: boolean) {
-  emit('update', { type: 'card', key: cardKey, hidden: !checked })
-}
-
+// 本组隐藏计数 / 全显示 / 勾选动作已随规则域搬走（hiddenInTab / canShowAllInTab / showAllInTab / onTabToggle / onCardToggle）。
 // —— 拖拽调序 ——
-// 只改顺序、不搬 DOM（主界面的排序同样只写 CSS order）：搬 DOM 会让 v-if / 事件绑定失效
-const dragKey = ref('')
-const dragTab = ref('')
-const dragOverKey = ref('')
-
-// 搜索态不给拖：只显示命中项时，「插到谁前面」的结果在完整列表里并不直观
-// 合并卡的次要行（timer）也不给拖：它和主卡（focus）是同一个卡根，拖它等于拖主卡，容易误解
-function canDrag(key: string): boolean {
-  return !kw.value && !MERGED_CARD_ROOT[key]
-}
-function dragTitle(key: string): string {
-  if (kw.value) return '搜索状态下不能调序，清空搜索后再拖'
-  if (MERGED_CARD_ROOT[key]) return '这张卡跟着它的主卡走，请拖上面那张'
-  return '按住拖动，调整本组内顺序'
-}
-function onDragStart(e: DragEvent, tabKey: string, key: string) {
-  if (!canDrag(key)) { e.preventDefault(); return }
-  dragKey.value = key
-  dragTab.value = tabKey
-  if (e.dataTransfer) {
-    e.dataTransfer.effectAllowed = 'move'
-    // Firefox 不 setData 就不认这次拖拽
-    e.dataTransfer.setData('text/plain', key)
-  }
-}
-// 是否置顶：按卡根判断。合并卡可能存的是 focus 也可能是 timer（老配置），两者是同一张卡
-function isPinnedRoot(root: string): boolean {
-  return (props.cfg.pinnedCards || []).some((k) => cardRootKey(k) === root)
-}
-function onDragOver(e: DragEvent, tabKey: string, key: string) {
-  if (!dragKey.value || dragTab.value !== tabKey) return
-  // 落点按卡根算：合并卡的次要行（计时）与主卡是同一张卡，拖到它身上等于拖到主卡
-  const to = cardRootKey(key)
-  if (dragKey.value === to) return
-  // 置顶区与普通区不互通：跨区拖既不置顶也不改顺序，干脆不给落点高亮
-  if (isPinnedRoot(dragKey.value) !== isPinnedRoot(to)) return
-  e.preventDefault()
-  if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
-  dragOverKey.value = to
-}
-function onDragLeave(_e: DragEvent, key: string) {
-  if (dragOverKey.value === cardRootKey(key)) dragOverKey.value = ''
-}
-function onDragEnd() {
-  dragKey.value = ''
-  dragTab.value = ''
-  dragOverKey.value = ''
-}
-function onDrop(e: DragEvent, tabKey: string, key: string) {
-  e.preventDefault()
-  const from = dragKey.value
-  const fromTab = dragTab.value
-  onDragEnd()
-  if (!from || fromTab !== tabKey) return
-  const to = cardRootKey(key)
-  if (from === to) return
-  const fromPinned = isPinnedRoot(from)
-  if (fromPinned !== isPinnedRoot(to)) return
-  // 合并卡的两个子行只算一张卡：按卡根去重后取显示顺序，否则插到「计时」那一行
-  // 会在 cardOrder 里留下 timer，主界面再按卡根归一，落点和预期错一格
-  const keys: string[] = []
-  for (const c of cardsOf(tabKey)) {
-    const root = cardRootKey(c.key)
-    if (!keys.includes(root)) keys.push(root)
-  }
-  const i = keys.indexOf(from)
-  const j = keys.indexOf(to)
-  if (i < 0 || j < 0) return
-  keys.splice(j, 0, keys.splice(i, 1)[0])
-  if (fromPinned) {
-    emitPinOrder(tabKey, keys.filter((k) => isPinnedRoot(k)))
-    return
-  }
-  emit('update', { type: 'cardOrder', key: tabKey, list: mergePinnedIntoOrder(tabKey, keys.filter((k) => !isPinnedRoot(k))) })
-}
-// 拖拽只能排非置顶卡，但写回 cardOrder 时必须把置顶卡留在它**原来的格子**里：
-// 若直接剔掉，用户随后拖别的卡就把置顶卡的名次从配置里抹掉了，取消置顶只能补到组尾。
-// 做法：以旧 cardOrder 为骨架，记下每张置顶卡「前面有几张非置顶卡」，再按这个空位插回新顺序。
-// 旧顺序里没有的置顶卡不补 —— 那说明它还没进过自定义顺序，取消置顶本来就该按模板原位落回。
-function mergePinnedIntoOrder(tabKey: string, movable: string[]): string[] {
-  const prev: string[] = []
-  for (const k of props.cfg.cardOrder?.[tabKey] || []) {
-    const root = cardRootKey(k)
-    if (!prev.includes(root)) prev.push(root)
-  }
-  const slots: Array<{ root: string; before: number }> = []
-  let n = 0
-  for (const root of prev) {
-    if (isPinnedRoot(root)) slots.push({ root, before: n })
-    else n++
-  }
-  const out: string[] = []
-  let i = 0
-  for (const root of movable) {
-    while (slots.length && slots[0].before <= i) out.push(slots.shift()!.root)
-    out.push(root)
-    i++
-  }
-  while (slots.length) out.push(slots.shift()!.root)
-  return out
-}
-// 置顶区内部调序：只重排本组置顶卡在 pinnedCards 里的相对位置，其它分组的置顶卡原位不动
-//（pinnedCards 是全分组共享的一份列表，整份重写会把别组的置顶顺序也搅乱）
-function emitPinOrder(tabKey: string, tabPinned: string[]) {
-  const all = props.cfg.pinnedCards || []
-  let i = 0
-  const next = all.map((k) => (props.searchIndex[k]?.tab === tabKey ? (tabPinned[i++] ?? k) : k))
-  emit('update', { type: 'pinOrder', list: next })
-}
+// 整段已沉到 composables/useDisplayDragSort.ts（DisplayManager 有行数棘轮）；
+// 落点换算完把新顺序经 emit('update') 上抛。
+const {
+  dragKey, dragOverKey, canDrag, dragTitle,
+  onDragStart, onDragOver, onDragLeave, onDragEnd, onDrop,
+} = useDisplayDragSort({
+  getCfg: () => props.cfg,
+  getSearchIndex: () => props.searchIndex,
+  isSearching: () => !!kw.value,
+  cardsOf: (tabKey) => cardsOf(tabKey),
+  isPinnedRoot: (root) => isPinnedRoot(root),
+  onUpdate: (a) => emit('update', a),
+})
 
 // —— 默认展开态 ——
-// 一张卡一个折叠键（合并卡的 focus / timer 共用 focusTimer，见 CARD_FOLDS）
-function foldKeyOf(cardKey: string): string {
-  return CARD_FOLDS[cardKey] || ''
-}
-// 只给主行显示切换按钮：合并卡的次要行与主卡共用一个折叠键，重复显示会让人以为是两张卡
-function hasFoldDefault(cardKey: string): boolean {
-  return !!foldKeyOf(cardKey) && !MERGED_CARD_ROOT[cardKey]
-}
-// 未设置过时回落到模板默认值（FOLD_DEFAULTS 与各卡 useFold 的第二参数同值，由单测比对）
-function foldDefaultOpen(cardKey: string): boolean {
-  const fk = foldKeyOf(cardKey)
-  const v = props.cfg.foldDefaults?.[fk]
-  return typeof v === 'boolean' ? v : (FOLD_DEFAULTS[fk] ?? false)
-}
-function onFoldDefaultToggle(cardKey: string) {
-  const fk = foldKeyOf(cardKey)
-  if (!fk) return
-  emit('update', { type: 'foldDefault', key: fk, open: !foldDefaultOpen(cardKey) })
-}
-const foldRemember = computed(() => props.cfg.foldRemember !== false)
-function onRememberToggle(checked: boolean) {
-  emit('update', { type: 'foldRemember', open: checked })
-}
+// 整段已沉到 composables/useDisplayFoldDefaults.ts（DisplayManager 有行数棘轮）。
+const { hasFoldDefault, foldDefaultOpen, onFoldDefaultToggle, foldRemember, onRememberToggle } = useDisplayFoldDefaults({
+  getCfg: () => props.cfg,
+  onUpdate: (a) => emit('update', a),
+})
 
 function doReset() {
   confirmReset.value = false

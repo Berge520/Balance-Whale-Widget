@@ -6,6 +6,8 @@ import fs from 'node:fs'
 
 const page = fs.readFileSync(new URL('../public/floating-page.js', import.meta.url), 'utf8')
 const css = fs.readFileSync(new URL('../public/floating.css', import.meta.url), 'utf8')
+// 待办清单的重画已沉到 floating-todo-menu.js（folding 与行插位都在那边）
+const todoMenu = fs.readFileSync(new URL('../public/floating-todo-menu.js', import.meta.url), 'utf8')
 const block = (src, start, end) => {
   const from = src.indexOf(start)
   assert.ok(from >= 0, `找不到 ${start}`)
@@ -29,9 +31,11 @@ test('待办块包在 todoBlock 里，清除按钮按已完成数量显隐', () 
   assert.match(page, /todoBlock\.appendChild\(rowTodoAdd\)/)
   assert.match(page, /todoBlock\.appendChild\(todoListEl\)/)
   assert.match(page, /todoBlock\.appendChild\(rowTodoFoot\)/)
-  const render = block(page, 'function renderTodoMenu', '// dsh 状态渲染')
-  assert.match(render, /todoClearDoneBtn\.style\.display = doneN > 0 \? '' : 'none'/)
+  const render = todoMenu.slice(todoMenu.indexOf('function render'), todoMenu.indexOf('function expand'))
+  assert.match(render, /clearBtn\.style\.display = doneN > 0 \? '' : 'none'/)
   assert.match(render, /清除已完成（/)
+  // 页面侧只剩薄封装：重画全权交给那个闭包
+  assert.match(page, /function renderTodoMenu\(\) \{[\s\S]*?todoMenu\.render\(\);/)
 })
 
 test('折叠摘要：进行中带任务名、空闲有清单、纯计时保留默认时长', () => {

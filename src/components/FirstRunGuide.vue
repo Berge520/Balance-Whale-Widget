@@ -20,9 +20,14 @@
 import { reactive, ref, computed, watch } from 'vue'
 
 const props = defineProps<{
-  // 已保存的凭据（用于回填）：跳过一次后再进设置页时仍显示上次填了一半的内容
+  // 本次输入的草稿（父级会在弹层关闭/保存后清空）。**已保存的凭据不在这里** ——
+  // 宿主只回脱敏视图，明文不出 preload，所以「配过没」要靠下面两个标记判
   apiKey: string
   platformToken: string
+  // 宿主侧是否已存过凭据（脱敏视图的 has*）：重开引导时输入框是空的，
+  // 只看 form.apiKey 会把早就配好的用户判成「没填 Key」（完成页红字 + 测试按钮置灰）
+  hasApiKey: boolean
+  hasPlatformToken: boolean
   // 进入方式，与「外观」Tab 的 cfg.enterMode 同值
   enterMode: string
   // 保存 / 测试进行中：禁用按钮，防连点
@@ -71,8 +76,10 @@ watch(
 )
 
 const canSubmit = computed(() => !props.saving && !props.testing)
-const canTest = computed(() => canSubmit.value && !!(form.apiKey.trim() || form.platformToken.trim()))
-const hasKey = computed(() => !!form.apiKey.trim())
+// 「能测 / 有 Key」都算上宿主已存的那份：草稿为空但存过时，测试由宿主拿明文去测（空参回落），
+// 完成页也该显示绿字（见 hasApiKey prop 注释）
+const canTest = computed(() => canSubmit.value && !!(form.apiKey.trim() || form.platformToken.trim() || props.hasApiKey || props.hasPlatformToken))
+const hasKey = computed(() => !!form.apiKey.trim() || props.hasApiKey)
 
 // 已保存过凭据的用户重开引导时，Key 回填了也跟着走「欢迎」口径会显得错位，故用 reopen 区分标题
 const title = computed(() => (props.reopen ? '配置 DeepSeek 凭据' : '欢迎使用小鲸鱼余额挂件'))
@@ -90,6 +97,12 @@ function onTest() {
   if (!canTest.value) return
   emit('test', { apiKey: form.apiKey.trim(), platformToken: form.platformToken.trim() })
 }
+// 父级保存成功（saved）后把表单草稿清空：明文不该在弹层与设置页里多留一份。
+// 这一步不能只在父级做 —— 表单是本组件的本地副本，父级手里没有它
+watch(
+  () => props.saved,
+  (v) => { if (v) { form.apiKey = ''; form.platformToken = '' } },
+)
 </script>
 
 <template>
@@ -119,7 +132,7 @@ function onTest() {
 
         <label class="field">
           <span class="label">API Key <em>（必填）</em></span>
-          <input v-model="form.apiKey" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false" />
+          <input v-model="form.apiKey" type="password" :placeholder="hasApiKey ? '已保存过，留空则不修改' : 'sk-...'" autocomplete="off" spellcheck="false" />
         </label>
         <button class="link-btn utils-btn utils-secondary fold-toggle" type="button" :aria-expanded="form.guideApiKey" @click="form.guideApiKey = !form.guideApiKey">
           {{ form.guideApiKey ? '收起教程' : '如何获取 API Key？' }}
@@ -137,7 +150,7 @@ function onTest() {
 
         <label class="field">
           <span class="label">平台 Token <em>（可选）</em></span>
-          <input v-model="form.platformToken" type="password" placeholder="platform.deepseek.com 令牌" autocomplete="off" spellcheck="false" />
+          <input v-model="form.platformToken" type="password" :placeholder="hasPlatformToken ? '已保存过，留空则不修改' : 'platform.deepseek.com 令牌'" autocomplete="off" spellcheck="false" />
         </label>
         <button class="link-btn utils-btn utils-secondary fold-toggle" type="button" :aria-expanded="form.guideToken" @click="form.guideToken = !form.guideToken">
           {{ form.guideToken ? '收起教程' : '如何获取平台 Token？' }}

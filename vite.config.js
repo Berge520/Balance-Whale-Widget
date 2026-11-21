@@ -140,5 +140,22 @@ export default defineConfig({
     copyResourcesExceptSkip('dist'),
     buildSharedIife('dist'),
   ],
-  base: './'
+  base: './',
+  build: {
+    // 阈值上调的理由：这是 uTools 插件，产物从本地 file:// 直接加载，不存在「网络传输 500KB」
+    // 这件事；主包已把 vue 运行时拆成独立 vendor（见下），剩下的是设置页自身的业务代码，
+    // 且 Tab 级视图（AssetsView / AccelView / BubbleView …）早已 defineAsyncComponent 按需加载。
+    // 保留这条告警的意义在于「再涨就要重新评估分包」，故只上调到 600KB 而不是关掉。
+    chunkSizeWarningLimit: 600,
+    rollupOptions: {
+      output: {
+        // vue 运行时单独成 chunk：主包只留业务代码（首屏少解析一块框架代码），
+        // 且框架版本不变时该 chunk 内容稳定。用函数按 node_modules 判定，
+        // 避免手写包名清单漏掉 @vue/* 这些传递依赖。
+        manualChunks(id) {
+          if (id.includes('node_modules')) return 'vendor'
+        },
+      },
+    },
+  },
 })

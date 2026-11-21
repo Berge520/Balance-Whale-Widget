@@ -13,41 +13,54 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { appCss as readAppCss } from './_css.mjs'
 
 const app = fs.readFileSync(new URL('../src/App.vue', import.meta.url), 'utf8')
+// 2026-11-17：App.vue 的样式整体抽到 src/app.css，样式类断言改查该文件
+// 2026-11-21：该表又按段拆到 src/styles/app/*.css，入口只剩 @import 清单（见 test/_css.mjs）
+const appCss = readAppCss()
+// 2026-11-20：记住上次分组 / 切组 / 回顶 / 快捷键整域沉到该 composable（App.vue 有行数棘轮），
+// 行为断言改读域文件，App.vue 侧只钉「有没有接上」
+const tabSrc = fs.readFileSync(new URL('../src/composables/useTabSwitch.ts', import.meta.url), 'utf8')
 
 test('记住上次 Tab：只存 localStorage，非法值 / 无值回「外观」', () => {
-  assert.ok(app.includes("const LAST_TAB_KEY = 'whale:lastTab'"), '缺少 localStorage 键名')
-  assert.ok(app.includes('function readLastTab()'), '缺少 readLastTab')
-  assert.ok(app.includes('return TABS.some((t) => t.key === v)'), '读回时必须校验是 TABS 内的 key')
-  assert.ok(app.includes("const activeTab = ref<TabKey>(readLastTab() || 'look')"), '冷启动默认应为外观')
-  assert.ok(app.includes('localStorage.setItem(LAST_TAB_KEY, v)'), '切换分组后必须写回上次位置')
+  assert.ok(tabSrc.includes("const LAST_TAB_KEY = 'whale:lastTab'"), '缺少 localStorage 键名')
+  assert.ok(tabSrc.includes('function readLastTab()'), '缺少 readLastTab')
+  assert.ok(tabSrc.includes('return TABS.some((t) => t.key === v)'), '读回时必须校验是 TABS 内的 key')
+  assert.ok(tabSrc.includes("const activeTab = ref<TabKey>(readLastTab() || 'look')"), '冷启动默认应为外观')
+  assert.ok(tabSrc.includes('localStorage.setItem(LAST_TAB_KEY, v)'), '切换分组后必须写回上次位置')
+  // 接线：App.vue 必须构造本域并解构出 activeTab（模板与 usePinnedCards / useDsh 都靠它）
+  assert.match(app, /} = useTabSwitch\(\{/, 'App.vue 未接入 useTabSwitch')
+  assert.match(app, /const \{ activeTab, activeTabDesc, onTabClick, scrollPageTop, onSettingsKeydown \} = useTabSwitch/, 'App.vue 未解构出 Tab 域导出')
 })
 
 test('切 Tab 统一走 onTabClick：清搜索 + 回页面顶部', () => {
-  const start = app.indexOf('function onTabClick(')
-  const end = app.indexOf('// Alt+←/→', start)
+  const start = tabSrc.indexOf('function onTabClick(')
+  const end = tabSrc.indexOf('// Alt+←/→', start)
   assert.ok(start > 0 && end > start, '找不到 onTabClick')
-  const body = app.slice(start, end)
+  const body = tabSrc.slice(start, end)
   assert.match(body, /clearSearch\(\)/, '点 Tab 应退出搜索态')
   // 切组动作收口在 composables/useTabScroll.ts（App.vue 有行数棘轮），这里只要求传对目标组
   assert.match(body, /tabScrollSwitch\(activeTab\.value, key/, '点 Tab 应切到目标组')
   assert.match(body, /scrollPageTop\)/, '点 Tab 应回顶')
 
-  const topStart = app.indexOf('function scrollPageTop(')
-  const topEnd = app.indexOf('// 点击 / 快捷键', topStart)
+  const topStart = tabSrc.indexOf('function scrollPageTop(')
+  const topEnd = tabSrc.indexOf('// 点击 / 快捷键', topStart)
   assert.ok(topStart > 0 && topEnd > topStart, '找不到 scrollPageTop')
-  assert.match(app.slice(topStart, topEnd), /window\.scrollTo\(\{ top: 0/, '回顶必须滚到页面顶部')
+  assert.match(tabSrc.slice(topStart, topEnd), /window\.scrollTo\(\{ top: 0/, '回顶必须滚到页面顶部')
 
   // 模板上的 Tab 按钮必须走统一入口（旧写法 clearSearch(); activeTab = t.key 会把回顶漏掉）
   assert.ok(app.includes('@click="onTabClick(t.key)"'), 'Tab 按钮应绑定 onTabClick')
   assert.ok(!app.includes('@click="clearSearch(); activeTab = t.key"'), 'Tab 按钮仍是旧的分散写法')
 
-  // 显示管理隐藏当前组后的自动跳组也要回顶
-  const watchStart = app.indexOf('watch(visibleTabs')
-  const watchEnd = app.indexOf('const darkPollTimer', watchStart)
-  assert.ok(watchStart > 0 && watchEnd > watchStart, '找不到 visibleTabs 的自动跳组 watch')
-  assert.match(app.slice(watchStart, watchEnd), /scrollPageTop\(\)/, '自动跳组也要回顶')
+  // 显示管理隐藏当前组后的自动跳组也要回顶（watch 随显隐域搬进 useCardVisibility，
+  // 挂载点仍在 App.vue 的 cfg 声明之后 —— watch 创建时会立刻求值 visibleTabs）
+  const cardVis = fs.readFileSync(new URL('../src/composables/useCardVisibility.ts', import.meta.url), 'utf8')
+  const watchStart = cardVis.indexOf('function watchVisibleTabs(')
+  const watchEnd = cardVis.indexOf('\n  return { liteOn', watchStart)
+  assert.ok(watchStart > 0 && watchEnd > watchStart, '找不到 watchVisibleTabs')
+  assert.match(cardVis.slice(watchStart, watchEnd), /opts\.scrollPageTop\(\)/, '自动跳组也要回顶')
+  assert.match(app, /^watchVisibleTabs\(\)$/m, 'App.vue 未在 cfg 声明之后挂载自动跳组')
 })
 
 test('切分组记忆滚动位置：关时回顶，开时恢复该组位置', () => {
@@ -62,13 +75,15 @@ test('切分组记忆滚动位置：关时回顶，开时恢复该组位置', ()
 })
 
 test('快捷键：Ctrl+1..7 / Ctrl+K / Alt+←→，输入框与弹层内让位', () => {
-  assert.ok(app.includes("window.addEventListener('keydown', onSettingsKeydown)"), '快捷键未注册')
-  assert.ok(app.includes("window.removeEventListener('keydown', onSettingsKeydown)"), '快捷键未注销')
+  // 2026-11-21：注册 / 注销随生命周期下沉到 useAppLifecycle.ts（行为仍在域文件）
+  const life = fs.readFileSync(new URL('../src/composables/useAppLifecycle.ts', import.meta.url), 'utf8')
+  assert.ok(life.includes("window.addEventListener('keydown', deps.onSettingsKeydown)"), '快捷键未注册')
+  assert.ok(life.includes("window.removeEventListener('keydown', deps.onSettingsKeydown)"), '快捷键未注销')
 
-  const start = app.indexOf('function onSettingsKeydown(')
-  const end = app.indexOf('// —— 配置保存回执', start)
+  const start = tabSrc.indexOf('function onSettingsKeydown(')
+  const end = tabSrc.indexOf('\n  return { activeTab', start)
   assert.ok(start > 0 && end > start, '找不到 onSettingsKeydown')
-  const body = app.slice(start, end)
+  const body = tabSrc.slice(start, end)
   assert.match(body, /e\.ctrlKey \|\| e\.metaKey/, '要支持 Ctrl / Cmd')
   assert.match(body, /e\.key === 'k' \|\| e\.key === 'K'/, '缺少 Ctrl+K')
   assert.match(body, /focusSearch\(\)/, 'Ctrl+K 应聚焦搜索')
@@ -80,10 +95,10 @@ test('快捷键：Ctrl+1..7 / Ctrl+K / Alt+←→，输入框与弹层内让位'
   assert.match(body, /t\.tagName === 'INPUT' \|\| t\.tagName === 'TEXTAREA' \|\| t\.tagName === 'SELECT' \|\| t\.isContentEditable/, '输入框内的 Alt+方向键不应被拦截')
   assert.match(body, /anyModalOpen\(\)/, '弹层打开时应让位')
 
-  const modalStart = app.indexOf('function anyModalOpen(')
-  const modalEnd = app.indexOf('// 设置页快捷键', modalStart)
+  const modalStart = tabSrc.indexOf('function anyModalOpen(')
+  const modalEnd = tabSrc.indexOf('// 设置页快捷键', modalStart)
   assert.ok(modalStart > 0 && modalEnd > modalStart, '找不到 anyModalOpen')
-  const modal = app.slice(modalStart, modalEnd)
+  const modal = tabSrc.slice(modalStart, modalEnd)
   for (const cls of ['.whale-overlay', '.display-manager-overlay', '.boot-intro', '.media-preview-box']) {
     assert.ok(modal.includes(cls), `弹层守卫漏了 ${cls}`)
   }
@@ -99,11 +114,11 @@ test('Tab 条：窄窗换行、快捷键提示、Ctrl+K 有可聚焦的搜索框
   assert.ok(tpl.includes('ref="searchInputEl"'), '搜索框缺少 ref，Ctrl+K 无法聚焦')
   assert.ok(tpl.includes('title="聚焦搜索（Ctrl+K）"'), '搜索框缺少快捷键提示')
 
-  const rowStart = app.indexOf('.tab-row {')
-  const rowEnd = app.indexOf('}', rowStart)
+  const rowStart = appCss.indexOf('.tab-row {')
+  const rowEnd = appCss.indexOf('}', rowStart)
   assert.ok(rowStart > 0 && rowEnd > rowStart, '找不到 .tab-row 样式')
-  const rowCss = app.slice(rowStart, rowEnd)
+  const rowCss = appCss.slice(rowStart, rowEnd)
   assert.match(rowCss, /flex-wrap:\s*wrap/, '窄窗口应换行，不再横向滚动藏组')
   assert.doesNotMatch(rowCss, /overflow-x/, 'Tab 行不应再横向滚动')
-  assert.ok(!app.includes('.tab-row::-webkit-scrollbar'), '横向滚动的滚动条隐藏规则应一并删除')
+  assert.ok(!appCss.includes('.tab-row::-webkit-scrollbar'), '横向滚动的滚动条隐藏规则应一并删除')
 })

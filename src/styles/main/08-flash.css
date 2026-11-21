@@ -1,0 +1,18 @@
+/* ===== 搜索命中卡的定位闪烁：全局唯一来源 =====
+   点搜索命中标签滚到卡片后，给卡一个一闪而过的底色脉冲，视线能立刻接住「滚到哪了」——
+   大卡（挂件外观 / 用量与账本）字段几十行，没有反馈等于还得自己从头找。
+   放全局而不是 App.vue scoped：命中卡可能是异步组件 AccelView 里的 .card（ghAccel），
+   scoped 规则只对本组件模板直写的元素生效，跨组件的卡会静默闪不了。
+   配色用 --accent-weak（主题变量，:root 与 html.dark 都有定义，深浅自动适配）——
+   main.css 顶部「含局部主题变量的规则别放全局」的警告针对的是各 .page 作用域内
+   定义的局部变量；--accent-weak 已上提 :root 真源，不属此列。 */
+@keyframes whale-search-flash {
+  /* 0.6s 两拍：起手亮一下，中段沉下去，尾段再撩一次 —— 比单调的一次淡出更容易被余光捕捉 */
+  0%, 100% { background-color: transparent; }
+  15% { background-color: var(--accent-weak); }
+  55% { background-color: transparent; }
+  75% { background-color: var(--accent-weak); }
+}
+.card.search-flash {
+  animation: whale-search-flash 0.9s ease-out 1;
+}

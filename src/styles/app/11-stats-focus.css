@@ -1,0 +1,99 @@
+/* 用量统计卡的口径指标格（今日 / 本月 / 累计 / 轮次 / 余额）。
+   这五格原先各占一行 .field，值与单位（tokens、¥、轮）全挤在同一段文字里，
+   各行的「大数」处在不同水平位置，扫读时无法横向比较。
+   这里等分列：数字统一大一号、单位降到标签行、金额作次级说明，
+   各格的基线因此对齐 —— 一眼比出今日与本月差几倍。
+   列数用 auto-fit 而不是写死 4 或 5：余额格是 v-if 的（dsh-usage 没抓到余额时不存在），
+   写死列数会让 4 格时右边空一列、或 5 格时挤成两行里只放一个。 */
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(88px, 1fr));
+  gap: 6px;
+  margin: 10px 0 8px;
+}
+.stat-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--card-border);
+  border-radius: 8px;
+  background: var(--card-bg);
+}
+.stat-num {
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--fg);
+  /* 大数不换行：K/M 缩写后最长 5 字符，换行会让各格高度参差、基线错位 */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stat-label {
+  font-size: 11px;
+  color: var(--fg-dim);
+  /* 标签跟着 .stat-num 一起不换行 —— 一旦标签折成两行会把该格顶高、
+     与同行其它格的价值行错位。宁可省略号（完整含义都在 title 里）。 */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stat-sub {
+  font-size: 10px;
+  color: var(--fg-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 累计 token 的四个分项。与 .stat-grid 分开成一行：
+   它们是读细账才看的口径，不该和「今日 / 本月」抢同一屏注意力。 */
+.stat-break {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.stat-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 7px;
+  background: var(--track);
+  font-size: 12px;
+  color: var(--fg);
+}
+.stat-chip em {
+  font-style: normal;
+  font-size: 11px;
+  color: var(--fg-dim);
+}
+/* 窄窗（uTools 侧栏拖到最窄约 420px）下四格会挤到数字截断，
+   降成两列让每格重新变宽；顺序仍是 今日 / 本月 / 累计 / 轮次，读序不变。 */
+@media (max-width: 460px) {
+  .stat-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+/* 各模型用量排行榜的样式**不在这里** —— 那几行由 UsageChart.vue 渲染，
+   而本文件是 <style scoped>，选择器会被编译成 `.m-row[data-v-App哈希]`，
+   只有 App.vue 模板里直接写的元素才带得上这个属性，子组件根节点以外的元素一律匹配不到。
+   早先写在这一侧，规则在构建产物里存在但整段失效（模型行掉回纯文本堆叠）。
+   现随组件放在 UsageChart.vue 自己的 scoped 块里。 */
+
+/* 专注与计时合并卡：两个子块在父卡内扁平化（子块已不带 .card，规则直接落在 .card-embedded） */
+.card-embedded {
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+}
+/* 两段之间的分隔线 */
+.focus-timer-card .card-embedded + .card-embedded {
+  border-top: 1px solid var(--line);
+  margin-top: 12px;
+  padding-top: 12px;
+}

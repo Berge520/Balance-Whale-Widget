@@ -11,9 +11,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { libPath } from './helpers/lib.mjs'
 
+// lib 走 helper 取绝对路径（不加载，只做静态断言）；floating-page / LookView 不在 lib 下，仍按 URL 定位
 const page = fs.readFileSync(new URL('../public/floating-page.js', import.meta.url), 'utf8')
-const storeSrc = fs.readFileSync(new URL('../public/preload/lib/store.js', import.meta.url), 'utf8')
+const storeSrc = fs.readFileSync(libPath('store'), 'utf8')
 const lookView = fs.readFileSync(new URL('../src/views/LookView.vue', import.meta.url), 'utf8')
 
 test('遮蔽状态：默认关闭，只有显式 true 才开启', () => {

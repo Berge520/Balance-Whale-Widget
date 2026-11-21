@@ -18,12 +18,15 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
-// ── utools 桩：只需 dbStorage（缓存）+ getPath（log.js 用）──
+// ── utools 桩：只需 dbStorage + getPath ──
+// 扫描缓存自 v1.17.0 起落本地磁盘（<userData>/cache/codex.json），不再进 dbStorage；
+// getPath 必须指到本用例独占的临时目录，否则会读写开发机真实的 %TEMP%\cache
 const store = new Map()
+const USER_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-codex-user-'))
 globalThis.utools = {
-  getPath: () => os.tmpdir(),
+  getPath: () => USER_DATA,
   dbStorage: {
     getItem: (k) => (store.has(k) ? store.get(k) : null),
     setItem: (k, v) => store.set(k, v),
@@ -31,9 +34,8 @@ globalThis.utools = {
   },
 }
 
-const require = createRequire(import.meta.url)
-const codex = require('../public/preload/lib/codex.js')
-const { K } = require('../public/preload/lib/constants.js')
+const codex = loadLib('codex')
+const diskCache = loadLib('disk-cache')
 
 // ── 夹具：造一个假的 $CODEX_HOME，内含 sessions/YYYY/MM/DD/rollout-*.jsonl ──
 let tmpRoot = ''
@@ -51,6 +53,7 @@ function cleanup() {
 }
 after(() => {
   for (const dir of createdRoots) fs.rmSync(dir, { recursive: true, force: true })
+  try { fs.rmSync(USER_DATA, { recursive: true, force: true }) } catch (_) {}
 })
 // 本地时区的今天（dayKeyFromTs 按本地归日，用固定日期会与机器时钟错位）
 function todayKey() {
@@ -90,6 +93,7 @@ const realNow = Date.now.bind(Date)
 function freshStart() {
   store.clear()
   codex.clearCodexCache()
+  diskCache.removeCache('codex')
   clockOffset = 0
   Date.now = () => realNow() + clockOffset
   process.env.CODEX_HOME = makeHome()
@@ -138,7 +142,7 @@ test('超单文件上限：跳过但把指纹落进缓存，下轮不再当"变�
   assert.equal(first.changed, 1, '只有小文件被解析')
 
   // 关键：指纹必须已落缓存（否则该文件每轮都被判"变更"重读，错误发生在写缓存前 → 永久复发）
-  const cache = store.get(K.codex)
+  const cache = diskCache.readCache('codex')
   assert.ok(cache && cache.files[big], '超大文件的指纹已落缓存')
   assert.equal(cache.files[big].skipped, true, '缓存条目标了 skipped')
 
@@ -161,7 +165,7 @@ test('单轮预算用尽：超出部分标 deferred、不落指纹，下轮续�
   assert.equal(r1.deferred, true, '预算用尽 → 标 deferred')
   assert.equal(r1.totalTokens, 40000, '未解析的那个不计入')
   // deferred 的文件不能落指纹（否则下轮被判"未变更"，永远补不上）
-  const cache1 = store.get(K.codex)
+  const cache1 = diskCache.readCache('codex')
   assert.equal(Object.keys(cache1.files).length, 400)
 
   nextRound()

@@ -8,7 +8,7 @@
  * 和计时 / 待办组的 .dshwv-menu-label 排在两列上，一眼就是「两个产品拼起来的」。
  *
  * 这里断言的是「同一个角色只允许一个 class」，比断言像素更稳：
- * ① 分区标题的规则只写在 main.css 的 .card-sub，各卡不许留 scoped 副本；
+ * ① 分区标题的规则只写在 src/styles/main/*.css 的 .card-sub，各卡不许留 scoped 副本；
  * ② 专注卡要有分区标题，且顺序是「今日 → 待办 → 已完成」（v1.16 统计层下线后只剩这三段）；
  * ③ 标题与它下面那行开关不许重名（同名会出现「待办清单 / [✓] 待办清单」的重复）；
  * ④ 挂件里标签行 / 说明行的 class 与设置页同理：menuLabel() 与 .dshwv-menu-hint 是唯一来源。
@@ -16,13 +16,18 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { mainCss } from './_css.mjs'
 
 const read = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
-const css = read('src/main.css')
+const css = mainCss()
 const view = read('src/views/FocusView.vue')
+// 2026-11-21：待办清单（未完成 / 已完成两张表）下沉到 views/TodoList.vue，分区标题要两处合看
+const todoList = read('src/views/TodoList.vue')
 const timer = read('src/views/TimerView.vue')
 const notify = read('src/views/NotifyView.vue')
 const page = read('public/floating-page.js')
+// 待办清单的渲染已搬到 floating-todo-menu.js（v1.19）：说明行与行插位都在那边
+const todoMenu = read('public/floating-todo-menu.js')
 const pageCss = read('public/floating.css')
 
 // 只取 <style> 段：模板里出现 class 名不算「留了规则副本」
@@ -39,8 +44,8 @@ const templateOf = (src) => {
   return src.slice(start, end)
 }
 
-test('分区标题的规则只有一份，写在 main.css 的 .card-sub', () => {
-  assert.match(css, /^\.card-sub\s*\{/m, 'main.css 没有全局 .card-sub（唯一来源）')
+test('分区标题的规则只有一份，写在 src/styles/main/*.css 的 .card-sub', () => {
+  assert.match(css, /^\.card-sub\s*\{/m, '全局样式里没有 .card-sub（唯一来源）')
   for (const [name, src] of [['TimerView.vue', timer], ['NotifyView.vue', notify], ['FocusView.vue', view]]) {
     const style = styleOf(src)
     assert.doesNotMatch(style, /\.(?:timer-)?sub\s*\{/, `${name} 还留了分区标题的 scoped 副本`)
@@ -48,7 +53,8 @@ test('分区标题的规则只有一份，写在 main.css 的 .card-sub', () => 
 })
 
 test('计时卡与专注卡的标题用同一个 class', () => {
-  for (const [name, src, min] of [['计时卡', timer, 4], ['专注卡', view, 3]]) {
+  // 专注卡的分区标题分处两个文件（「已完成」随待办清单下沉到 TodoList.vue），下限按两处合计
+  for (const [name, src, min] of [['计时卡', timer, 4], ['专注卡', view, 2], ['待办清单组件', todoList, 1]]) {
     // 允许在 .card-sub 后追加修饰类（如 card-sub-toggle 的折叠标题），仍算同一个共享 class
     const used = [...templateOf(src).matchAll(/class="card-sub(?=[\s"])/g)].length
     assert.ok(used >= min, `${name}的分区标题只有 ${used} 处，至少该有 ${min} 处`)
@@ -63,8 +69,11 @@ test('专注卡按「今日 → 待办 → 已完成」分区，顺序固定', (
   // 已完成是折叠分区，class 上多挂了 card-sub-toggle，故允许修饰类。
   // v1.16：7 天柱图、今日摘要里的轮数 / 连续天数、每日目标、专注明细整块都随「统计 / 记录」层下线，
   // 本卡只留「开关 + 待办清单（未完成 / 已完成）」
+  // 2026-11-21：「已完成」标题随两张清单下沉到 views/TodoList.vue，分段顺序按两个文件合起来看
   const heads = [...tpl.matchAll(/<h3 class="card-sub(?=[\s"])[^>]*>([^<]*)/g)].map((m) => m[1].trim())
-  assert.deepEqual(heads, ['今日', '待办清单', '已完成'], `专注卡分区标题不对：${heads.join(' / ')}`)
+  assert.deepEqual(heads, ['今日', '待办清单'], `专注卡分区标题不对：${heads.join(' / ')}`)
+  const listHeads = [...templateOf(todoList).matchAll(/<h3 class="card-sub(?=[\s"])[^>]*>([^<]*)/g)].map((m) => m[1].trim())
+  assert.deepEqual(listHeads, ['已完成'], `待办清单组件的分区标题不对：${listHeads.join(' / ')}`)
   // 下线的东西不许以任何形式回魂（注释里允许说明为什么移除，故只查运行代码与样式）
   const code = view.replace(/\/\*[\s\S]*?\*\//g, '').replace(/<!--[\s\S]*?-->/g, '').replace(/\/\/[^\n]*/g, '')
   assert.doesNotMatch(tpl, /focus-log-title|focus-log-head/, '明细区还留着自己的表头')
@@ -115,8 +124,15 @@ test('挂件：空态说明行只有一套 class（灰底说明 + 蓝色引导�
   // 两个 class 各只在 helper 里出现一次，页面各处一律走 helper（和 menuLabel/menuRow 同构）
   assert.equal([...page.matchAll(/'dshwv-menu-hint'/g)].length, 1, '灰底说明行的 class 不该散在各处手写')
   assert.equal([...page.matchAll(/'dshwv-menu-hint-act'/g)].length, 1, '蓝色引导行的 class 不该散在各处手写')
-  const gray = [...page.matchAll(/(?<!function )menuHint\(/g)].length
-  const act = [...page.matchAll(/(?<!function )menuHintAct\(/g)].length
-  assert.ok(gray >= 4, `灰底说明行至少 4 处（计时提示 + 待办空态三行），实际 ${gray}`)
-  assert.equal(act, 1, `蓝色引导行该 1 处（待办空态），实际 ${act}`)
+  // 待办空态三行灰底 + 一行蓝色引导已随重画搬进 floating-todo-menu.js，
+  // 但那边只能经注入的 helper 造元素，不许自己手写 class
+  assert.equal([...todoMenu.matchAll(/deps\.hint\(/g)].length, 3, '待办空态灰底说明行应是 3 句')
+  assert.equal([...todoMenu.matchAll(/deps\.hintAct\(/g)].length, 1, '待办空态蓝色引导行应是 1 句')
+  for (const cls of ["'dshwv-menu-hint'", "'dshwv-menu-hint-act'"]) {
+    absent(todoMenu, cls, `floating-todo-menu.js 自己手写了 ${cls}：同一角色两个 class`)
+  }
+  // 页面上仍有真实调用（计时提示行），且两个 helper 都在原处只定义一次
+  assert.match(page, /var rowTimerPeekHint = menuHint\('计时中双击小鲸鱼/)
+  assert.match(page, /hint: function \(text\) \{ return menuHint\(text\); \}/)
+  assert.match(page, /hintAct: function \(text\) \{ return menuHintAct\(text\); \}/)
 })

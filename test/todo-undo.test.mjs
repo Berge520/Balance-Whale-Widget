@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-todo-undo-'))
 after(() => fs.rmSync(tmp, { recursive: true, force: true }))
@@ -25,8 +25,7 @@ globalThis.utools = {
   dbCryptoStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
 }
 
-const require = createRequire(import.meta.url)
-const settings = require('../public/preload/lib/settings.js')
+const settings = loadLib('settings')
 
 const KEY = 'whale:todo'
 const item = (id, extra = {}) => Object.assign({
@@ -155,11 +154,14 @@ test('todoMove：字段一个不动，未知 id 被拒且不改写', () => {
 // —— 设置页接线：源码级断言（本仓无组件测试环境） ——
 test('FocusView 已接上撤回条：删除成功才弹、可撤回、悬停暂停、卸载清定时器', () => {
   const view = fs.readFileSync(new URL('../src/views/FocusView.vue', import.meta.url), 'utf8')
+  // 2026-11-21：撤回条生命周期整段沉到该 composable（FocusView 有行数棘轮），
+  // 「宿主调用 / 停留时长 / 卸载清定时器」的断言改读域文件；模板与删除接线仍读视图
+  const undo = fs.readFileSync(new URL('../src/composables/useTodoUndo.ts', import.meta.url), 'utf8')
   assert.match(view, /if \(r && r\.ok\) showUndo\(it\)/, '删除失败时不该弹「已删除」')
-  assert.match(view, /props\.services\.todoUndoRemove\?\.\(cur\.id\)/, '撤回按钮要调宿主 todoUndoRemove')
-  assert.match(view, /const UNDO_MS = 8000/, '撤回条停留时长')
+  assert.match(undo, /getServices\(\)\.todoUndoRemove\?\.\(cur\.id\)/, '撤回按钮要调宿主 todoUndoRemove')
+  assert.match(undo, /const UNDO_MS = 8000/, '撤回条停留时长')
   assert.match(view, /@mouseenter="pauseUndo"/, '悬停应暂停自动消失')
-  assert.match(view, /stopUndoTimer\(\)\n\s+stop\(\)/, '卸载时应清撤回定时器')
+  assert.match(undo, /onUnmounted\(stopUndoTimer\)/, '卸载时应清撤回定时器')
   assert.match(view, /<Teleport to="body">/, '撤回条应挂 body，避免被卡片裁剪')
   assert.match(view, /@click="undoRemove"/, '撤回按钮缺少动作')
   assert.match(view, /\.todo-undo\s*\{[^}]*position:\s*fixed/, '撤回条应固定在视口底部')

@@ -25,7 +25,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import os from 'node:os'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
 // ── utools 桩（log.js 取临时目录写 whale-debug.log）──
 globalThis.utools = {
@@ -47,8 +47,7 @@ const RELEASES = {
 }
 globalThis.fetch = async () => ({ ok: true, json: async () => RELEASES })
 
-const require = createRequire(import.meta.url)
-const notesMod = require('../public/preload/lib/dsh-notes.js')
+const notesMod = loadLib('dsh-notes')
 const { getNotes, singleVersion } = notesMod
 
 test.after(() => { globalThis.fetch = REAL_FETCH })

@@ -19,6 +19,8 @@ const css = fs.readFileSync(new URL('../public/floating-bubble.css', import.meta
 const floatingCss = fs.readFileSync(new URL('../public/floating.css', import.meta.url), 'utf8')
 const lookView = fs.readFileSync(new URL('../src/views/LookView.vue', import.meta.url), 'utf8')
 // 三行主体由共享渲染器创建（挂件页只是取 els 后逐轮写文案）
+// 气泡参数（配色 / 字号 / 可用区域）已拆到 bubble-metrics.js（渲染器 import 再导出）：
+// 上面两条都是行为断言，仍读渲染器；参数原样搬走未改值，数值 ↔ CSS 的副本一致性由 check-shared 负责
 const renderer = fs.readFileSync(new URL('../src/bubble/bubble-render.js', import.meta.url), 'utf8')
 // 队列本体是纯函数（floating-pages.js 挂 window.WhalePages），可无桩直接跑
 const pagesSrc = fs.readFileSync(new URL('../public/floating-pages.js', import.meta.url), 'utf8')
@@ -429,12 +431,17 @@ test('外圈画法两键（粗细 / 跟随主题）：默认值不变、四处�
 test('改外圈样式后挂件临时亮一圈几秒做预览：只显示不落盘，不抢计时 / 倒计时的圈', () => {
   const ipc = fs.readFileSync(new URL('../public/preload/lib/ipc.js', import.meta.url), 'utf8')
   const settings = fs.readFileSync(new URL('../public/preload/lib/settings.js', import.meta.url), 'utf8')
+  // 宿主实现已沉到 settings/widget-preview.js（P1 宿主切面），断言改读域模块
+  const preview = fs.readFileSync(new URL('../public/preload/lib/settings/widget-preview.js', import.meta.url), 'utf8')
   const lookView = fs.readFileSync(new URL('../src/views/LookView.vue', import.meta.url), 'utf8')
   // 设置页：改完配置后请求预览，宿主没挂（旧版设置页）就静默跳过，不影响设置本身
   assert.match(lookView, /function onRingPatch\(p: Record<string, unknown>\) \{[\s\S]*?emit\('patch', p\)[\s\S]*?window\.services\?\.ringPreview\?\.\(\{ ms: 3200 \}\)/)
   // 宿主：窗口在但不可见也算「未显示」（窗口存在 ≠ 可见），否则用户看不到还回 ok
-  assert.match(settings, /ringPreview\(p\) \{ return this\.cmdPreview\(\{ cmd: 'ring-preview', ms: Math\.round\(Number\(p && p\.ms\)\) \}\) \}/)
-  assert.match(settings, /cmdPreview\(p\) \{\n[\s\S]*?getWindow\(\)\.isVisible\(\)[\s\S]*?sendToWidget\('whale:cmd', \{ cmd: p\.cmd, payload: p \}\)/)
+  assert.match(preview, /ringPreview\(p\) \{ return this\.cmdPreview\(\{ cmd: 'ring-preview', ms: Math\.round\(Number\(p && p\.ms\)\) \}\) \}/)
+  assert.match(preview, /cmdPreview\(p\) \{\n[\s\S]*?getWindow\(\)\.isVisible\(\)[\s\S]*?sendToWidget\('whale:cmd', \{ cmd: p\.cmd, payload: p \}\)/)
+  // 装配层只许转发，且必须 .call(this)：域内 `this.cmdPreview` / `this.isWidgetVisible` 要指回本门面
+  assert.match(settings, /cmdPreview\(\.\.\.a\) \{ return widgetPreviewDomain\.cmdPreview\.call\(this, \.\.\.a\) \}/)
+  assert.match(settings, /bubblePreview\(\.\.\.a\) \{ return widgetPreviewDomain\.bubblePreview\.call\(this, \.\.\.a\) \}/)
   // 页面：收到指令起预览，到时自动收起并交回归属方
   assert.match(page, /data\.cmd === 'ring-preview'[\s\S]*?startRingPreview\(data\.payload && data\.payload\.ms\)/)
   assert.match(page, /function startRingPreview\(ms\) \{[\s\S]*?setTimeout\(ringPreviewEnd, dur\)/)
@@ -453,14 +460,15 @@ test('改外圈样式后挂件临时亮一圈几秒做预览：只显示不落�
 })
 
 test('改气泡配色后挂件按新主题临时亮几秒：只换渲染主题不落盘，结束时回落配置值', () => {
-  const settings = fs.readFileSync(new URL('../public/preload/lib/settings.js', import.meta.url), 'utf8')
+  const preview = fs.readFileSync(new URL('../public/preload/lib/settings/widget-preview.js', import.meta.url), 'utf8')
   const lookView = fs.readFileSync(new URL('../src/views/LookView.vue', import.meta.url), 'utf8')
   // 设置页：先请求预览再落盘（反过来的话配置推送会立刻把主题定成新值，看不到「亮一下」）
   assert.match(lookView, /function onThemeChange\(theme: string\) \{\n\s*try \{ window\.services\?\.themePreview\?\.\(\{ theme, ms: 3200 \}\) \} catch \{ \/\*[^\n]*\*\/ \}\n\s*emit\('patch', \{ theme \}\)/)
   assert.match(lookView, /<select :value="cfg\.theme" @change="onThemeChange\(\(\$event\.target as HTMLSelectElement\)\.value\)">/)
   // 宿主：归一到 cmdPreview（与 ringPreview 同口径：探 isVisible、走 whale:cmd），失败由设置页静默忽略
-  assert.match(settings, /themePreview\(p\) \{ return this\.cmdPreview\(\{ cmd: 'theme-preview', theme: String\(\(p && p\.theme\) \|\| ''\), ms: Math\.round\(Number\(p && p\.ms\)\) \}\) \}/)
-  assert.match(settings, /cmdPreview\(p\) \{\n[\s\S]*?getWindow\(\)\.isVisible\(\)[\s\S]*?sendToWidget\('whale:cmd', \{ cmd: p\.cmd, payload: p \}\)/)
+  // 实现已沉到 settings/widget-preview.js（P1 宿主切面），断言改读域模块
+  assert.match(preview, /themePreview\(p\) \{ return this\.cmdPreview\(\{ cmd: 'theme-preview', theme: String\(\(p && p\.theme\) \|\| ''\), ms: Math\.round\(Number\(p && p\.ms\)\) \}\) \}/)
+  assert.match(preview, /cmdPreview\(p\) \{\n[\s\S]*?getWindow\(\)\.isVisible\(\)[\s\S]*?sendToWidget\('whale:cmd', \{ cmd: p\.cmd, payload: p \}\)/)
   // 页面：指令分发到状态机；页面只做装配（状态机在 floating-theme-preview.js）
   assert.match(page, /data\.cmd === 'theme-preview'[\s\S]*?\n\s*themePreview\.start\(data\.payload && data\.payload\.theme, data\.payload && data\.payload\.ms\);/)
   assert.match(page, /var themePreview = window\.WhaleThemePreview\(function \(\) \{ return themeId; \}, function \(id\) \{ themeId = id; \}, applyTheme,\n\s*function \(open\) \{ if \(open\) showNormalBubble\(undefined, true\); else hideBubble\(\); \}\);/)

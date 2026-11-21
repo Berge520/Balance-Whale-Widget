@@ -16,7 +16,7 @@ import assert from 'node:assert/strict'
 import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-patch-toggle-'))
 after(() => {
@@ -32,8 +32,7 @@ globalThis.utools = {
   dbCryptoStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
 }
 
-const require = createRequire(import.meta.url)
-const settings = require('../public/preload/lib/settings.js')
+const settings = loadLib('settings')
 
 const PROFILE = 'web'
 const FILE = path.join(tmp, 'profiles', PROFILE, 'cordis.patch.yml')

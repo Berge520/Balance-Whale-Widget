@@ -24,7 +24,7 @@ import assert from 'node:assert/strict'
 import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
 // ── utools 桩 ──
 // loadNotes 的版本号来自 readConfig()（经 syncConfig → configure），所以必须挂一个假的
@@ -54,8 +54,7 @@ globalThis.fetch = async () => {
 }
 test.after(() => { globalThis.fetch = REAL_FETCH })
 
-const require = createRequire(import.meta.url)
-const dsh = require('../public/preload/lib/dsh.js')
+const dsh = loadLib('dsh')
 const { loadNotes, __state: st } = dsh
 
 const INSTALLED = '0.1.7-alpha.2'

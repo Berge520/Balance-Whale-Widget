@@ -1,0 +1,91 @@
+/* 候选分组头：把 204 条收成 3 组后，这行是「哪些条属于哪一档」的唯一标识 */
+.iso-tier {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 8px 0 4px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--card-border);
+}
+.iso-tier:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+/* 「来源+状态」轴的内层组头：缩进 + 不画虚线，靠层级差说明「它属于上面那个来源」。
+   若沿用 .iso-tier 的分隔线，两层组头连在一起会看起来是平级的兄弟组 */
+.iso-tier-sub {
+  margin-left: 18px;
+  padding-top: 4px;
+  border-top: none;
+}
+.iso-tier-hint {
+  font-size: 12px;
+  opacity: 0.6;
+}
+/* 分组轴切换：自带按钮样式，不复用 .link-btn —— 那个带 margin-top: 10px，在这个 flex 行里会歪掉 */
+.iso-axis {
+  display: flex;
+  align-items: center;
+  /* 分类 chip 有 24 类，必须能换行 —— 单行会把后面的 chip 挤出可视区（且没有横向滚动条，
+     等于直接消失）。旧版「范围 / 排序」各只有 3-4 颗按钮，换行不影响它们 */
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  color: var(--fg-dim);
+}
+/* 标签在换行后不该独自占一行，所以不让它收缩 */
+.iso-axis-label {
+  flex: none;
+}
+.iso-axis-btn {
+  padding: 2px 10px;
+  border: 1px solid var(--card-border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--fg-dim);
+  font-size: 12px;
+  cursor: pointer;
+}
+.iso-axis-btn:hover {
+  color: var(--fg);
+}
+/* 计数为 0 的分类：点进去只会看到空列表，所以置灰且不可点。
+   ⚠️ :hover 要一起掐掉，否则灰着的按钮仍会变亮，看着像能点。
+   用 :not([disabled]) 限定，避免选中态（不会 disabled）也被这股力量压住 */
+.iso-axis-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.iso-axis-btn:disabled:hover {
+  color: var(--fg-dim);
+}
+/* 分类折叠开关：虚线边框与实心的分类 chip 区分开 —— 它是个动作，不是一个分类。
+   ⚠️ 万一将来某个分类真叫「收起 / 展开」，虚线也能把两者分清 */
+.iso-cat-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border-style: dashed;
+}
+/* ▴/▾ 用等宽（同 fold 系列的 caret 处理）：两个字形宽度不同，切换时整行会抖 */
+.iso-cat-caret {
+  width: 1em;
+  text-align: center;
+}
+/* 「全选 / 只选启用中的」这一行：复用 .iso-axis 的横向排列，但去掉它的下边距 ——
+   那 8px 是给「分组轴 → 候选列表」留的，这两颗按钮下面紧跟的是超限警告，
+   .fold 与警告各有自己的间距，再叠 8px 会把它们顶开 */
+.iso-pick-row {
+  margin-bottom: 0;
+  margin-top: 8px;
+}
+/* 当前生效的那一轴：实心底 + 亮字，和另一轴拉开差距 */
+.iso-axis-on {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: rgba(83, 107, 169, 0.18);
+  font-weight: 600;
+}

@@ -279,10 +279,12 @@ test('卡内每个字段名都能被该卡的搜索索引命中（label/keys 覆
   const app = read('src/App.vue')
   // SEARCH_INDEX 已移至 constants/display.ts
   const displayConst = read('src/constants/display.ts')
-  // 与上一测试同口径：锚点也可能在 views/ 下的异步组件里
-  const appSrc = app + '\n' + fs.readdirSync(new URL('../src/views', import.meta.url))
-    .filter((f) => f.endsWith('.vue'))
-    .map((f) => read(`src/views/${f}`)).join('\n')
+  // 与上一测试同口径：锚点也可能在 views/ 下的异步组件里。
+  // ⚠️ 字段归属必须**按文件**切：卡片拆出的片段组件（如 UsagePriceBox / UsageModelShare）
+  // 自身没有 <section>，若把全部视图拼成一个大字符串再按 <section> 分段，片段里的字段会
+  // 落到「上一个文件的最后一张卡」名下（实测：单价 / 币种 / 汇率被算到 timer 卡）。
+  const viewFiles = fs.readdirSync(new URL('../src/views', import.meta.url)).filter((f) => f.endsWith('.vue'))
+  const sources = [['App.vue', app], ...viewFiles.map((f) => [f, read(`src/views/${f}`)])]
 
   // 解析 SEARCH_INDEX（同上一测试的取法）
   const block = displayConst.match(/export const SEARCH_INDEX[^=]*=\s*\{([\s\S]*?)\n\}/)
@@ -296,35 +298,50 @@ test('卡内每个字段名都能被该卡的搜索索引命中（label/keys 覆
   // 与运行时 normSearch 一致：小写 + 删空白（App.vue 是中文界面，lowercase 只影响英文词）
   const norm = (s) => s.toLowerCase().replace(/\s+/g, '')
 
-  // 卡片分段（同上一测试）：边界取任意 <section>，只有带 data-search 的段落才算某张卡的字段
-  const noComment = appSrc.replace(/<!--[\s\S]*?-->/g, '')
-  const sections = []
-  for (const m of noComment.matchAll(/<section\b[^>]*>/g)) {
-    const km = m[0].match(/data-search="([A-Za-z0-9_]+)"/)
-    sections.push({ key: km ? km[1] : '', start: m.index + m[0].length, at: m.index })
+  // 卡片分段（同上一测试）：边界取任意 <section>，只有带 data-search 的段落才算某张卡的字段。
+  // 逐个文件切，避免片段组件的内容漏进别的文件的卡（见上方注释）。
+  // 片段组件（整份文件没有 <section>）不丢检查：找到 import 它的那个视图，
+  // 若该视图只有一张卡，就把片段里的字段归到那张卡名下（例如 UsagePriceBox → usage）。
+  const cardKeysOf = (src) => [...src.matchAll(/data-search="([A-Za-z0-9_]+)"/g)].map((m) => m[1])
+  const fragmentOwner = (fileName) => {
+    const mod = fileName.replace(/\.vue$/, '')
+    for (const [, src] of sources) {
+      if (!src.includes(`from './${mod}'`)) continue
+      const keys = cardKeysOf(src)
+      if (keys.length === 1) return keys[0]
+    }
+    return ''
   }
-
-  // 每张卡的用户可见字段名：只抠 <span class="label">（允许带修饰类）。动作按钮（删除 / 取消 /
-  // 复制地址这类 link-btn / utils-btn）不算字段 —— 它们是操作不是设置项，逐个配词没有意义。
-  // 字段名取「主干」：剥标签/插值后，再去掉括号补充说明（全角（…）与半角 (…)）与引号——
-  // 说明句不可能也不该要求关键词覆盖（如「音量（0–100%）」只需覆盖「音量」）；
-  // 主干不足 2 字的（「·」、动态插值剥完剩下的空壳）也不是检索目标，直接丢弃。
   const fieldNamesOf = {}
-  for (let i = 0; i < sections.length; i++) {
-    if (!sections[i].key) continue
-    const seg = noComment.slice(sections[i].start, sections[i + 1] ? sections[i + 1].at : undefined)
-    const raws = []
-    for (const m of seg.matchAll(/<span class="label[^"]*">([\s\S]*?)<\/span>/g)) raws.push(m[1])
-    const coreOf = (s) => s
-      .replace(/<[^>]+>/g, '')
-      .replace(/\{\{[^}]*\}\}/g, '')
-      .replace(/（[^（）]*）/g, '')
-      .replace(/\([^()]*\)/g, '')
-      .replace(/[「」『』「」""'']/g, '')
-      .replace(/\s+/g, ' ')
-      .trim()
-    const names = raws.map(coreOf).filter((s) => s.length >= 2)
-    fieldNamesOf[sections[i].key] = [...new Set(names)]
+  for (const [fileName, src] of sources) {
+    const noComment = src.replace(/<!--[\s\S]*?-->/g, '')
+    let sections = []
+    for (const m of noComment.matchAll(/<section\b[^>]*>/g)) {
+      const km = m[0].match(/data-search="([A-Za-z0-9_]+)"/)
+      sections.push({ key: km ? km[1] : '', start: m.index + m[0].length, at: m.index })
+    }
+    if (!sections.some((s) => s.key)) {
+      const owner = fragmentOwner(fileName)
+      // 归不到唯一一张卡就跳过（多卡视图里的片段无法自动判定归属，宁可漏检也不误判）
+      if (!owner) continue
+      sections = [{ key: owner, start: 0, at: 0 }]
+    }
+    for (let i = 0; i < sections.length; i++) {
+      if (!sections[i].key) continue
+      const seg = noComment.slice(sections[i].start, sections[i + 1] ? sections[i + 1].at : undefined)
+      const raws = []
+      for (const m of seg.matchAll(/<span class="label[^"]*">([\s\S]*?)<\/span>/g)) raws.push(m[1])
+      const coreOf = (s) => s
+        .replace(/<[^>]+>/g, '')
+        .replace(/\{\{[^}]*\}\}/g, '')
+        .replace(/（[^（）]*）/g, '')
+        .replace(/\([^()]*\)/g, '')
+        .replace(/[「」『』「」""'']/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+      const names = raws.map(coreOf).filter((s) => s.length >= 2)
+      fieldNamesOf[sections[i].key] = [...new Set([...(fieldNamesOf[sections[i].key] || []), ...names])]
+    }
   }
 
   // 覆盖判定 = 「弱可达」：字段主干里**存在**任一 ≥2 字的子串出现在该卡「label+keys」串里。

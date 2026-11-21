@@ -1,0 +1,313 @@
+/* 「形象」卡的缩略图格子（画廊 + 下段两批可下载 + 父级「气泡图」网格）。
+   原先各留一份 scoped 副本：AssetsSkinsCard.vue 与本文件（父级 AssetsView.vue），
+   因为 scoped 样式跨不了组件，而两处用的是同一套 class。收成全局一份后，
+   「一格长什么样」只有这一个来源 —— 改一次两边同时生效。
+   类名一律以 .skin- 开头，不会误伤别处（check-orphan-css 按 class 名归属检查）。
+   顺序保持原 scoped 块的顺序，后写的修饰类仍能压住前面的基准规则。 */
+
+/* 缩略图网格。棋盘格底让透明 PNG 的透明区域能看出来 */
+.skin-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+/* 一格 = 一个 64×64 的预览图框。操作（置顶 / 随机 / 删）已改为悬停时浮在图上
+   （见 .skin-cell-ops），格内常态只有图 +「使用中 / 下载」角标，网格紧凑干净。
+   .skin-box 是「图 + 角标 + 操作条」的定位锚。 */
+.skin-cell {
+  position: relative;
+  display: block;
+  width: 64px;
+}
+/* 预览图框：虚线棋盘底（透明图能看出透明区）+ 圆角描边，挂在 .skin-box 上，
+   这样内置形象（没有 pick 包裹层）与其它格长得一样 */
+.skin-box {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background-color: #fff;
+  background-image: linear-gradient(45deg, rgba(0, 0, 0, 0.07) 25%, transparent 25%, transparent 75%, rgba(0, 0, 0, 0.07) 75%),
+    linear-gradient(45deg, rgba(0, 0, 0, 0.07) 25%, transparent 25%, transparent 75%, rgba(0, 0, 0, 0.07) 75%);
+  background-size: 10px 10px;
+  background-position: 0 0, 5px 5px;
+}
+/* 图片与角标各自裁圆角 —— 不能给 .skin-box 加 overflow:hidden，
+   否则「使用中」的外发光（box-shadow 画在边框外）会被裁掉看不见 */
+.skin-cell-img,
+.skin-cell-broken,
+.skin-cell-none {
+  border-radius: 8px;
+  overflow: hidden;
+}
+.skin-cell-pick {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+.skin-cell.active .skin-box {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(83, 107, 169, 0.28);
+}
+.skin-cell-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.skin-cell-none {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  font-size: 11px;
+  color: var(--fg-dim);
+}
+/* 缩略图读到一半失败（文件被外部删了、动图解码失败、data URL 超长被截断等）也要给个反馈，
+   不能留一块空白格让人以为「没导入进来」。JS 侧把该格标记成 thumbBroken，这里只负责显示 */
+.skin-cell-broken {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  font-size: 11px;
+  color: var(--fg-dim);
+  text-align: center;
+  line-height: 1.4;
+}
+/* 悬停浮出的操作条（远程格子的「删」）：不铺满整条的深色遮罩 ——
+   只给按钮各自底色的淡淡渐变托底，尽量减少对图的遮挡 */
+.skin-cell-ops {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 1px;
+  border-radius: 8px 8px 0 0;
+  background: linear-gradient(rgba(0, 0, 0, 0.5), rgba(0, 0, 0, 0));
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+.skin-cell:hover .skin-cell-ops,
+.skin-cell:focus-within .skin-cell-ops,
+.skin-cell.active .skin-cell-ops {
+  opacity: 1;
+  pointer-events: auto;
+}
+.skin-op {
+  flex: 0 0 auto;
+  padding: 0 2px;
+  font-size: 10px;
+  line-height: 1.5;
+  border: none;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  cursor: pointer;
+}
+.skin-op.danger {
+  background: rgba(210, 70, 70, 0.9);
+}
+.skin-op:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+/* 普通选中（.skin-cell.picked）：单击缩略图切换选中，供「整理」面板里
+   「选中的 N 张」那一段作用。可多选，所以是「集合里的每个都描边」而不是单选高亮。
+   与「使用中」（右下角 .skin-cell-tag）区分开 —— 选中只是「接下来要操作它」，不等于启用。 */
+.skin-cell.picked {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.skin-cell.picked .skin-box {
+  background: var(--accent-weak);
+}
+.skin-cell-tag {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  padding: 0 3px;
+  font-size: 9px;
+  line-height: 1.4;
+  border-radius: 6px 0 6px 0;
+  background: rgba(83, 107, 169, 0.9);
+  color: #fff;
+  pointer-events: none;
+}
+/* 序号（左下角）：让排序的效果可验证，也方便描述「第几张」。
+   放左下而不是左上 —— 顶部整条被悬停操作条（.skin-cell-ops）占据，序号在左上会被按钮盖住；
+   右下角是「使用中」角标，左下角空着，正好错开。
+   悬停时淡出：操作条要盖住上半张图的视觉重心，序号此刻已不必要，隐去更清爽 */
+.skin-cell-idx {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  min-width: 13px;
+  padding: 0 3px;
+  font-size: 9px;
+  line-height: 13px;
+  text-align: center;
+  color: #fff;
+  border-radius: 0 6px 0 6px;
+  background: rgba(0, 0, 0, 0.32);
+  pointer-events: none;
+  z-index: 1;
+  transition: opacity 0.12s ease;
+}
+.skin-cell:hover .skin-cell-idx,
+.skin-cell:focus-within .skin-cell-idx,
+.skin-cell.dragging .skin-cell-idx {
+  opacity: 0;
+}
+/* 拖拽排序：源格半透明表示「正在被搬走」；落点格用左侧/右侧一条竖线提示插入位置。
+   指示线用 ::before/::after 画，避免再加 DOM 节点影响 flex 布局。 */
+.skin-cell.dragging {
+  opacity: 0.4;
+}
+.skin-cell.drop-before::before,
+.skin-cell.drop-after::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.skin-cell.drop-before::before {
+  left: -2px;
+}
+.skin-cell.drop-after::after {
+  right: -2px;
+}
+/* 可拖拽时给个抓手指针 */
+.skin-cell[draggable='true'] .skin-cell-pick {
+  cursor: grab;
+}
+.skin-cell.dragging .skin-cell-pick {
+  cursor: grabbing;
+}
+/* 「下载」角标：贴在图片左上角（.skin-cell-tag 占右下角）。
+   只服务「未下载 · 可下载」一种语义（已下载的不再贴角标） */
+.skin-cell-badge {
+  position: absolute;
+  left: 0;
+  top: 0;
+  padding: 0 3px;
+  font-size: 9px;
+  line-height: 1.4;
+  border-radius: 0 0 6px 0;
+  background: rgba(83, 107, 169, 0.9);
+  color: #fff;
+  pointer-events: none;
+  white-space: nowrap;
+}
+/* 缩略图缺失 / 加载失败（文件被外部删了、动图解码失败、data URL 超长被截断等）都要给整格套警示色，
+   一眼能从一片正常格里认出「这张坏了要重导」。三档（后两档都套警示色）：
+   - .broken：thumb 有值但解码失败（@error 置位），文案「预览失败」—— 大概率文件损坏
+   - 文件丢失：清单还在、size 为 0，文案「文件丢失」—— 文件已被删，整格按 .broken 套色
+   - .noprev：size 正常但缩略图欠补，文案「无预览」—— 能正常用，只是还没长出缩略图 */
+.skin-cell.broken .skin-box,
+.skin-cell.noprev .skin-box {
+  border-color: rgba(200, 90, 60, 0.75);
+  background-color: rgba(200, 90, 60, 0.08);
+}
+/* 未下载的远程形象：整格压暗 + 缩略图降饱和，一眼看出「还没下来」，
+   但缩略图仍可见 —— 让用户在下手前看得见长什么样 */
+.skin-cell.is-remote .skin-cell-img {
+  opacity: 0.45;
+  filter: grayscale(0.7);
+}
+.skin-cell.is-remote .skin-cell-tag {
+  background: rgba(0, 0, 0, 0.45);
+}
+/* 「正在使用的那张已移出插件包、还没下载回来」：标签改成警示色，并且不再被
+   .is-remote 的压暗覆盖 —— 这张是用户最该看见和点的一张 */
+.skin-cell-tag.warn {
+  background: rgba(200, 120, 30, 0.92);
+}
+.skin-cell.is-remote .skin-cell-tag.warn {
+  background: rgba(200, 120, 30, 0.92);
+}
+/* 随机态标记：**一枚圆点，靠颜色区分**（2026-10-08 反馈：不要文字）。
+   此前「不参与随机」是通栏文字角标，盖住缩略图底部、还和左下角序号抢位置，读起来也慢。
+   现在两种态共用同一枚点：同尺寸、同位置（右上角 —— 右下角是「使用中」、左上角是「下载」、
+   左下角是序号，只剩这里不打架），只有颜色不同。绿点沿用「外观」页图例那枚的形态与配色。
+   小圆点 + 一点白色描边：缩略图明暗不定时也能看清；pointer-events:none 不吃
+   缩略图上的单击选中 / 双击使用。 */
+.skin-cell-pool-dot {
+  position: absolute;
+  right: 3px;
+  top: 3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.65);
+  pointer-events: none;
+}
+.skin-cell-pool-dot.is-on {
+  background: var(--ok);
+}
+/* 用中性灰而非红色 —— 这不是错误态，只是用户主动排除的一张，标红会让人以为这张图有问题 */
+.skin-cell-pool-dot.is-off {
+  background: rgba(120, 126, 138, 0.9);
+}
+/* 「导入」格：内容为「＋ / 导入」，位置与其它 64×64 图框对齐。
+   边框用实线、底色与 .skin-box 同款棋盘 —— 夹在一排棋盘格里它是一枚正常的「加图」按钮 */
+.skin-cell-add {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  gap: 1px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  background-color: #fff;
+  background-image: linear-gradient(45deg, rgba(0, 0, 0, 0.07) 25%, transparent 25%, transparent 75%, rgba(0, 0, 0, 0.07) 75%),
+    linear-gradient(45deg, rgba(0, 0, 0, 0.07) 25%, transparent 25%, transparent 75%, rgba(0, 0, 0, 0.07) 75%);
+  background-size: 10px 10px;
+  background-position: 0 0, 5px 5px;
+  color: var(--fg-dim);
+  cursor: pointer;
+}
+.skin-cell-add:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.skin-cell-add-plus {
+  font-size: 18px;
+  line-height: 1;
+}
+.skin-cell-add-txt {
+  font-size: 11px;
+}
+/* 下段「可下载形象」里的两个子分组标题（随包内置 / 共享角色）比段标题再低一级：
+   不画上边框（同属「可下载形象」这一段的内部细分），只用更小的字号与更浅的颜色区分。
+   归属全局的道理同这批格子：标题与网格一起由 AssetsSkinsCard.vue 与 RemoteSkinGroup.vue 渲染，
+   两边各来一份 scoped 副本只会漂移 */
+.skin-sub-title {
+  margin: 12px 0 6px;
+  font-size: 12px;
+  color: var(--fg-dim);
+}
+.skin-sub-title em {
+  font-style: normal;
+  font-size: 11px;
+  color: var(--fg-faint);
+}

@@ -18,7 +18,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import os from 'node:os'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
 // ── utools 桩：cryptoStorage 回带 platformToken 的对象，让调用走到联网分支 ──
 globalThis.utools = {
@@ -62,8 +62,7 @@ const badJson = () => ({
 })
 const netErr = () => { throw new TypeError('fetch failed') }
 
-const require = createRequire(import.meta.url)
-const settings = require('../public/preload/lib/settings.js')
+const settings = loadLib('settings')
 
 function setFetch(impl) { fetchStub.impl = impl }
 

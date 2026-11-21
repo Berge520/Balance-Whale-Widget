@@ -13,7 +13,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
 // ── utools 桩（与 dsh-elevate.test.mjs 同口径：dsh.js 顶层会读 whale:config）──
 globalThis.utools = {
@@ -25,8 +25,7 @@ globalThis.utools = {
   },
 }
 
-const require = createRequire(import.meta.url)
-const dsh = require('../public/preload/lib/dsh.js')
+const dsh = loadLib('dsh')
 const { __state: st, __watchChildGone } = dsh
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))

@@ -15,6 +15,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import api from '../public/preload/lib/api.js'
+import parse from '../public/preload/lib/model-parse.js'
 import constants from '../public/preload/lib/constants.js'
 
 const { pickBalanceInfo, pickPath, pathNum } = api
@@ -117,6 +118,34 @@ test('pickPath 条件段支持 & 多条件与 | 多值', () => {
   assert.equal(pickPath(body, 'data.limits[type=NOPE|NAH].percentage'), undefined)
   // 只有 & 没有值的空段（如 a[&]）当条件非法处理
   assert.equal(pickPath(body, 'data.limits[&].percentage'), undefined)
+})
+
+// ── 纯解析层 model-parse.js ──
+// 拆出去的实现与 api.js 的再导出必须是同一引用：否则两处各持一份，
+// 改了一边另一边静默不动（单测全绿但宿主走的是旧解析）。
+test('model-parse：可直接加载，且 api 的再导出是同一引用', () => {
+  assert.equal(api.pickPath, parse.pickPath)
+  assert.equal(api.pathNum, parse.pathNum)
+  assert.equal(api.modelMoney, parse.modelMoney)
+  assert.equal(api.modelBusinessError, parse.modelBusinessError)
+})
+
+test('normResetAt：秒 / 毫秒 / 微秒 / ISO 统一归一到毫秒，脏值回 0', () => {
+  assert.equal(parse.normResetAt('1700000000'), 1700000000000)
+  assert.equal(parse.normResetAt('1700000000000'), 1700000000000)
+  assert.equal(parse.normResetAt('1700000000000000'), 1700000000000)
+  assert.equal(parse.normResetAt('2026-10-03T18:00:00+08:00'), Date.parse('2026-10-03T18:00:00+08:00'))
+  assert.equal(parse.normResetAt(''), 0)
+  assert.equal(parse.normResetAt('abc'), 0)
+  assert.equal(parse.normResetAt(null), 0)
+})
+
+test('quotaWindow：已用百分比 / 剩余百分比 / 剩余+总量三种形态，取不到返回 null', () => {
+  assert.deepEqual(parse.quotaWindow({ usedPctPath: 'a' }, { a: 42 }), { usedPct: 42, resetAt: 0 })
+  assert.deepEqual(parse.quotaWindow({ remainPctPath: 'r' }, { r: 30 }), { usedPct: 70, resetAt: 0 })
+  assert.deepEqual(parse.quotaWindow({ remainPath: 'r', totalPath: 't' }, { r: 25, t: 100 }), { usedPct: 75, resetAt: 0 })
+  assert.equal(parse.quotaWindow({ usedPctPath: 'a' }, {}), null)
+  assert.equal(parse.quotaWindow({}, { a: 1 }), null)
 })
 
 test('智谱模板按 type+unit 挑条目解析双窗口（防写回下标）', () => {

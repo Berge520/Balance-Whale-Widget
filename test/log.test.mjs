@@ -21,6 +21,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 
+// 本文件要按用例清 require.cache 重载 log.js（见 loadLog），故保留自己的 require：
+// helpers/lib.mjs 不做热重载，且 log.js 的轮转 / 折叠状态是模块级变量，必须重新求值
 const require = createRequire(import.meta.url)
 const LOG_PATH = require.resolve('../public/preload/lib/log.js')
 

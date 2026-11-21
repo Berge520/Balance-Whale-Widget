@@ -12,10 +12,9 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
-const require = createRequire(import.meta.url)
-const { setWidgetTimerState, resetWidgetTimerState, widgetTimerState } = require('../public/preload/lib/widget-timer-state.js')
+const { setWidgetTimerState, resetWidgetTimerState, widgetTimerState } = loadLib('widget-timer-state')
 
 const idle = { running: false, paused: false, finished: false, active: false, occupy: '' }
 

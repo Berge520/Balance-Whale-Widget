@@ -1,0 +1,118 @@
+/* ===== utils 按钮：全页统一按钮外观（单一来源）=====
+   为什么放在这里（真全局块）而不是各 .vue 的 <style scoped>：
+   本项目的 .vue 全都只有 scoped 块，子组件渲染的元素带的是**自己的**哈希，
+   父组件的 scoped 规则一律匹配不上 —— 这个坑已经踩过三次（.m-* / .chart-* 静默失效、
+   App.vue 那套 .range-tab 至今无样式）。按钮又散在 6 个文件里，写在 scoped 就是
+   逐文件复制、改一处漏一处。所以按钮基准只有这一处，各文件删掉自己的复刻版。
+
+   参数与原先 dsh Tab 内那套（.dsh-card .patch-btn 等）逐字一致，故 dsh 分组观感不变。
+
+   utils-btn 基类只放**尺寸**，不放 margin / flex / 配色：后两项要么与所在布局强耦合
+   （如 .fold > .link-btn 要 margin-top:0、.btn-row button 要 flex:1），要么由下面
+   各 utils-* 档位给。布局微调留在各文件的 scoped 里按需覆写更清楚。
+
+   命名：`utils-` 前缀 + `utils-btn`。前者是为了不撞已有单字类名，且方便在产物里检索；
+   后者让"只想要基准尺寸、但自己有配色"的例外面板（.tab / .iso-axis-btn）也能复用。
+
+   ⚠️ utils-primary 不走 --accent：深色主题的 --accent(#8aa4e6) 偏浅，压白字对比不足，
+   主按钮单独写死这个蓝保可读性。 */
+
+/* 基准尺寸：任何按钮都能叠，只给盒模型不给配色 */
+.utils-btn {
+  padding: 4px 12px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.6;
+}
+
+/* 紧凑档：给气泡编辑器这类「一行里塞多个小按钮」的密集面板用（按泡沫模块面板 / 队列编辑器的
+   行操作按钮都是这一档）。只缩盒模型与字号，配色仍由上面的档位决定 */
+.utils-xs {
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+}
+
+/* 主操作：实心强调色 */
+.utils-primary {
+  background: #536ba9;
+  border-color: #536ba9;
+  color: #fff;
+}
+
+/* 次操作：半透明蓝底 + 蓝字描边（主题变量，深色模式自动换亮蓝，不再隐形） */
+.utils-secondary {
+  background: var(--accent-weak);
+  border-color: var(--line);
+  color: var(--accent);
+}
+
+/* 危险操作：半透明红底 + 红字描边（随 --err 令牌深浅各换一份） */
+.utils-danger {
+  background: var(--err-weak);
+  border-color: var(--err-line);
+  color: var(--err);
+}
+
+/* 禁用态压过各 scoped 里的 `:disabled { opacity: .45 }`：
+   后者特异性 (0,2,0)，全局 `button.utils-btn:disabled` 为 (0,2,1)，必然胜出。
+   用 0.45 而非全局那条的 grayscale —— dsh 那套原本就是压暗不脱色，保持一致。 */
+button.utils-btn:disabled {
+  filter: none;
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* hover 只兑 border-color，且仅限前两档：危险档 hover 保持红边（改蓝边会语义错乱） */
+button.utils-secondary:hover:not(:disabled),
+button.utils-outline:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+/* 「正在执行」的按钮：从「一起变灰」变成「只有它自己在呼吸」，让用户一眼看出
+   是哪个动作在跑（其余按钮变灰是防重入，不代表它们在执行）。
+   原先写在 AccelView 的 scoped 块里，日志 / 获取方式两张折叠区拆成子组件后要共用同一套，
+   故上提到全局（与 .card-sub 同一处理方式），各卡不再留副本。
+   **必须动 filter 而不是 opacity**：执行中的按钮同时带 disabled，
+   全局 `button.utils-btn:disabled`（0,2,1）会把 opacity 压成固定值，呼吸完全看不出来；
+   filter 是独立属性，不与之打架，亮度脉动在灰底上也比透明度更明显。
+   下面那条 `button.utils-btn.btn-busy:disabled`（0,3,1）则专门抢回 opacity，
+   让「禁用」与「在动」同时可读 —— 两者互不干扰。 */
+button.btn-busy {
+  animation: btn-busy 1.2s ease-in-out infinite;
+  /* 除亮度脉动外再给一圈描边：脉动靠余光能看见，但用户视线不在按钮上时
+     容易漏；描边是静态高对比，扫一眼就知道是哪个在跑 */
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 1px var(--accent);
+}
+button.utils-btn.btn-busy:disabled {
+  opacity: 1;
+  cursor: default;
+}
+@keyframes btn-busy {
+  0%, 100% { filter: brightness(0.8); }
+  50% { filter: brightness(1.25); }
+}
+/* 尊重系统「减少动态效果」，但**不能直接 animation: none**：
+   这个动效承载的是「操作正在进行」的功能信息，直接关掉后用户分不清
+   按钮是卡住了还是在跑（且本机 Windows「动画效果」关闭时，
+   Chromium 会把 UserPreferencesMask 映射成 prefers-reduced-motion: reduce，
+   等于默认就命中这条）。
+   所以这里保留动效、只把节奏放慢、幅度收窄 —— 原来的 1.2s 脉动对
+   前庭敏感人群是负担，改成 2.4s + 更小幅度的亮度变化仍能传达「在动」。
+   注：降级规则必须定义在 @media 外、用同名覆盖 —— 嵌套在 @media 内的
+   @keyframes 在部分 Chromium 版本里不参与层叠，动画会直接失效 */
+@media (prefers-reduced-motion: reduce) {
+  button.btn-busy {
+    animation-duration: 2.4s;
+  }
+}
+
+/* 描边档：给 .export-btn / .detail-toggle 这类"透明底 + 灰字 + 灰描边"用 */
+.utils-outline {
+  background: transparent;
+  border-color: var(--line);
+  color: var(--fg-dim);
+}

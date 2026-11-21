@@ -72,7 +72,14 @@ const CONSUMERS = process.env.CDS_CONSUMERS
       'public/preload/services.js',
       ...readdirSync(path.join(root, 'public/preload/lib')).filter((f) => f.endsWith('.js') && f !== 'store.js')
         .map((f) => `public/preload/lib/${f}`),
+      // P1 宿主切面拆出的域模块（lib/settings/<domain>.js）：配置键的读取点会随实现一起搬进去，
+      // 漏扫就会把「已接线」误判成死键（guideDone 在首次运行引导域里就是这种）
+      ...readdirSync(path.join(root, 'public/preload/lib/settings')).filter((f) => f.endsWith('.js'))
+        .map((f) => `public/preload/lib/settings/${f}`),
       'src/App.vue',
+      // P2 设置页去枢纽化拆出的域（src/composables/*.ts）：配置键的读取点会随实现一起搬进去，
+      // 漏扫就会把「已接线」误判成死键（dshExportCred / dshExportNoMod 在配置回填域里就是这种）
+      ...readdirSync(path.join(root, 'src/composables')).filter((f) => f.endsWith('.ts')).map((f) => `src/composables/${f}`),
       ...readdirSync(path.join(root, 'src/views')).filter((f) => f.endsWith('.vue')).map((f) => `src/views/${f}`),
       ...readdirSync(path.join(root, 'src/components')).filter((f) => f.endsWith('.vue')).map((f) => `src/components/${f}`),
     ]

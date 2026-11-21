@@ -1,10 +1,9 @@
 // test/reminders.test.mjs
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
+import { loadLib } from './helpers/lib.mjs'
 
-const require = createRequire(import.meta.url)
-const { normRemind, latestDueMs, initialRemindedFor, scanDue, runDueTick } = require('../public/preload/lib/reminders.js')
+const { normRemind, latestDueMs, initialRemindedFor, scanDue, runDueTick } = loadLib('reminders')
 
 // 2026-10-31 是周六（本地时区）。固定用本地 Date 构造，避免 UTC 偏移干扰。
 const at = (y, mo, d, h, mi) => new Date(y, mo - 1, d, h, mi, 0, 0).getTime()
