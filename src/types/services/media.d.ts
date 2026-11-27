@@ -30,6 +30,8 @@ export interface BgVideoDownloadResult {
   bytes?: number
   source?: string
   error?: string
+  // 用户中途点了「取消下载」：ok 为 false，但不是故障
+  cancelled?: boolean
 }
 
 // 背景 / 片头媒体库（用户导入的图片 / 视频）

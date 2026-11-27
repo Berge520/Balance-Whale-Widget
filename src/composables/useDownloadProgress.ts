@@ -22,6 +22,8 @@ export function useDownloadProgress(opts: {
   const DL_TICK_MS = 250
   const DL_DONE_KEEP_MS = 8000
   const DL_CLOCK_SLACK_MS = 2000
+  // 终态：完成 / 失败 / 用户取消。三者都不会再变，轮询可以停；取消按灰色呈现，不当故障
+  const isTerminal = (s: DownloadProgress) => s.phase === 'done' || s.phase === 'failed' || s.phase === 'cancelled'
   function dlScheduleClear() {
     if (dlClearTimer) return
     dlClearTimer = window.setTimeout(() => {
@@ -34,13 +36,13 @@ export function useDownloadProgress(opts: {
     try {
       s = opts.getServices().downloadProgress?.() || null
     } catch (err) { /* 预期分支：宿主快照读不到就当作没有进度，不影响下载本身 */ }
-    if (s && (s.phase === 'done' || s.phase === 'failed')
+    if (s && isTerminal(s)
       && Date.now() - Number(s.at || 0) > DL_DONE_KEEP_MS + DL_CLOCK_SLACK_MS) {
       s = null
     }
     dlProgress.value = s
     if (!s) { dlTickStop(); return }
-    if (s.phase === 'done' || s.phase === 'failed') {
+    if (isTerminal(s)) {
       // 终态不会再变，停轮询；但结果要留一会儿让人看清，到点再清场
       dlTickStop()
       dlScheduleClear()

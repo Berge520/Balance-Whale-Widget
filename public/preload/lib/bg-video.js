@@ -24,7 +24,7 @@ const {
   BG_VIDEO_LICENSE_URL,
 } = require('./constants')
 const { log, logErr } = require('./log')
-const { errMsg, readBodyWithProgress, sha256 } = require('./util')
+const { errMsg, readBodyWithProgress, sha256, abortSignalWithTimeout } = require('./util')
 const dlp = require('./download-progress')
 const { dataDir } = require('./data-dir')
 
@@ -87,28 +87,36 @@ function labelOf(url) {
   return '直连 raw.githubusercontent.com'
 }
 
-// 单源取体并校验；任何一步不过都抛错，供候选链顺延
+// 单源取体并校验；任何一步不过都抛错，供候选链顺延。
+// signal 同 assets-packs：单源超时 + 用户取消合并。
 async function fetchFrom(url, expectSha, expectBytes, fetchImpl) {
-  const res = await fetchImpl(url, { signal: AbortSignal.timeout(BG_VIDEO_TIMEOUT_MS) })
-  if (!res.ok) throw new Error('HTTP ' + res.status + ' ' + (res.statusText || ''))
-  const buf = await readBodyWithProgress(res, (received, total) => dlp.progress(received, total))
-  if (!buf.length) throw new Error('下载到空内容')
-  if (buf.length > BG_VIDEO_MAX_BYTES) throw new Error('文件异常大（' + buf.length + ' 字节）')
-  if (expectBytes && buf.length !== expectBytes) {
-    throw new Error('体积不符（期望 ' + expectBytes + '，实际 ' + buf.length + '）')
+  const combo = abortSignalWithTimeout(BG_VIDEO_TIMEOUT_MS, dlp.signal())
+  try {
+    const res = await fetchImpl(url, { signal: combo.signal })
+    if (!res.ok) throw new Error('HTTP ' + res.status + ' ' + (res.statusText || ''))
+    const buf = await readBodyWithProgress(res, (received, total) => dlp.progress(received, total))
+    if (!buf.length) throw new Error('下载到空内容')
+    if (buf.length > BG_VIDEO_MAX_BYTES) throw new Error('文件异常大（' + buf.length + ' 字节）')
+    if (expectBytes && buf.length !== expectBytes) {
+      throw new Error('体积不符（期望 ' + expectBytes + '，实际 ' + buf.length + '）')
+    }
+    dlp.phase('verify')
+    const digest = sha256(buf)
+    if (expectSha && digest !== expectSha) {
+      logErr('[whale][bg-video] 校验失败', url, 'got ' + digest)
+      throw new Error('校验失败（内容与预期不符）')
+    }
+    return { buf: buf, url: url }
+  } finally {
+    combo.cleanup()
   }
-  dlp.phase('verify')
-  const digest = sha256(buf)
-  if (expectSha && digest !== expectSha) {
-    logErr('[whale][bg-video] 校验失败', url, 'got ' + digest)
-    throw new Error('校验失败（内容与预期不符）')
-  }
-  return { buf: buf, url: url }
 }
 
 async function fetchWithChain(fetchImpl, expectSha, expectBytes) {
   const attempts = []
   for (const url of BG_VIDEO_URLS) {
+    // 取消后不再顺延：用户点的是「别下了」，不是「换个源再试」
+    if (dlp.isCancelled()) break
     const label = labelOf(url)
     try {
       dlp.source(url, label)
@@ -116,11 +124,13 @@ async function fetchWithChain(fetchImpl, expectSha, expectBytes) {
       attempts.push(label + '：成功')
       return { item: got, attempts: attempts }
     } catch (err) {
+      if (dlp.isCancelled()) break
       const why = errMsg(err)
       attempts.push(label + '：' + why)
       logErr('[whale][bg-video] 下载源失败，顺延下一个', label, why)
     }
   }
+  if (dlp.isCancelled()) throw new Error('已取消下载')
   throw new Error('所有下载源都失败 —— ' + attempts.join('；'))
 }
 
@@ -139,6 +149,8 @@ async function download(opts) {
   dlp.phase('connect', { label: '正在连接下载源…' })
   try {
     const res = await fetchWithChain(fetchImpl, expectSha, expectBytes)
+    // 取包完成到写盘之间没有 await 点：写之前最后确认一次，避免用户点了取消还落下几 MB 文件
+    if (dlp.isCancelled()) throw new Error('已取消下载')
     dlp.phase('install', { label: '正在写入视频…', total: res.item.buf.length })
     const dirPath = dir()
     const target = filePath()
@@ -158,6 +170,12 @@ async function download(opts) {
     return { ok: true, bytes: res.item.buf.length, source: res.item.url }
   } catch (err) {
     const why = errMsg(err)
+    // abort 抛出来也是普通 Error：先看取消标志，别把用户主动取消记成失败刷日志
+    if (dlp.isCancelled()) {
+      dlp.end(false, 0)
+      log('[whale][bg-video] 下载已取消')
+      return { ok: false, cancelled: true, error: '已取消下载' }
+    }
     dlp.end(false, 0)
     logErr('[whale][bg-video] 下载视频壁纸失败', why)
     return { ok: false, error: why }

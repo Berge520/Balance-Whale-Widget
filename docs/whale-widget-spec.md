@@ -59,6 +59,7 @@
 | [11-build.md](spec/11-build.md) | §十一 构建与自测：安装 / 类型检查 / 单测 |
 | [11-build-release.md](spec/11-build-release.md) | §十一 续：版本号 / 副本校验 / 自测清单 / CI / 发版 |
 | [12-regressions.md](spec/12-regressions.md) | §十二 已知待修问题（v1.6.2 全量审计留档） |
+| [13-evolution.md](spec/13-evolution.md) | §十三 规模化演进计划（优先级 / 批次 / 每批完成定义） |
 
 ---
 

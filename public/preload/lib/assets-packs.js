@@ -17,8 +17,8 @@
  * 也防「下到一半被截断」的单张。整包级校验已随整包链路一并去掉。
  *
  * ── 下载源（候选链）──
- * jsDelivr CDN → 用户自填前缀 → 内置默认前缀（ghfast.top）→ raw 直连，逐个试、任一源取到合法字节即停。
- * 顺序按实测速度排（jsDelivr 比 raw 直连快约 8 倍且能拿下最大单张，见 sourceChain 注释）。
+ * 用户自填前缀（开启时排第一）→ jsDelivr CDN → 内置默认前缀（ghfast.top）→ raw 直连，
+ * 逐个试、任一源取到合法字节即停。未开自填时按实测速度排（jsDelivr 比 raw 直连快约 8 倍）。
  */
 const {
   SHARED_RAW_BASE, SHARED_CDN_BASE, SHARED_PACK_DEFAULT_PREFIX,
@@ -26,7 +26,7 @@ const {
   SHARED_PACK_TIMEOUT_MS, SHARED_PACK_MAX_BYTES,
 } = require('./constants')
 const { log, logErr } = require('./log')
-const { errMsg, readBodyWithProgress, sha256 } = require('./util')
+const { errMsg, readBodyWithProgress, sha256, abortSignalWithTimeout } = require('./util')
 const skins = require('./skins')
 const sounds = require('./sounds')
 const dlp = require('./download-progress')
@@ -108,24 +108,29 @@ function fileUrl(kind, id, ext) {
   return SHARED_RAW_BASE + kind + '/' + id + '.' + ext
 }
 
-// 候选下载源链：jsDelivr CDN → 用户自填前缀（若有）→ 内置默认前缀（ghfast）→ 真源直连。
-// 顺序按 2026-09-29 实测速度排：jsDelivr 633KB/s（最大单张 4.2s）远快于 raw 直连（同文件 60s 超时）
-// 与 ghfast（约 81KB/s），故放第一位；raw 直连保留作最后兜底（CDN 未预热/单节点故障时仍有路可走）。
-// 与 skin-packs.js#sourceChain 同规则，只是目标是单张文件而非整包。
+// 候选下载源链：用户自填前缀（若有）→ jsDelivr CDN → 内置默认前缀（ghfast）→ 真源直连。
+// 用户显式开了「使用自定义下载源」就必须先走它：jsDelivr 平时都能通，排在前面会让开关形同虚设
+//（自建代理 / 内网镜像永远轮不到，用户看到的下载源永远是 jsDelivr）。没填时才退回
+//「jsDelivr 优先」的实测最快链（633KB/s，远快于 raw 直连与 ghfast）。
+// 与 skin-packs.js#sourceChain 同口径（那边一直是自填优先），只是目标是单张文件而非整包。
 function sourceChain(prefix, origin) {
   const out = []
   const push = (u) => { if (u && !out.includes(u)) out.push(u) }
+  const p = typeof prefix === 'string' ? prefix.trim() : ''
+  if (p) push(p + origin)
   // jsDelivr 的域名与真源不同，用 origin 的路径部分（public/shared/...）拼到 CDN 基址上
   const rel = origin.slice(SHARED_RAW_BASE.length)
   push(SHARED_CDN_BASE + rel)
-  const p = typeof prefix === 'string' ? prefix.trim() : ''
-  if (p) push(p + origin)
   push(SHARED_PACK_DEFAULT_PREFIX + origin)
   push(origin)
   return out
 }
 
-function labelOf(url, origin) {
+function labelOf(url, origin, prefix) {
+  // 用户自填的地址优先标注：即使它恰好等于内置 ghfast，也要让下载记录显示「自定义加速源」——
+  // 否则标签永远是「默认加速」，用户会以为开关没生效
+  const p = typeof prefix === 'string' ? prefix.trim() : ''
+  if (p && url === p + origin) return '自定义加速源'
   if (url.indexOf(SHARED_CDN_BASE) === 0) return 'jsDelivr CDN'
   if (url === origin) return '直连 raw.githubusercontent.com'
   if (url.indexOf(origin) >= 0 && url.indexOf(SHARED_PACK_DEFAULT_PREFIX) === 0) return '默认加速 ghfast.top'
@@ -137,20 +142,27 @@ function labelOf(url, origin) {
 //  留在下方调用点，不会因合并丢失）。Content-Length 缺失时 total 记 0、显示不确定进度条。
 
 // 从单个源取单张字节并校验。任何一步不过都抛错（供候选链顺延到下一个源）。
+// signal 同时接「单源超时」与「用户取消」：取消时 body 读取立刻中断，调用方据
+// dlp.isCancelled() 区分取消与源故障（取消不再顺延下一个源）。
 async function fetchFrom(url, wantSha, fetchImpl) {
-  const res = await fetchImpl(url, { signal: AbortSignal.timeout(SHARED_PACK_TIMEOUT_MS) })
-  if (!res.ok) throw new Error('HTTP ' + res.status + ' ' + (res.statusText || ''))
-  const buf = await readBodyWithProgress(res, (received, total) => dlp.progress(received, total))
-  if (!buf.length) throw new Error('下载到空内容')
-  if (buf.length > SHARED_PACK_MAX_BYTES) throw new Error('文件异常大（' + buf.length + ' 字节）')
+  const combo = abortSignalWithTimeout(SHARED_PACK_TIMEOUT_MS, dlp.signal())
+  try {
+    const res = await fetchImpl(url, { signal: combo.signal })
+    if (!res.ok) throw new Error('HTTP ' + res.status + ' ' + (res.statusText || ''))
+    const buf = await readBodyWithProgress(res, (received, total) => dlp.progress(received, total))
+    if (!buf.length) throw new Error('下载到空内容')
+    if (buf.length > SHARED_PACK_MAX_BYTES) throw new Error('文件异常大（' + buf.length + ' 字节）')
 
-  dlp.phase('verify')
-  const digest = sha256(buf)
-  if (wantSha && digest !== wantSha) {
-    logErr('[whale][assets-packs] 单张校验失败', url, 'got ' + digest)
-    throw new Error('校验失败（内容与预期不符）')
+    dlp.phase('verify')
+    const digest = sha256(buf)
+    if (wantSha && digest !== wantSha) {
+      logErr('[whale][assets-packs] 单张校验失败', url, 'got ' + digest)
+      throw new Error('校验失败（内容与预期不符）')
+    }
+    return { buf: buf, url: url }
+  } finally {
+    combo.cleanup()
   }
-  return { buf: buf, url: url }
 }
 
 // 走候选链取单张。返回 { buf, url } 或抛错（错误里含每个源的失败原因）
@@ -158,23 +170,27 @@ async function fetchWithChain(prefix, origin, wantSha, fetchImpl) {
   const chain = sourceChain(prefix, origin)
   const attempts = []
   for (const url of chain) {
-    const label = labelOf(url, origin)
+    // 取消后不再顺延：用户点的是「别下了」，不是「换个源再试」
+    if (dlp.isCancelled()) break
+    const label = labelOf(url, origin, prefix)
     try {
       dlp.source(url, label)
       const got = await fetchFrom(url, wantSha, fetchImpl)
       attempts.push(label + '：成功')
       return { item: got, attempts: attempts }
     } catch (err) {
+      if (dlp.isCancelled()) break
       const why = errMsg(err)
       attempts.push(label + '：' + why)
       logErr('[whale][assets-packs] 下载源失败，顺延下一个', label, why)
     }
   }
+  if (dlp.isCancelled()) throw new Error('已取消下载')
   throw new Error('所有下载源都失败 —— ' + attempts.join('；'))
 }
 
 // 下载并安装单张共享角色图。已装的不重复写入。
-// opts.fetchImpl 可注入（单测）；opts.prefix 是用户自填的加速前缀（'' = 只用内置链）；
+// opts.fetchImpl 可注入（单测）；opts.prefix 是用户自填的加速前缀（'' = 只用内置链；非空 = 该源排第一，失败才顺延）；
 // opts.thumb 是缩略图的 data URL（webp / png），由设置页从打包资源 resources/thumbs 读好传来
 //（宿主自己定位不到插件目录，见下）。
 // ⚠️ 早先这里第 4 个参数写死 null，导致下载回来的共享角色一张缩略图都没有 ——
@@ -207,6 +223,12 @@ async function downloadSharedSkin(id, opts) {
     return { ok: true, id: meta.id, name: meta.name, source: res.item.url, bytes: res.item.buf.length }
   } catch (err) {
     const why = errMsg(err)
+    // abort 抛出来也是普通 Error：先看取消标志，别把用户主动取消记成失败刷日志
+    if (dlp.isCancelled()) {
+      dlp.end(false, 0)
+      log('[whale][assets-packs] 下载已取消', meta.id)
+      return { ok: false, cancelled: true, error: '已取消下载' }
+    }
     dlp.end(false, 0)
     logErr('[whale][assets-packs] 下载共享角色失败', meta.id + ': ' + why)
     return { ok: false, error: why }
@@ -243,6 +265,11 @@ async function downloadSharedSound(id, opts) {
     return { ok: true, id: meta.id, name: meta.name, source: res.item.url, bytes: res.item.buf.length }
   } catch (err) {
     const why = errMsg(err)
+    if (dlp.isCancelled()) {
+      dlp.end(false, 0)
+      log('[whale][assets-packs] 下载已取消', meta.id)
+      return { ok: false, cancelled: true, error: '已取消下载' }
+    }
     dlp.end(false, 0)
     logErr('[whale][assets-packs] 下载共享音效失败', meta.id + ': ' + why)
     return { ok: false, error: why }

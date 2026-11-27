@@ -36,6 +36,17 @@ module.exports = function createConfigDomain(deps) {
     if (cfg.onTop !== prev.onTop) deps.applyOnTop(cfg.onTop)
     if (cfg.usageMode !== prev.usageMode) deps.resetBalanceCache()
     deps.pushConfig()
+    // 退出极简：极简启动时 init 按「视图关闭」跳过了待办 / 专注统计 / 共享角色清单，
+    // 而用户配置里的 todoOn 没变（下面的差异补推不会触发），这里显式补一次，
+    // 否则菜单的待办组、随机图池会一直空着，直到用户操作或重启
+    if (prev.liteMode === true && cfg.liteMode !== true) {
+      deps.pushTodo()
+      deps.pushFocusStats()
+      deps.pushSharedSkins()
+      // 极简启动时 init 跳过了气泡图与音效本体，退出时补推，否则自定义素材要等重启才回来
+      deps.pushBubbles()
+      deps.pushSounds()
+    }
     // 「专注与待办」总开关（v1.15 由 focusOn + todoOn 合并）：刚打开时挂件手里两个快照都还是空的
     // （pushInit 只在建窗时带一次），清单与统计一起补推，否则要等用户下次改清单才出内容
     if (cfg.todoOn !== prev.todoOn) {

@@ -25,6 +25,7 @@ const assetsPacks = require('../assets-packs')
 const bgVideo = require('../bg-video')
 const media = require('../media')
 const dlp = require('../download-progress')
+const { downloadHosts } = require('../download-hosts')
 const bubbles = require('../bubbles')
 const { sendToWidget, pushConfig } = require('../widget')
 const { readConfig, patchConfig } = require('../store')
@@ -206,6 +207,17 @@ module.exports = {
   //    这样「下完了」的最终结果（命中源、落地体积）还能被看到一瞬。
   downloadProgress() {
     return dlp.snapshot()
+  },
+  // 取消当前进行中的下载（三条链路共用一份进度 / 一把 running 锁，所以不需要带 pack 参数）。
+  // abort 打断网络请求；各下载模块还会在候选链换源前、逐张写盘前查 isCancelled 立即收手。
+  // 没有进行中的下载时返回 ok:false —— 设置页据此不显示按钮，也避免误报「已取消」。
+  cancelDownload() {
+    return dlp.cancel()
+  },
+  // 下载会访问的第三方域名（设置页「使用自定义下载源」旁展示，见 lib/download-hosts.js）。
+  // 从 constants 的候选链现推，不手写副本 —— 改链时文案自动跟着变。
+  downloadHosts() {
+    return downloadHosts()
   },
   // 设置共享库某段「参加哪些槽位的播放」（取代旧的「选用到某槽位」）。
   // 改完必须重推音效：挂件那份播放列表是按 roles 现拼的，不推就还是老列表

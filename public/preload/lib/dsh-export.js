@@ -31,6 +31,7 @@ const fs = require('fs')
 const path = require('path')
 const { log, logErr } = require('./log')
 const { homeDir, errMsg, stamp } = require('./util')
+const ticket = require('./path-ticket')
 
 // 包内清单文件名。放在包根，用户解开就能看到这份 zip 是从哪来的、备了什么
 const MANIFEST_NAME = 'whale-dsh-export.json'
@@ -282,18 +283,24 @@ function verifyZip(buf) {
 }
 
 // ── 导出主流程 ──
-// opts = { outPath: string, includeCred?: boolean, at?: Date, onProgress?: (n) => void }
+// opts = { outPath?: string（仅接受 path-ticket 签发的票号）, includeCred?, at?, onProgress? }
 //   凭据是否进包**只由调用方（界面）决定**：本模块不做「默认包含」这种隐式行为
 //
-// 返回 { ok, outPath, entries, bytes, skipped, truncated, missing, error? }
+// 落点只认一次性票：上层 settings.dshExportCreate 弹保存对话框拿到路径后，
+// 应先用 ticket.issue('dsh-export', outPath) 登记、再把**票号**传到这里。
+// 第二道防线（uTools 审核 1.16.0）：即便将来有别的调用方绕开 settings 直接调本函数，
+// 它也只能落在「宿主自己弹框选过」的路径上，无法凭空指定任意位置写盘。
+// 票在拿到 outPath 后立即作废 —— 同一个票号不能重复写两次。
+//
+// 返回 { ok, exportPath, entries, bytes, skipped, truncated, missing, error? }
 //   skipped：没进包的文件及原因（凭据排除 / 读取失败 / 超限）—— 界面要展示，
 //            否则用户拿到一个「少了东西但看着正常」的包（社区踩过的坑）
 function exportAll(opts) {
   const o = opts && typeof opts === 'object' ? opts : {}
   const home = dshHome()
   if (!home) return { ok: false, error: '找不到 dsh 配置目录（$DSH_HOME 与 ~/.dsh 都不存在）' }
-  const outPath = String(o.outPath || '').trim()
-  if (!outPath) return { ok: false, error: '未指定导出位置' }
+  const outPath = ticket.consume('dsh-export', o.outPath)
+  if (!outPath) return { ok: false, error: '未指定导出位置（导出票无效或已过期）' }
 
   const rawAt = o.at instanceof Date ? o.at : new Date(o.at)
   const at = Number.isNaN(rawAt.getTime()) ? new Date() : rawAt
@@ -395,7 +402,9 @@ function exportAll(opts) {
   })
   return {
     ok: true,
-    outPath: outPath,
+    // 显式 exportPath：outPath 这个入参身份已变（现在是票号），同名复用会让调用方
+    // 误以为「回传的就是传进去的路径」，进而把它当票号再传一遍
+    exportPath: outPath,
     at: at.toISOString(),
     entries: entries.length,
     bytes: out.length,
@@ -432,8 +441,32 @@ function previewExport(opts) {
   }
 }
 
+// ── dsh 设置里「自定义 Node.js 目录」的票号口径（uTools 审核 1.16.0：真实路径不出宿主）──
+// 选择目录时只把票号交给页面，保存配置时再还原成真实路径。放在本模块而不是 settings.js：
+// 后者有体积棘轮，且本模块本就依赖 path-ticket，不存在新增环
+const NODE_DIR_KIND = 'dsh-node'
+const NODE_DIR_TEXT = '已选择自定义目录'
+// 面向页面的配置 → 页面：真实路径换成固定文案，页面只需知道「有没有自定义」
+function hideNodeDir(cfg) {
+  return String((cfg && cfg.dshNodeDir) || '') ? Object.assign({}, cfg, { dshNodeDir: NODE_DIR_TEXT }) : cfg
+}
+// 页面提交的 patch → 可落库的 patch：dshNodeDir 是票号就还原，伪造 / 被淘汰的票整个字段丢弃
+// （配置保持原值），空值原样交给 patchConfig 归一成「自动探测」
+function resolveNodeDirTicket(p) {
+  if (!p || typeof p !== 'object' || p.dshNodeDir === undefined || !String(p.dshNodeDir || '')) return p
+  const real = ticket.resolvePersistent(NODE_DIR_KIND, String(p.dshNodeDir))
+  const next = Object.assign({}, p)
+  if (real) next.dshNodeDir = real
+  else delete next.dshNodeDir
+  return next
+}
+
 module.exports = {
   MANIFEST_NAME,
+  NODE_DIR_KIND,
+  NODE_DIR_TEXT,
+  hideNodeDir,
+  resolveNodeDirTicket,
   SCHEMA,
   EXCLUDE_DIRS,
   MODULES_DIR,

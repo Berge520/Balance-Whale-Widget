@@ -7,35 +7,48 @@
  *   · update 合并写错（覆盖而非并集）→ 拉到次年天数把当年内置日子顶掉，判定倒退
  *   · 失败分支吞掉了却返回 ok:true → 设置页显示「已更新」实际没辙
  *
- * 环境：落盘走 utools.dbStorage（内存桩）。联网走注入的 globalThis.fetch 桩，CI 上同样跑，
- * 不碰真实网络与真实用户数据。
+ * 环境：覆盖层落本地磁盘缓存（disk-cache → <userData>/cache/holidays.json，临时目录桩）；
+ * 联网走注入的 globalThis.fetch 桩，CI 上同样跑，不碰真实网络与真实用户数据。
  */
-import test from 'node:test'
+import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { loadLib } from './helpers/lib.mjs'
 
-// ── utools 桩：内存 dbStorage ──
-const store = new Map()
+// ── 桩：userData 指临时目录，覆盖层走真实 disk-cache 读写 ──
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-holidays-'))
+const cacheFile = path.join(root, 'cache', 'holidays.json')
 globalThis.utools = {
+  isDev: () => true,
+  getPath: (k) => (k === 'userData' ? root : ''),
   dbStorage: {
-    getItem: (k) => (store.has(k) ? store.get(k) : null),
-    setItem: (k, v) => { store.set(k, v) },
-    removeItem: (k) => { store.delete(k) },
+    getItem: () => { throw new Error('节假日缓存不该再读 dbStorage') },
+    setItem: () => { throw new Error('节假日缓存不该再写 dbStorage') },
+    removeItem: () => { throw new Error('节假日缓存不该再删 dbStorage') },
   },
 }
+after(() => fs.rmSync(root, { recursive: true, force: true }))
 
 const holidays = loadLib('holidays')
-const { K, CN_HOLIDAYS } = loadLib('constants')
+const diskCache = loadLib('disk-cache')
+const { CN_HOLIDAYS, K } = loadLib('constants')
 
 const { isHoliday, coveredYears, update, clear, status, snapshot, restore, SOURCES, SPAN, FAIL_COOLDOWN_MS, _resetCache } = holidays
 
-// 每个用例前后都清内存缓存 + 存储，避免相互串味
+// 每个用例前后都清内存缓存 + 磁盘文件，避免相互串味
 function reset() {
-  store.clear()
+  try { fs.unlinkSync(cacheFile) } catch (err) { if (err.code !== 'ENOENT') throw err }
   _resetCache()
 }
 test.beforeEach(reset)
 test.afterEach(reset)
+
+function writeRaw(payload) {
+  fs.mkdirSync(path.dirname(cacheFile), { recursive: true })
+  fs.writeFileSync(cacheFile, JSON.stringify(payload))
+}
 
 // 造一个「某年放假日子」的源响应体（结构对齐 vsme/chinese-days 的 years/*.json）
 function yearBody(dates) {
@@ -57,21 +70,21 @@ async function withFetch(fn, impl) {
 
 // ── isHoliday：内置 ∪ 覆盖层 ────────────────────────────────────────────────
 
-test('isHoliday：内置表内的日子直接命中（无需任何存储/网络）', () => {
+test('isHoliday：内置表内的日子直接命中（无需任何缓存/网络）', () => {
   const someBuiltin = [...CN_HOLIDAYS][0]
   assert.equal(isHoliday(someBuiltin), true)
   assert.equal(isHoliday('1999-01-01'), false, '表外日子不该误判为节假日')
 })
 
 test('isHoliday：覆盖层里的日子也算节假日（用户点了更新要生效）', async () => {
-  store.set(K.cnHolidays, { fetchedAt: 1, dates: ['2030-01-01', '2030-01-02'] })
+  writeRaw({ fetchedAt: 1, dates: ['2030-01-01', '2030-01-02'] })
   _resetCache()
   assert.equal(isHoliday('2030-01-01'), true)
   assert.equal(isHoliday('2030-01-03'), false)
 })
 
 test('isHoliday：覆盖层存的是垃圾（非数组）时退化为只认内置表，不抛', () => {
-  store.set(K.cnHolidays, { dates: 'not-an-array' })
+  writeRaw({ dates: 'not-an-array' })
   _resetCache()
   const someBuiltin = [...CN_HOLIDAYS][0]
   assert.equal(isHoliday(someBuiltin), true)
@@ -79,7 +92,7 @@ test('isHoliday：覆盖层存的是垃圾（非数组）时退化为只认内�
 })
 
 test('isHoliday：覆盖层日期格式非法的条目被丢弃（防止脏数据参与判定）', () => {
-  store.set(K.cnHolidays, { fetchedAt: 1, dates: ['2030-1-1', 'garbage', '2030-01-01'] })
+  writeRaw({ fetchedAt: 1, dates: ['2030-1-1', 'garbage', '2030-01-01'] })
   _resetCache()
   assert.equal(isHoliday('2030-01-01'), true, '合法条目照常生效')
   assert.equal(isHoliday('2030-1-1'), false, '非法格式不参与判定')
@@ -88,7 +101,7 @@ test('isHoliday：覆盖层日期格式非法的条目被丢弃（防止脏数�
 // ── coveredYears：跨年兜底判据 ──────────────────────────────────────────────
 
 test('coveredYears：覆盖层里的年份被并进集合（跨年兜底看的就是它）', () => {
-  store.set(K.cnHolidays, { fetchedAt: 1, dates: ['2031-02-01', '2031-02-02'] })
+  writeRaw({ fetchedAt: 1, dates: ['2031-02-01', '2031-02-02'] })
   _resetCache()
   assert.equal(coveredYears().has('2031'), true)
 })
@@ -108,6 +121,7 @@ test('update：主源可用时不惊动备源，落盘并进入覆盖层', async
   assert.equal(tried[0], SOURCES[0](2030), '必须按序先试主源')
   assert.equal(tried.filter((u) => u === SOURCES[0](2030)).length, 1, '主源成功，当年只打一次')
   assert.ok(isHoliday('2030-01-01'), '拉到的日子要生效')
+  assert.ok(diskCache.readCache('holidays'), '覆盖层要落本地磁盘缓存')
 })
 
 test('update：主源失败时回退备源，结果不受影响', async () => {
@@ -130,6 +144,7 @@ test('update：全部源失败时 ok:false 且不抛（设置页据此提示失�
   assert.equal(r.ok, false)
   assert.ok(r.error, '失败要带原因，不能静默')
   assert.equal(isHoliday('2030-01-01'), false, '没拉到就什么都别写')
+  assert.equal(fs.existsSync(cacheFile), false, '失败不能留下缓存文件')
 })
 
 test('update：整次失败后短时间内再点不重复联网（失败冷却）', async () => {
@@ -202,7 +217,7 @@ test('update：返回结构缺 holidays 时视为该源失败，不把空表写�
 
 test('update：与已有覆盖层是并集（本次没覆盖到的旧年份不被顶掉）', async () => {
   // 先塞一条「更早年份」的旧记录
-  store.set(K.cnHolidays, { fetchedAt: 1, dates: ['2029-01-01'] })
+  writeRaw({ fetchedAt: 1, dates: ['2029-01-01'] })
   _resetCache()
 
   const r = await withFetch(async () => {
@@ -235,6 +250,7 @@ test('clear：清掉覆盖层后回到纯内置表', async () => {
   const someBuiltin = [...CN_HOLIDAYS][0]
   assert.equal(isHoliday(someBuiltin), true, '内置表不受清除影响')
   assert.equal(status().updated, false)
+  assert.equal(fs.existsSync(cacheFile), false, 'clear 要删掉本地缓存文件')
 })
 
 test('status：无覆盖层时 updated:false 并带出内置年份', () => {
@@ -264,31 +280,31 @@ test('snapshot：无覆盖层时返回 null（备份据此标注不含此项）'
   assert.equal(snapshot(), null)
 })
 
-test('snapshot：有覆盖层时原样带出存储里的载荷', () => {
+test('snapshot：有覆盖层时原样带出缓存里的载荷', () => {
   const payload = { fetchedAt: 123, dates: ['2030-01-01', '2030-01-02'], years: ['2030'] }
-  store.set(K.cnHolidays, payload)
+  writeRaw(payload)
   _resetCache()
   assert.deepEqual(snapshot(), payload)
 })
 
-test('restore：合法载荷写回存储并立即可判（备份恢复要立刻生效）', () => {
+test('restore：合法载荷写回缓存并立即可判（备份恢复要立刻生效）', () => {
   const ok = restore({ fetchedAt: 456, dates: ['2031-01-01', '2030-12-31'] })
   assert.equal(ok, true)
   assert.equal(isHoliday('2031-01-01'), true, '恢复后拉到日子应立刻算节假日')
   assert.equal(isHoliday('2030-12-31'), true)
   // 落盘为规范化后的载荷：日期升序、年份去重升序
-  const raw = store.get(K.cnHolidays)
+  const raw = diskCache.readCache('holidays')
   assert.deepEqual(raw.dates, ['2030-12-31', '2031-01-01'])
   assert.deepEqual(raw.years, ['2030', '2031'])
   assert.equal(raw.fetchedAt, 456)
+  assert.equal(fs.existsSync(cacheFile), true)
 })
 
 test('restore：非法载荷返回 false 且不落盘（脏备份不能污染判定）', () => {
   for (const bad of [null, undefined, {}, { dates: 'x' }, { dates: [] }, { dates: [123] }, { dates: ['not-a-date'] }]) {
-    store.clear()
-    _resetCache()
+    reset()
     assert.equal(restore(bad), false, `非法载荷应被拒：${JSON.stringify(bad)}`)
-    assert.equal(store.has(K.cnHolidays), false, '拒绝时必须不写存储')
+    assert.equal(fs.existsSync(cacheFile), false, '拒绝时必须不写缓存文件')
     assert.equal(isHoliday('2031-01-01'), false, '拒绝后覆盖层不应被污染')
   }
 })
@@ -296,7 +312,7 @@ test('restore：非法载荷返回 false 且不落盘（脏备份不能污染判
 test('restore：混入非法日期时丢弃脏条目、只保留合法日期', () => {
   const ok = restore({ fetchedAt: Date.now(), dates: ['2031-01-01', 'not-a-date', 42, '2031-01-02'] })
   assert.equal(ok, true)
-  const raw = store.get(K.cnHolidays)
+  const raw = diskCache.readCache('holidays')
   assert.deepEqual(raw.dates, ['2031-01-01', '2031-01-02'])
 })
 
@@ -305,7 +321,7 @@ test('restore：混入非法日期时丢弃脏条目、只保留合法日期', (
 // 「默认零网络」是本模块对用户的承诺（README / 设置页都这么写），只能靠「没人调用 update」
 // 来保证 —— 一旦哪天有人在启动路径 / 判定路径上顺手加了 update()，用户会在毫不知情时被联网。
 // 所以这里不看源码，而是把 fetch 换成「一被调就抛」的哨兵，跑一遍所有被动入口：
-// 加载模块、判日、问年份、查状态、写脏存储后重读 —— 全程不该有任何一次请求。
+// 加载模块、判日、问年份、查状态、写脏缓存后重读 —— 全程不该有任何一次请求。
 test('零网络：被动路径（加载/判定/status）一次 fetch 都不发', () => {
   const real = globalThis.fetch
   const sentinel = new Proxy(real, {
@@ -323,7 +339,7 @@ test('零网络：被动路径（加载/判定/status）一次 fetch 都不发',
     assert.equal(again.isHoliday(someBuiltin), true)
     assert.equal(again.isHoliday('1999-01-01'), false)
 
-    store.set(K.cnHolidays, { fetchedAt: 1, dates: ['2030-01-01'] })
+    writeRaw({ fetchedAt: 1, dates: ['2030-01-01'] })
     _resetCache()
     assert.equal(again.isHoliday('2030-01-01'), true)
 
@@ -331,8 +347,8 @@ test('零网络：被动路径（加载/判定/status）一次 fetch 都不发',
     assert.equal(typeof again.coveredYears().has, 'function')
     assert.doesNotThrow(() => again.status())
 
-    // 脏存储（非数组）触发的退化分支同样走不到网络
-    store.set(K.cnHolidays, { dates: 'garbage' })
+    // 脏缓存（非数组）触发的退化分支同样走不到网络
+    writeRaw({ dates: 'garbage' })
     _resetCache()
     assert.equal(again.isHoliday(someBuiltin), true)
     assert.doesNotThrow(() => again.status())
@@ -342,7 +358,7 @@ test('零网络：被动路径（加载/判定/status）一次 fetch 都不发',
 })
 
 test('零网络：clear 只清本地，不发请求', () => {
-  store.set(K.cnHolidays, { fetchedAt: 1, dates: ['2030-01-01'] })
+  writeRaw({ fetchedAt: 1, dates: ['2030-01-01'] })
   _resetCache()
   let called = 0
   return withFetch(() => {
@@ -351,6 +367,14 @@ test('零网络：clear 只清本地，不发请求', () => {
     assert.equal(called, 0, 'clear 是纯本地操作，不该发任何请求')
     assert.equal(isHoliday('2030-01-01'), false)
   }, async () => { called++; throw new Error('clear 不该触网') })
+})
+
+// ── 存储迁移契约 ───────────────────────────────────────────────────────────
+
+test('迁移契约：节假日覆盖层只走本地磁盘缓存，旧 dbStorage 键只留待清理', () => {
+  // 桩里 dbStorage 一被碰就抛，上面的用例已经证明读写链路不碰它；这里再钉常量归属。
+  assert.equal(K.cnHolidays, 'whale:cnHolidays')
+  assert.equal(typeof diskCache.writeCache('holidays-contract', { ok: true }), 'boolean')
 })
 
 // ── 源码常量契约 ───────────────────────────────────────────────────────────

@@ -40,6 +40,8 @@ globalThis.utools = {
 const assetsPacks = loadLib('assets-packs')
 const constants = loadLib('constants')
 const sounds = loadLib('sounds')
+// 与 assets-packs 内部 require 的是同一实例（require 缓存），取消标志才能互通
+const dlp = loadLib('download-progress')
 
 const {
   _fileUrl: fileUrl, _sourceChain: sourceChain, listSharedSkins, listSharedSounds,
@@ -83,9 +85,11 @@ test('fileUrl：清单一律以 .png 落角色、扩展名取自清单落音效'
 })
 
 // ── 候选链（sourceChain）────────────────────────────────────────────────
-// 顺序约定：jsDelivr CDN → 用户自填（可选） → 内置默认前缀（ghfast.top） → 真源直连。
-// jsDelivr 放首位是实测结论（633KB/s，比 raw 直连快约 8 倍）；真源直连永远垫底，
-// 保证 CDN 未预热或代理全挂时仍有路可走。单张链路不再有 Release 整包源。
+// 顺序约定：用户自填（若开启）→ jsDelivr CDN → 内置默认前缀（ghfast.top）→ 真源直连。
+// 自填优先是「使用自定义下载源」开关的语义前提 —— jsDelivr 平时都能通，排在它前面
+// 会让开关形同虚设（用户自建的代理 / 内网镜像永远轮不到）。未开启时才用 jsDelivr 首位的
+// 实测最快链（633KB/s，比 raw 直连快约 8 倍）；真源直连永远垫底，保证 CDN 未预热或代理
+// 全挂时仍有路可走。单张链路不再有 Release 整包源。
 
 const { _labelOf: labelOf } = assetsPacks
 
@@ -93,16 +97,16 @@ test('sourceChain：无自填时是「jsDelivr → ghfast → 真源直连」三
   const origin = fileUrl('skins', 'shark', 'png')
   const chain = sourceChain('', origin)
   assert.deepEqual(chain, [cdnOf(origin), SHARED_PACK_DEFAULT_PREFIX + origin, origin])
-  assert.equal(chain[0], cdnOf(origin), '首位应是 jsDelivr CDN（实测最快）')
+  assert.equal(chain[0], cdnOf(origin), '未开自填时首位应是 jsDelivr CDN（实测最快）')
   assert.equal(chain[chain.length - 1], origin, '末位应是真源直连，保证加速前缀全挂时还能拿到')
 })
 
-test('sourceChain：自填前缀排在 jsDelivr 之后、内置前缀之前', () => {
+test('sourceChain：自填前缀排第一（开了开关就必须先走它）', () => {
   const origin = fileUrl('sounds', 'click', 'mp3')
   const chain = sourceChain('https://my-proxy.example/', origin)
   assert.deepEqual(chain, [
-    cdnOf(origin),
     'https://my-proxy.example/' + origin,
+    cdnOf(origin),
     SHARED_PACK_DEFAULT_PREFIX + origin,
     origin,
   ])
@@ -111,7 +115,7 @@ test('sourceChain：自填前缀排在 jsDelivr 之后、内置前缀之前', ()
 test('sourceChain：自填与内置前缀相同时去重（不重复打同一个源）', () => {
   const origin = fileUrl('skins', 'shark', 'png')
   const chain = sourceChain(SHARED_PACK_DEFAULT_PREFIX, origin)
-  assert.deepEqual(chain, [cdnOf(origin), SHARED_PACK_DEFAULT_PREFIX + origin, origin])
+  assert.deepEqual(chain, [SHARED_PACK_DEFAULT_PREFIX + origin, cdnOf(origin), origin])
 })
 
 test('sourceChain：空白 / 非字符串的自填被忽略，仍回落到内置链', () => {
@@ -128,6 +132,16 @@ test('labelOf：jsDelivr 源标成 CDN，真源标成直连，ghfast 标成默�
   assert.equal(labelOf(origin, origin), '直连 raw.githubusercontent.com')
   assert.equal(labelOf(SHARED_PACK_DEFAULT_PREFIX + origin, origin), '默认加速 ghfast.top')
   assert.equal(labelOf('https://my-proxy.example/' + origin, origin), '自定义加速源')
+})
+
+test('labelOf：自填源优先标「自定义加速源」，即使地址与内置 ghfast 相同', () => {
+  const origin = fileUrl('skins', 'shark', 'png')
+  // 用户自填 ghfast 时必须显示「自定义加速源」：标签若仍是「默认加速」，
+  // 用户会以为开关没生效（下载记录里看不出自己的选择）
+  assert.equal(labelOf(SHARED_PACK_DEFAULT_PREFIX + origin, origin, SHARED_PACK_DEFAULT_PREFIX), '自定义加速源')
+  assert.equal(labelOf('https://my-proxy.example/' + origin, origin, 'https://my-proxy.example/'), '自定义加速源')
+  // 没开自填时，ghfast 仍按内置源标注
+  assert.equal(labelOf(SHARED_PACK_DEFAULT_PREFIX + origin, origin, ''), '默认加速 ghfast.top')
 })
 
 // ── 分块读取 + 进度上报（readBodyWithProgress）────────────────────────────
@@ -621,4 +635,32 @@ test('真源目录里没有清单未收录的多余文件（防止改名后留�
   for (const f of fs.readdirSync(path.join(SHARED_DIR, 'sounds'))) {
     assert.ok(expectSounds.has(f), 'sounds/ 里有清单未收录的文件：' + f)
   }
+})
+
+// ── 取消下载 ─────────────────────────────────────────────────────────────
+// 用户点「取消」时：正在飞的请求要立刻断（signal abort），候选链不能再顺延下一个源，
+// 返回 cancelled 而不是 failed（设置页按灰色「已取消」呈现，不报红）。
+
+test('downloadSharedSkin：取消后立刻返回 cancelled，且不再顺延下一个源', async () => {
+  const calls = []
+  const impl = (url, opts) => new Promise((resolve, reject) => {
+    calls.push(url)
+    const sig = opts && opts.signal
+    const abort = () => reject(new Error('aborted'))
+    if (!sig) return
+    if (sig.aborted) abort()
+    else sig.addEventListener('abort', abort)
+  })
+  const id = SHARED_SKIN_PACK_SKINS[0].id
+  const p = downloadSharedSkin(id, { fetchImpl: impl, prefix: '' })
+  // 等第一个请求发出（fetchImpl 同步记录 calls）
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(calls.length, 1, '应已发出第一个请求')
+  assert.equal(dlp.cancel().ok, true)
+  const r = await p
+  assert.equal(r.ok, false)
+  assert.equal(r.cancelled, true)
+  assert.equal(calls.length, 1, '取消后不应再顺延第二个源')
+  assert.equal(dlp.snapshot().phase, 'cancelled')
+  assert.equal(dlp.snapshot().label, '已取消')
 })

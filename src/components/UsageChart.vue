@@ -129,13 +129,16 @@ function modelBarWidth(tokens?: number) {
   </div>
   <!-- 图表加纵轴参考线：原先只有柱高、没有刻度，看不出 69K 是高还是低
        （满格是当档最大值，换档/换数据后同一高度代表完全不同的量）。
-       bottom 统一写成 calc(百分比 + var(--day-row))，与柱子的 0 刻度对齐（见 .grid-line 注释）。 -->
+       bottom 直接写轨道内的百分比：刻度列与 .grid-lines 盒都与 .bar-track 完全重合，
+       0 刻度天然落在轨道底边，不再靠 --day-row 垫高（见 main.css 的 03-chart）。 -->
   <div v-if="hasBars" class="chart-wrap">
     <div class="chart-axis">
-      <span v-for="g in gridLines" :key="g.key" class="axis-label" :style="{ bottom: 'calc(' + g.bottom + ' + var(--day-row))' }">{{ g.label }}</span>
+      <span v-for="g in gridLines" :key="g.key" class="axis-label" :style="{ bottom: g.bottom }">{{ g.label }}</span>
     </div>
     <div class="chart-plot">
-      <span v-for="g in gridLines" :key="g.key" class="grid-line" :style="{ bottom: 'calc(' + g.bottom + ' + var(--day-row))' }"></span>
+      <div class="grid-lines">
+        <span v-for="g in gridLines" :key="g.key" class="grid-line" :style="{ bottom: g.bottom }"></span>
+      </div>
       <div class="chart" :class="{ 'chart-dense': props.range >= 14, 'chart-ultra': props.range >= ultraAt }">
         <div v-for="(d, i) in props.days" :key="d.date" class="bar-col">
           <div class="bar-val">{{ (d.tokens || 0) > 0 && (props.labelEvery === 1 || i % props.labelEvery === 0) ? valText(d.tokens) : '' }}</div>

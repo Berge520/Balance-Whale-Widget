@@ -138,8 +138,13 @@ test('App 有自定义媒体层与片头媒体来源，挂件不引用', () => {
   assert.match(bg, /services\.mediaData\?\.\(props\.cfg\.bgMediaId\)/)
   assert.match(boot, /loadBootIntroMedia/)
   assert.match(app, /useBootIntro\(/)
-  // 播放态改由 BgLayer 实例提供（:bg-media-is-video="bgLayerRef?.customKind === 'video'"）
-  assert.match(app, /bgLayerRef\?\.customKind === 'video'/)
+  // 播放态按 bgMode 分流：custom 看 BgLayer 的 customKind，内置视频看 bgMode。
+  // 2026-11-22 修：曾退化成恒取 customKind（内置视频模式下「播放/暂停」行永不显示），这里钉住分流。
+  assert.ok(app.includes(`cfg.bgMode === 'custom' ? bgLayerRef?.customKind === 'video' : cfg.bgMode === 'video'`))
+  assert.ok(app.includes(`cfg.bgMode === 'custom' ? (bgLayerRef?.customPaused ?? false) : (bgLayerRef?.paused ?? true)`))
+  assert.ok(app.includes(`cfg.bgMode === 'custom' ? (bgLayerRef?.customError || '') : (bgLayerRef?.error || '')`))
+  // 智能适配（@tune）走 onBgTune 先改本地 cfg 再落盘，不能用 patchCfg（只落盘 → 滑杆不跟手）
+  assert.ok(app.includes(`@tune="(v) => onBgTune({ bgScrim: v })"`))
   assert.match(app, /pauseCurrentBgMedia/)
   // P2 第二十九批：「清除未使用素材」整段沉到 composables/useAssetLibrary.ts，断言改读该文件
   assert.match(read('src/composables/useAssetLibrary.ts'), /unusedMedia/)

@@ -14,6 +14,9 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import api from '../public/preload/lib/api.js'
 import parse from '../public/preload/lib/model-parse.js'
 import constants from '../public/preload/lib/constants.js'
@@ -485,4 +488,84 @@ test('quietEndAt：跨午夜时段按当前所处一段回 07:00 / 次日 07:00'
   const end = api.quietEndAt(quiet('23:00', '07:00'), at(2026, 9, 31, 23, 30))
   assert.equal(hhmm(end), '07:00')
   assert.equal(new Date(end).getDate(), 1, '要跨到次日')
+})
+
+// ──────────────────────────────────────────────
+// 检查更新：候选链（官方直连优先 → ghfast 兜底）
+// ──────────────────────────────────────────────
+// 审核意见：不能一上来就经第三方代理域名。这里钉住两件事：
+//   ① 直连成功时绝不请求代理；② 直连失败才回退代理，两个都失败时错误里两条都写出来。
+// checkUpdate 的缓存落 disk-cache（读 utools.getPath('userData')）：每个用例给独立临时目录。
+const { checkUpdate } = api
+const { UPDATE_CHECK_URLS } = constants
+
+async function withUtoolsTmp(fn) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-update-test-'))
+  const saved = globalThis.utools
+  globalThis.utools = {
+    getPath: () => tmp,
+    dbStorage: { getItem: () => null, setItem: () => true, removeItem: () => true },
+  }
+  try {
+    return await fn(tmp)
+  } finally {
+    if (saved === undefined) delete globalThis.utools
+    else globalThis.utools = saved
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+}
+
+test('checkUpdate：直连成功时不请求代理，source 指向直连地址', async () => {
+  await withUtoolsTmp(async () => {
+    const s = stubFetch(() => okRes(200, JSON.stringify({ version: '9.9.9' })))
+    try {
+      const r = await checkUpdate(true)
+      assert.equal(r.ok, true)
+      assert.equal(r.latest, '9.9.9')
+      assert.equal(r.source, UPDATE_CHECK_URLS[0])
+      assert.equal(s.calls.length, 1)
+      assert.equal(s.calls[0].url, UPDATE_CHECK_URLS[0])
+    } finally { s.restore() }
+  })
+})
+
+test('checkUpdate：直连失败才回退代理（顺序钉住）', async () => {
+  await withUtoolsTmp(async () => {
+    const s = stubFetch((url) => (url === UPDATE_CHECK_URLS[0]
+      ? okRes(500)
+      : okRes(200, JSON.stringify({ version: '9.9.9' }))))
+    try {
+      const r = await checkUpdate(true)
+      assert.equal(r.ok, true)
+      assert.equal(r.source, UPDATE_CHECK_URLS[1])
+      assert.deepEqual(s.calls.map((c) => c.url), [UPDATE_CHECK_URLS[0], UPDATE_CHECK_URLS[1]])
+    } finally { s.restore() }
+  })
+})
+
+test('checkUpdate：两条都失败时错误里写明直连与代理各自的原因', async () => {
+  await withUtoolsTmp(async () => {
+    const s = stubFetch(() => netErr())
+    try {
+      const r = await checkUpdate(true)
+      assert.equal(r.ok, false)
+      assert.match(r.error, /直连/)
+      assert.match(r.error, /代理/)
+      assert.equal(s.calls.length, 2)
+    } finally { s.restore() }
+  })
+})
+
+test('checkUpdate：12 小时缓存命中时不再发请求', async () => {
+  await withUtoolsTmp(async () => {
+    const s = stubFetch(() => okRes(200, JSON.stringify({ version: '9.9.9' })))
+    try {
+      await checkUpdate(true)
+      const n = s.calls.length
+      const r2 = await checkUpdate(false)
+      assert.equal(r2.ok, true)
+      assert.equal(r2.fresh, false)
+      assert.equal(s.calls.length, n, '缓存命中不应再发请求')
+    } finally { s.restore() }
+  })
 })

@@ -1,10 +1,11 @@
 /*
  * 悬浮窗窗口管理（CommonJS）：创建/销毁/几何/缩放/向子窗推送数据。
  */
-const { MIN_SCALE, MAX_SCALE, BASE_MIN, BASE_CAP, BASE_MAX, WIN_PAD, WIDGET_AUTOSHOW_MS, TODO_MAX, FOCUS_STATS_DAYS, K } = require('./constants')
+const { MIN_SCALE, MAX_SCALE, BASE_MIN, BASE_CAP, BASE_MAX, WIN_PAD, WIDGET_AUTOSHOW_MS, TODO_MAX, FOCUS_STATS_DAYS } = require('./constants')
 const { execFileSync } = require('child_process')
 const { log, logErr } = require('./log')
 const { errMsg, shouldForcePass, reassertDue } = require('./util')
+const diskCache = require('./disk-cache')
 const { clampNum, readConfig, readAnchor, writeAnchor, defaultAnchor, readTimer, readTodo, readFocus, todayKey } = require('./store')
 const configForWidget = require('./widget-config')
 const { summarize: summarizeFocus } = require('./focus')
@@ -26,13 +27,11 @@ function callResetWidgetShown() {
 
 let win = null
 let winCreatedAt = 0 // 窗口创建时刻（ms），用于区分「刚创建尚未显示」与「被隐藏」
-let winFocusable = false // 当前窗口的 focusable 设置（仅创建时可指定，切换需重建）
+let winFocusable = false // 窗口创建时的 focusable（ensureWidget 按它判断要不要重建；菜单运行期 setFocusable 不回写，故意保留「按哪种模式建的」语义）
 
 function floatingUrl() {
-  // uTools createBrowserWindow 的 url 必须是「插件包内的本地 html 相对路径」，
-  // 它按插件根目录（`plugin.json` 无 development 字段，开发与打包都是 dist/）做文件存在性校验；
-  // 传 dev-server 的 http://localhost 地址会被判为「html 文件不存在」。
-  // floating.html 位于插件根目录，其相对资源 ./whale/... 也随包存在，直接用相对路径。
+  // 自定义窗口 URL 按所选 plugin.json 所在目录解析：开发选 public/，生产选 dist/。
+  // floating.html 与其 ./whale/... 资源在两种插件根目录下都必须存在，故使用包内相对路径。
   return 'floating.html'
 }
 
@@ -65,7 +64,7 @@ function displayInfo(x, y) {
 // StuckRects3\Settings 里 byte[8] 低两位 = 0 左 / 1 上 / 2 右 / 3 下，后面还带任务栏矩形
 const TASKBAR_REG = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StuckRects3'
 const TB_TTL = 60000 // 注册表结果缓存 60s：任务栏设置一般不会频繁改，也避免每次拖拽都起进程
-const TB_DISK_KEY = K.taskbar
+const TB_CACHE_NAME = 'taskbar'
 let tbCache = { at: 0, edge: '', size: 0 }
 
 // 上次查到的任务栏方向/厚度落盘复用。
@@ -73,17 +72,16 @@ let tbCache = { at: 0, edge: '', size: 0 }
 // 建窗前的必经调用，自动隐藏任务栏的机器每次冷启动都要同步起一次 reg.exe，首帧就这样被拖慢。
 // 任务栏方向/厚度属于「极少变」的设置，把上次结果读回来当初始缓存，同步路径就不用起进程了；
 // 真正的刷新仍由 TTL 到期后的正常查询负责，最长滞后 60s，且方向/厚度变了也会被及时纠正。
+// 纯派生数据落本地磁盘缓存（cache/taskbar.json），不进同步库（uTools 审核 1.16.0）；readCache 已吞掉读失败
 function loadTbCacheFromDisk() {
-  try {
-    const v = utools.dbStorage.getItem(TB_DISK_KEY)
-    if (v && typeof v === 'object') {
-      tbCache = {
-        at: 0, // at=0 表示「仅供启动期兜底」：下次查询一定重新落盘，避免把过期值一直续命
-        edge: typeof v.edge === 'string' ? v.edge : '',
-        size: Number(v.size) > 0 ? Number(v.size) : 0,
-      }
+  const v = diskCache.readCache(TB_CACHE_NAME)
+  if (v && typeof v === 'object') {
+    tbCache = {
+      at: 0, // at=0 表示「仅供启动期兜底」：下次查询一定重新落盘，避免把过期值一直续命
+      edge: typeof v.edge === 'string' ? v.edge : '',
+      size: Number(v.size) > 0 ? Number(v.size) : 0,
     }
-  } catch (err) {}
+  }
 }
 
 function taskbarFromRegistry() {
@@ -112,7 +110,7 @@ function taskbarFromRegistry() {
     // 读不到（权限/精简系统/非 Windows）→ 用兜底值
   }
   tbCache = { at: now, edge: edge, size: size }
-  try { utools.dbStorage.setItem(TB_DISK_KEY, { edge: edge, size: size }) } catch (err) {}
+  try { diskCache.writeCache(TB_CACHE_NAME, { edge: edge, size: size }) } catch (err) {}
   return tbCache
 }
 // 模块加载即回填：createBrowserWindow 之前就会调 usableArea()，必须在此之前备好兜底值
@@ -953,8 +951,9 @@ function pushInit() {
   const space = widgetSpace()
   const balance = getCachedBalance()
   const timer = cfg.timerPersistOn ? readTimer() : null
-  const sounds = getSoundData(), skin = getSkinData()
-  const bubbles = getBubbleData()
+  // 极简：气泡 / 音效都已关，不搬这两份大 base64（退出极简时由 saveConfig 补推，见 settings/config.js）
+  const sounds = cfg.lite ? null : getSoundData(), skin = getSkinData()
+  const bubbles = cfg.lite ? [] : getBubbleData()
   const models = getModelsPayload()
   // 「专注与待办」一个开关，这里只在开启时给待办快照（v1.16 起不再随 init 下发专注统计）
   const todo = cfg.todoOn ? readTodo() : null
@@ -1342,10 +1341,8 @@ module.exports = {
   sendToWidget,
   pushInit,
   pushConfig,
-  pushTodo,
-  pushFocusStats,
-  pushSnapped,
-  clearLiveScaleCtx,
+  pushTodo, pushFocusStats, queueSharedSkinsPush,
+  pushSnapped, clearLiveScaleCtx, createdFocusable: () => winFocusable,
   queueLiveScale,
   applyScaleToWindow,
   beginDragSession,

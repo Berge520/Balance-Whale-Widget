@@ -3,15 +3,15 @@
 // 约定：组件只 emit 动作，状态与落盘都在这里（组件不直接改 cfg，避免 props 被改写的反模式）。
 import { sortByOrder } from '../constants/display'
 import type { TabKey } from '../constants/display'
-import { SEARCH_INDEX, TABS, CORE_CARDS, cardRootKey } from '../constants/display'
+import { SEARCH_INDEX, TABS, CORE_CARDS, cardRootKey, allFoldDefaults } from '../constants/display'
 
 export type DisplayAction = {
-  type: 'tab' | 'card' | 'cards' | 'reset' | 'showAll' | 'tabMove' | 'pin' | 'cardOrder' | 'pinOrder' | 'foldDefault' | 'foldRemember'
+  type: 'tab' | 'card' | 'cards' | 'reset' | 'showAll' | 'tabMove' | 'pin' | 'cardOrder' | 'pinOrder' | 'foldDefault' | 'foldAll' | 'foldRemember'
   key?: string
   hidden?: boolean
   delta?: number
   pinned?: boolean
-  // type='foldDefault' / 'foldRemember' 时：true = 展开 / 开启记忆
+  // type='foldDefault' / 'foldAll' / 'foldRemember' 时：true = 展开 / 开启记忆
   open?: boolean
   list?: string[]
 }
@@ -19,10 +19,13 @@ export type DisplayAction = {
 export function useDisplayManager(opts: {
   cfg: any
   // 落盘：由父级注入（含失败回执）
-  saveHidden: (patch: Record<string, any>) => void
+  saveHidden: (patch: Record<string, any>) => boolean
   togglePin: (key: string, pinned: boolean) => void
+  // 批量设默认展开态后立刻推给已挂载的卡（配置回推只在值变化时生效，
+  // 重新点一次「全部默认收起」时值没变，得靠它强制顶掉用户手动展开的当前态）
+  applyFoldAll?: (defaults: Record<string, boolean>) => void
 }) {
-  const { cfg, saveHidden, togglePin } = opts
+  const { cfg, saveHidden, togglePin, applyFoldAll } = opts
 
   // 切换卡片显隐（由 DisplayManager 组件调用）
   function toggleCardVisibility(key: string, hidden: boolean) {
@@ -113,6 +116,13 @@ export function useDisplayManager(opts: {
     // 单张卡的默认展开态（key = 折叠键，见 CARD_FOLDS）
     if (act.type === 'foldDefault' && act.key) {
       saveHidden({ foldDefaults: { ...cfg.foldDefaults, [act.key]: act.open === true } })
+      return
+    }
+    if (act.type === 'foldAll') {
+      const defaults = allFoldDefaults(act.open === true)
+      // 写盘失败时不改当前界面：存储没落，下一轮配置回推会把界面拉回真实值，
+      // 这里再推一次收起只会让用户以为已经生效
+      if (saveHidden({ foldDefaults: defaults })) applyFoldAll?.(defaults)
       return
     }
     if (act.type === 'foldRemember') { saveHidden({ foldRemember: act.open === true }); return }

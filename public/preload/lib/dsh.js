@@ -17,8 +17,9 @@ const path = require('path')
 const os = require('os')
 const { log, logErr } = require('./log')
 const { readConfig } = require('./store')
-const { K, NEWEST_VERSION, DSH_PORT_DEFAULT } = require('./constants')
-const { homeDir, writeFileAtomicSync, errMsg } = require('./util')
+const { NEWEST_VERSION, DSH_PORT_DEFAULT } = require('./constants')
+const { homeDir, writeFileAtomicSync, errMsg, decodeOutput, incompleteUtf8Tail } = require('./util')
+const diskCache = require('./disk-cache') // 版本缓存落本地磁盘（uTools 审核 1.16.0：派生数据不进同步库）
 const { getNotes } = require('./dsh-notes')
 // 「打开 Web UI」建窗 / 回退细节拆在叶子模块（见其文件头：为何用 ubrowser 而非 createBrowserWindow）
 const dshWeb = require('./dsh-web')
@@ -55,21 +56,19 @@ const state = {
   elevating: false,   // 正在请求 UAC（异步过程，用来挡住重复点击导致的第二次弹窗）
   runElevated: false, // 本次运行的进程是否经 runas 提权启动（stop 据此决定要不要提权结束）
   port: DSH_PORT_DEFAULT, // Web UI 监听端口（可在设置页改；改动要重启 dsh 才生效）
-  // 「查询版本」结果（落库缓存，重载插件后仍在）。
+  // 「查询版本」结果（落本地磁盘缓存，重载插件后仍在）。
   // times 是「版本号 → 发布时间戳(ms)」，从 npm 的 time 字段取。**这是判定版本先后的唯一依据**：
   // dsh 官方并不按 semver 递增发布 —— 实测 0.1.5-rc.3 发布于 0.1.6-alpha.2 **之后**、
   // 还大量跳号（无 0.1.4），semver 比较会把后发的旧分支补丁判成「更旧」。list 保持 npm 返回顺序（即发布序）。
   versions: { at: 0, latest: '', list: [], times: {} },
   versionsLoaded: false,
-  // 版本说明（区间聚合 / 单版本，见 dsh-notes.js）。notes 是 tag → markdown 的内存缓存，跨次查询复用，
-  // 只补区间里缺的那几个版本。**正文另有一份持久副本**（whale:dshNotes，见 dsh-notes.js 的 loadCached）：
-  // 上游固定吐 380KB 全量、单次往返 ~2.9s，正文写完又不可变，落库后重载插件也能秒开。
-  // 这里落的只是「上游正文」那层；聚合结果（data）仍然只活在内存 —— 它随所选区间变，存下来会自相矛盾。
+  versionsQueried: false, // 「查过版本」：与版本列表同存一份磁盘缓存文件，随手可重建
+  // 版本说明（区间聚合 / 单版本，见 dsh-notes.js）。notes 是 tag → markdown 的内存缓存，
+  // 只补区间里缺的那几个版本；上游固定吐 380KB 全量、往返 ~2.9s，正文不可变，故另存持久副本
+  // （cache/dsh-notes.json）供重载后秒开。聚合结果（data）只活在内存 —— 它随区间变，存下来会自相矛盾。
   notes: { at: 0, data: null, notes: new Map() },
   notesBusy: false,
-  // 取数在飞期间又被请求过一次（被 notesBusy 挡掉）→ settle 后按**当前**版本补跑一趟。
-  // 不补就会出现「选老版本后永远停在正在获取说明…」（详见 loadNotes）
-  notesDirty: false,
+  notesDirty: false, // 取数在飞期间又被请求过一次 → settle 后按**当前**版本补跑一趟（详见 loadNotes）
   // 本次 listVersions 的结论：'hit' 真打了一次 npm 并拿到版本 | 'empty' 查到了但没版本。
   // 界面靠它判定「本次查询已收尾」，不能用「提示文案被清掉」当信号 —— dshFlash 与启停动作共用
   versionsCode: '',
@@ -399,16 +398,10 @@ function parsePortPid(out) {
   return 0
 }
 // Windows 自带命令（taskkill/tasklist/netstat）在中文系统上按 GBK 输出，
-// 直接当 UTF-8 会显示成乱码：先按 UTF-8 试，出现替换字符就再按 GBK 解一遍
-function decodeOut(buf) {
-  if (buf == null) return ''
-  if (typeof buf === 'string') return buf
-  let raw
-  try { raw = Buffer.isBuffer(buf) ? buf : Buffer.from(buf) } catch (err) { return String(buf) }
-  const u8 = raw.toString('utf8')
-  if (u8.indexOf('\uFFFD') < 0) return u8
-  try { return new TextDecoder('gbk').decode(raw) } catch (err) { return u8 }
-}
+// 直接当 UTF-8 会显示成乱码：解码顺序与「UTF-8 被切断 ≠ GBK」的判据见 util.decodeOutput。
+// ⚠️ 不要在这里另写一份「见 U+FFFD 就整段按 GBK」——窗口从汉字中间开始时，
+//    那会把本来完整的中文一起毁掉（实测见 util.decodeOutput 的注释）。
+const decodeOut = decodeOutput
 // 目录当前用户是否可写：Windows 上 fs.access 的 W_OK 不校验 ACL，只能真的建/删一个临时目录来试
 function canWriteDir(dir) {
   if (!dir) return false
@@ -677,8 +670,13 @@ function readLogChunk(file, from) {
       const len = Math.min(size - from, 64 * 1024)
       const buf = Buffer.alloc(len)
       fs.readSync(fd, buf, 0, len, from)
+      // 窗口末尾可能切在一个汉字中间：把这 1–3 个字节留给下一次读。
+      // 否则下一窗以续字节开头，decodeOut 会把它整段判成 GBK —— 提权进程的中文报错全变乱码。
+      // usable=0（整窗都不完整）时 next 不动，等文件继续写。
+      const usable = len - incompleteUtf8Tail(buf)
+      if (usable <= 0) return { text: '', next: from }
       // PS 的 Out-File -Encoding utf8 会带 BOM，读第一段时顺手啃掉
-      return { text: decodeOut(buf).replace(/\uFEFF/g, ''), next: from + len }
+      return { text: decodeOut(buf.subarray(0, usable)).replace(/\uFEFF/g, ''), next: from + usable }
     } finally { fs.closeSync(fd) }
   } catch (err) { return { text: '', next: from } }
 }
@@ -2292,27 +2290,25 @@ function uninstallPluginPkg(profile, pkg, extraArgs) {
   return runPnpm(['remove'].concat(pnpmArgs(dir), extra, [p]))
 }
 
-// 版本列表落库缓存：重载插件后不用重新查询也能在下拉里选到具体版本
+// 版本列表落盘缓存（cache/dsh-versions.json）：重载插件后无需重查也能在下拉里选到具体版本。
+// queried 与列表同存一个文件 —— 它管「界面要不要自动重查」，与 list 有没有内容无关
 function loadVersions() {
   if (state.versionsLoaded) return
   state.versionsLoaded = true
-  try {
-    const c = utools.dbStorage.getItem(K.dshVersions)
-    if (c && typeof c === 'object' && Array.isArray(c.list) && c.list.length) {
-      const times = c.times && typeof c.times === 'object' ? c.times : {}
-      state.versions = { at: Number(c.at) || 0, latest: String(c.latest || ''), list: c.list.map(String).slice(-60), times: times }
-    }
-  } catch (err) {}
+  const c = diskCache.readCache('dsh-versions')
+  if (!c || typeof c !== 'object') return
+  if (c.queried === true) state.versionsQueried = true
+  if (!Array.isArray(c.list) || !c.list.length) return
+  const times = c.times && typeof c.times === 'object' ? c.times : {}
+  state.versions = { at: Number(c.at) || 0, latest: String(c.latest || ''), list: c.list.map(String).slice(-60), times: times }
 }
-function saveVersions() {
-  try { utools.dbStorage.setItem(K.dshVersions, state.versions) } catch (err) { logErr('[whale][dsh] 写版本缓存失败', err && err.message) }
+// 合并写：queried 与列表共用同一个缓存文件，别让一次列表刷新把查询标记抹掉
+function writeVersions(patch) {
+  const c = diskCache.readCache('dsh-versions') || {}
+  diskCache.writeCache('dsh-versions', Object.assign({}, c, patch))
 }
-// 「查过版本」这一事实单独落库：它管的是界面上的按钮与自动重查策略，
-// 与 versions 里那份列表「有没有内容」是两件事 —— 上游给空列表时列表为空，但查询确实发生过了。
-// 界面展开「运行详情」时靠它决定要不要自动打一次 npm view（避免重载插件后白查一次）
-function saveVersionsQueried() {
-  try { utools.dbStorage.setItem(K.dshVersionsQueried, true) } catch (err) { logErr('[whale][dsh] 写查询标记失败', err && err.message) }
-}
+function saveVersions() { writeVersions(state.versions) }
+function saveVersionsQueried() { state.versionsQueried = true; writeVersions({ queried: true }) }
 
 // 查询可用版本列表（npm view <pkg> versions --json），结果缓存在 state.versions
 function listVersions() {
@@ -2600,7 +2596,8 @@ function snapshot() {
     elevating: !!state.elevating,
     url: webUrl(),
     port: state.port,
-    nodeDir: node ? node.dir : '',
+    // 只回目录名（如 nodejs）：真实路径不出宿主，界面靠它对一下「自定义目录是否生效」
+    nodeDir: node ? path.basename(node.dir) : '',
     nodeVersion: node ? nodeVersion(node) : '',
     nodeAuto: !state.nodeDir,
     found: !!node,
@@ -2626,6 +2623,8 @@ function snapshot() {
     reinstall: state.reinstall,
     prefix: dshPrefix(),
     versions: state.versions,
+    // 「查过版本」标记：缓存迁走后设置页读不到旧键，只能由快照带回
+    versionsQueried: !!state.versionsQueried,
     // 版本说明（区间聚合 / 单版本结果，见 dsh-notes.js）。data 为 null = 还没取或没有可看的说明；
     // 界面据此决定要不要显示说明行 —— empty / ok:false 时整行不出现，不占位也不报错
     notes: state.notes.data,

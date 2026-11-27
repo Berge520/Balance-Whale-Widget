@@ -10,6 +10,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { loadLib, withStub } from './helpers/lib.mjs'
 
 const read = (rel) => fs.readFileSync(new URL('../' + rel, import.meta.url), 'utf8')
 const store = read('public/preload/lib/store.js')
@@ -18,6 +19,7 @@ const widget = read('public/preload/lib/widget.js')
 // P1 第二十九域：saveConfig 的副作用编排整段沉到 settings/config.js
 const configDomain = read('public/preload/lib/settings/config.js')
 const services = read('public/preload/services.js')
+const settings = read('public/preload/lib/settings.js')
 const page = read('public/floating-page.js')
 const lite = read('public/floating-lite.js')
 const pool = read('public/floating-shared-pool.js')
@@ -41,11 +43,13 @@ test('配置键 liteMode：默认关，读写与 patch 四处都有', () => {
 })
 
 test('宿主下发视图：lite 时强制关掉重功能，且不改用户配置', () => {
+  // lite 字段必须**始终**下发布尔：只在极简时下发 true，退出极简页面收不到 false，
+  // 会一直停在极简视图（菜单功能组不恢复、轮询不回到 60s）
+  assert.match(widgetConfig, /cfg\.lite = cfg\.liteMode === true/)
   const at = widgetConfig.indexOf('if (cfg.liteMode === true) {')
   assert.ok(at >= 0, 'widget-config 缺少极简模式分支')
   const block = widgetConfig.slice(at, widgetConfig.indexOf('return cfg', at))
   for (const line of [
-    'cfg.lite = true',
     'cfg.bubbleOn = false',
     'cfg.menuBtn = false',
     'cfg.soundOn = false',
@@ -94,6 +98,56 @@ test('WhaleLite 调度器：lite 清空全部定时器，否则按表重建', ()
   assert.match(lite, /if \(lite\) return/)
   assert.match(lite, /timers\.push\(setInterval\(fn, ms\)\)/)
   assert.match(html, /floating-lite\.js[\s\S]*floating-page\.js/, '脚本要在 floating-page 之前加载')
+})
+
+test('极简切换：余额轮询按新模式重建间隔（不会停在旧模式的值）', () => {
+  // pollTimer 只在 startPolling 时按当时的 liteMode 决定 60s / 20s，建立后不会自己改间隔。
+  // 切换极简模式必须 stop + start 一次，否则「开极简仍 60s、关极简仍 20s」。
+  assert.match(page, /if \(wasLite !== liteMode\) \{ stopPolling\(\); if \(!document\.hidden\) startPolling\(\); \}/)
+  assert.match(page, /pollTimer = setInterval\(function \(\) \{ refresh\(false\); \}, liteMode \? LITE_REFRESH_MS : REFRESH_MS\)/)
+})
+
+// 行为级：极简开 → 视图强制关；退出极简 → 必须回到用户原值（菜单按钮 / 功能组随之恢复）
+function stubConfig(data) {
+  const store = new Map([['whale:config', data]])
+  return {
+    getPath: () => '',
+    isDev: () => false,
+    dbStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => { store.set(k, v) },
+      removeItem: (k) => { store.delete(k) },
+    },
+    dbCryptoStorage: { getItem: () => null, setItem: () => true, removeItem: () => true },
+  }
+}
+
+test('widget-config：lite 始终下发布尔，退出极简能恢复菜单按钮与功能组', () => {
+  const widgetConfig = loadLib('widget-config')
+  const on = withStub({ utools: stubConfig({ liteMode: true, menuBtn: true, bubbleOn: true }) }, () => widgetConfig())
+  assert.equal(on.lite, true)
+  assert.equal(on.menuBtn, false)
+  assert.equal(on.bubbleOn, false)
+  const off = withStub({ utools: stubConfig({ liteMode: false, menuBtn: true, bubbleOn: true }) }, () => widgetConfig())
+  assert.equal(off.lite, false, '退出极简必须下发 lite:false，否则页面停在极简视图')
+  assert.equal(off.menuBtn, true, '退出极简菜单按钮要恢复')
+  assert.equal(off.bubbleOn, true)
+})
+
+test('退出极简：补推待办 / 专注 / 共享角色清单 / 气泡图 / 音效', () => {
+  // 极简启动时 pushInit 按视图关闭跳过了这几份数据，而用户配置 todoOn 没变，
+  // saveConfig 原有的差异补推不会触发 —— 不显式补一次，菜单待办组与自定义素材会一直空着
+  assert.match(configDomain, /prev\.liteMode === true && cfg\.liteMode !== true/)
+  assert.match(configDomain, /deps\.pushSharedSkins\(\)/)
+  assert.match(configDomain, /deps\.pushBubbles\(\)/)
+  assert.match(configDomain, /deps\.pushSounds\(\)/)
+  assert.match(settings, /pushSharedSkins: \(\) => queueSharedSkinsPush\(\)/)
+  assert.match(settings, /pushBubbles: \(\) => sendToWidget\('whale:bubbles'/)
+  assert.match(settings, /pushSounds: \(\) => sendToWidget\('whale:sounds'/)
+  assert.match(widget, /pushTodo, pushFocusStats, queueSharedSkinsPush,/)
+  // 极简启动时不搬气泡图 / 音效本体（否则低配机照样要解析几 MB base64）
+  assert.match(widget, /const sounds = cfg\.lite \? null : getSoundData\(\)/)
+  assert.match(widget, /const bubbles = cfg\.lite \? \[\] : getBubbleData\(\)/)
 })
 
 test('WhaleModelsMenu：列表与主显示 id 收在闭包里，页面只推进去', () => {

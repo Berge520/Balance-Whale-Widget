@@ -22,6 +22,7 @@ const read = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'ut
 
 const page = read('public/floating-page.js')
 const ipc = read('public/preload/lib/ipc.js')
+const widget = read('public/preload/lib/widget.js')
 
 function toggleMenuSource() {
   const start = page.indexOf('function toggleMenu()')
@@ -96,4 +97,22 @@ test('宿主 input-focus 交还分支必须重申窗口样式（置顶 + 任务�
   const block = end > start ? ipc.slice(start, end) : ipc.slice(start)
   assert.match(block, /ensureWindowStyles\(\)/,
     'input-focus 切换后没重申窗口样式：setFocusable 重登记会把置顶/任务栏两位冲掉')
+})
+
+test('设置页同时显示模式（窗口非 focusable 创建）整条忽略 input-focus，不顶掉设置页', () => {
+  const start = ipc.indexOf("ipcRenderer.on('whale:input-focus'")
+  assert.ok(start >= 0, '找不到 whale:input-focus 监听器')
+  const end = ipc.indexOf('ipcRenderer.on(', start + 10)
+  const block = end > start ? ipc.slice(start, end) : ipc.slice(start)
+  const guard = block.indexOf('if (!createdFocusable()) return')
+  assert.ok(guard >= 0,
+    '缺少「窗口以 focusable:false 创建 → 整条忽略」的守卫：开菜单会借焦点，uTools 设置页失焦自动隐藏')
+  // 守卫必须排在真正动焦点之前：两个分支（setFocusable / focus / showMainWindow）一个都不能先跑
+  assert.ok(guard < block.indexOf('setFocusable(true)'), '守卫排在借焦点之后，设置页仍会被顶掉')
+  assert.ok(guard < block.indexOf('showMainWindow'), '守卫排在唤回主窗之后，交还时会顶掉用户当前应用')
+})
+
+test('widget.js 必须把创建期 focusable 暴露给 ipc（createdFocusable）', () => {
+  assert.match(widget, /createdFocusable: \(\) => winFocusable/,
+    '没导出创建期 focusable：ipc 无法判断是不是「设置页同时显示」模式')
 })

@@ -1,6 +1,6 @@
 ## 三、uTools 关键 API 约定（踩坑结论，先看）
 
-1. **`createBrowserWindow(url, options)` 的 `url` 必须是插件包内 html 的相对路径**（如 `'floating.html'`）。传 dev-server 的 `http://localhost:...` 会被判「html 文件不存在」。`plugin.json` 不含 `development` 字段，uTools 一律按插件根解析（开发与打包都是 `dist/`）。
+1. **`createBrowserWindow(url, options)` 的 `url` 必须是插件包内 html 的相对路径**（如 `'floating.html'`）。传 dev-server 的 `http://localhost:...` 会被判「html 文件不存在」。`main` 与自定义窗口资源都按所选 `plugin.json` 所在目录解析：开发选择 `public/plugin.json`，其官方 `development.main` 可指向 Vite；生产选择 `dist/plugin.json`，使用包内 `main`（同步到 `dist` 时 `stripDevManifest` 会剥离 `development` 字段，发布包不带开发地址）。两种情况下挂件都走包内相对路径。
 2. **`webPreferences.preload` 也必须是相对路径**（如 `'preload/floating.js'`），传绝对路径会导致子窗 preload 不加载（`window.whale` 缺失）。
 3. **主窗 → 悬浮窗只能 `win.webContents.send(channel, ...)`**；**悬浮窗 → 主窗只能 `utools.sendToParent(channel, ...)`**；接收统一 `ipcRenderer.on(channel, ...)`。不要用 `ipcRenderer.sendTo`（uTools 定制窗口上无效）。
 4. 返回的窗口**不支持 BrowserWindow/webContents 实例事件**（`win.on('closed')`、`webContents.on('did-finish-load')` 等不触发）；页面加载完成用 `createBrowserWindow` 的第三参 `callback`。
@@ -13,7 +13,7 @@
 5. 透明窗关键选项：`transparent:true`、`backgroundColor:'#00000000'`、`frame:false`、`thickFrame:false`、`hasShadow:false`、`roundedCorners:false`、`skipTaskbar:true`、`enableLargerThanScreen:true`；置顶 `alwaysOnTop`（类型里也有拼写 `alwayOnTop`，两个都给）+ `win.setAlwaysOnTop(true,'screen-saver')`。
 6. **Windows 下渲染进程直接 setBounds/移动透明窗会异常**：窗口移动/尺寸统一由主窗 preload 用 `win.setPosition/setSize` 完成，悬浮窗只上报目标坐标。
 7. 透明区点击穿透：`win.setIgnoreMouseEvents(ignore, { forward:true })`，配合页面侧 `document.elementFromPoint` + 鲸鱼像素 alpha 命中测试，动态开关。**去重要点**：`forward:true` 下页面会收到高频 mousemove，每次移动都发一次 `whale:ignore-mouse` 纯属浪费：页面侧 `sendIgnoreMouse()` 与宿主侧 `ipc.js` 各自缓存「上次下发的值」，值不变直接 return；宿主侧缓存必须**按窗口实例失效**（`getWindow()` 引用变化即清空），窗口重建后的新窗口默认不穿透，必须重新下发。页面侧 pointermove 的命中测试用 rAF 合并（每帧最多一次）。另见第 16 条（穿透总开关与悬停接管）。
-8. preload 改动不热更，需在 uTools 开发者工具里**重新加载插件**；子窗 devtools：焦点在挂件窗口上按 `Ctrl+Shift+I`。
+8. 生产/常规环境下 preload 改动需在 uTools 开发者工具里**重新加载插件**；`npm run dev` 的开发桥接会尝试清理缓存并重载页面，但官方文档没有承诺重载后 preload 必然重新执行，仍需真机确认。子窗 devtools：焦点在挂件窗口上按 `Ctrl+Shift+I`。
 9. 动态插件无法开机自启；改为「呼出指令即创建」，创建后独立窗口常驻。
 10. **自定义快捷键**：uTools 没有「插件内注册任意快捷键」的 API。做法是在 `plugin.json` 的 `features` 新增一条功能（配 `mainHide:true` 使其触发时不弹出搜索框），用户在「设置 → 全局功能」为该指令绑定全局快捷键。现有三条（另有 `whale-timer` / `whale-refresh` 同样走这条路径，以 `public/plugin.json` 实际内容为准）：
     - `code:"whale-toggle"`（指令「显示/隐藏挂件」「切换挂件」）：`onPluginEnter` 收到后调 `toggleWidget()` 显隐挂件；

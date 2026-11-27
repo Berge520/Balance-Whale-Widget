@@ -58,6 +58,9 @@ const props = withDefaults(defineProps<{
   // 开关为真 ≡ 前缀非空（宿主按「前缀 + 相对路径」拼地址，空前缀等于没开）
   srcPrefix?: string
   srcPrefixMax?: number
+  // 下载会访问的第三方域名（父级从宿主 downloadHosts() 取，按候选链顺序）：
+  // 事前告知用户「连了谁」，避免下载开始后才发现有自己不接受的域名
+  dlHosts?: string[]
 }>(), {
   open: false,
   emptyHint: '',
@@ -66,6 +69,7 @@ const props = withDefaults(defineProps<{
   amount: '',
   srcPrefix: '',
   srcPrefixMax: 200,
+  dlHosts: () => [],
 })
 
 const emit = defineEmits<{
@@ -79,6 +83,8 @@ const emit = defineEmits<{
   (e: 'refresh-sounds'): void
   // 下载开始：父级要启动进度轮询（dlTickStart）
   (e: 'dl-start'): void
+  // 取消当前下载（进度盒里的按钮）
+  (e: 'cancel-download'): void
 }>()
 
 // 开关态由前缀派生：宿主按「前缀 + 相对路径」拼地址，空前缀等于没开，所以不另立一个布尔 prop
@@ -139,9 +145,17 @@ async function doDownloadAll() {
   try {
     const todo = items.value.filter((it) => !it.installed)
     const failed: string[] = []
+    let done = 0
     for (const it of todo) {
       const r = await props.services.downloadSharedSound?.(it.id, props.srcPrefix || '')
+      // 用户点了取消：立刻停掉整批，别接着下下一段（提示已下多少，不当失败报红）
+      if (r && r.cancelled) {
+        flash.msg = `已取消下载（本次已下载 ${done} 段）`
+        flash.err = false
+        return
+      }
       if (!r || !r.ok) failed.push(it.name + '：' + ((r && r.error) || '下载失败'))
+      else done++
       emit('refresh')
       emit('refresh-sounds')
     }
@@ -167,6 +181,11 @@ async function doDownloadOne(it: SharedSoundItem) {
     const r = await props.services.downloadSharedSound?.(it.id, props.srcPrefix || '')
     emit('refresh-sounds')
     emit('refresh')
+    if (r && r.cancelled) {
+      flash.msg = '已取消下载'
+      flash.err = false
+      return
+    }
     if (!r || !r.ok) {
       flash.msg = (r && r.error) || '下载失败，请稍后重试'
       flash.err = true
@@ -224,7 +243,8 @@ defineExpose({ doDownloadAll, refreshMeta: reportMeta })
     </button>
     <div v-if="open" class="dl-body">
       <DownloadBox v-if="progress && progress.pack === 'shared-sounds'"
-                   :progress="progress" :percent="percent" :amount="amount" />
+                   :progress="progress" :percent="percent" :amount="amount"
+                   @cancel="emit('cancel-download')" />
       <!-- 列表按「是否已下载」分两组：两组的控件不同（未下载行没有试听 / 槽位勾选 / 删），
            分组后同组内控件结构一致，列能对齐。未下载组默认收进 .fold 里，
            免得 45 行未下载项把「已下载」这半截推到屏外。 -->
@@ -321,6 +341,13 @@ defineExpose({ doDownloadAll, refreshMeta: reportMeta })
         <input type="checkbox" :checked="srcOn"
                @change="emit('patch', { skinPackSrc: ($event.target as HTMLInputElement).checked ? 'https://ghfast.top/' : '' })" />
       </label>
+      <!-- 事前告知会连哪些第三方域名：清单来自宿主 downloadHosts()（constants 候选链现推），
+           不在页面手写副本；形象与音效共用同一套候选链，两处展示同一份 -->
+      <p v-if="dlHosts.length" class="hint">
+        下载会访问这些域名：<strong>{{ dlHosts.join('、') }}</strong>
+        <template v-if="srcOn">；开启自定义源后，你填的地址会排在最前</template>。
+        所有下载都会按官方 sha256 校验，内容与清单不符会被丢弃。
+      </p>
       <label v-if="srcOn" class="field row">
         <span class="label">自定义下载源前缀 <em>（须以 / 结尾）</em></span>
         <input type="text" :maxlength="srcPrefixMax" spellcheck="false" autocomplete="off"
@@ -329,7 +356,8 @@ defineExpose({ doDownloadAll, refreshMeta: reportMeta })
                @change="emit('patch', { skinPackSrc: ($event.target as HTMLInputElement).value })" />
       </label>
       <p v-if="srcOn" class="hint warn-hint">
-        音效的下载请求会<strong>直接发往该地址</strong>（可能是第三方加速服务，会知道你下载了哪些素材）。
+        音效的下载请求会<strong>优先发往该地址</strong>（失败时才顺延内置加速源与 GitHub 官方源；
+        该地址可能是第三方加速服务，会知道你下载了哪些素材）。
         请自行确认可信；留空或关闭时只使用内置加速源与 GitHub 官方源。
       </p>
     </div>

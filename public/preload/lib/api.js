@@ -7,11 +7,11 @@ try { require('dns').setDefaultResultOrder('ipv4first') } catch (_) {}
 
 const {
   BALANCE_URL, USAGE_URL, BALANCE_TTL_MS, FETCH_TIMEOUT_MS, USAGE_TIMEOUT_MS,
-  UPDATE_CHECK_URL, PLUGIN_VERSION, UPDATE_TTL_MS, UPDATE_FETCH_TIMEOUT_MS,
   MODEL_FETCH_TIMEOUT_MS, MODEL_TEMPLATES,
 } = require('./constants')
 const { errMsg } = require('./util')
-const diskCache = require('./disk-cache')
+// 更新检查已拆到 update-check.js（api.js 有 700 行体积上限）；这里只转出给 services.js
+const { checkUpdate } = require('./update-check')
 const http = require('./http')
 const createModelsRefresh = require('./models-refresh')
 // 模型查询的纯解析 / 归一化层（字段路径、金额文案、额度窗口、状态形状）单独成文件：
@@ -356,63 +356,6 @@ function getModelsPayload() {
     })
   }
   return { list: list, mainModelId: cfg.mainModelId }
-}
-
-// ──────────────────────────────────────────────
-// 检查更新
-// ──────────────────────────────────────────────
-function parseVersion(v) {
-  const m = String(v == null ? '' : v).trim().replace(/^v/i, '').match(/^(\d+)\.(\d+)\.(\d+)/)
-  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null
-}
-function isNewerVersion(latest, current) {
-  const a = parseVersion(latest)
-  const b = parseVersion(current)
-  if (!a || !b) return false
-  for (let i = 0; i < 3; i++) {
-    if (a[i] !== b[i]) return a[i] > b[i]
-  }
-  return false
-}
-
-let updateInFlight = null
-// force=false 时命中 12 小时缓存直接返回（fresh=false）；force=true 强制联网检查
-//
-// 缓存落本地磁盘（disk-cache），不进 dbStorage —— uTools 审核 1.16.0 点名了这里。
-// 它本身只有百来字节，但「派生数据一律不进口同步库」是条该一次做干净的口径：
-// 留一个例外，下次审核还得单独解释为什么它是例外。
-function checkUpdate(force) {
-  const now = Date.now()
-  if (!force) {
-    const cached = diskCache.readCache('update')
-    if (cached && typeof cached.at === 'number' && now - cached.at < UPDATE_TTL_MS) {
-      return Promise.resolve(Object.assign({}, cached, { fresh: false }))
-    }
-  }
-  if (updateInFlight) return updateInFlight
-  updateInFlight = fetch(UPDATE_CHECK_URL, { signal: AbortSignal.timeout(UPDATE_FETCH_TIMEOUT_MS) })
-    .then((res) => {
-      if (!res.ok) throw new Error('HTTP ' + res.status)
-      return res.json()
-    })
-    .then((data) => {
-      const latest = String((data && data.version) || '').trim()
-      if (!parseVersion(latest)) throw new Error('远端未提供有效版本号')
-      const result = {
-        ok: true, fresh: true, at: now, current: PLUGIN_VERSION, latest,
-        hasUpdate: isNewerVersion(latest, PLUGIN_VERSION),
-      }
-      diskCache.writeCache('update', result)
-      return result
-    })
-    .catch((err) => ({
-      ok: false,
-      at: now,
-      current: PLUGIN_VERSION,
-      error: errMsg(err),
-    }))
-    .finally(() => { updateInFlight = null })
-  return updateInFlight
 }
 
 // ──────────────────────────────────────────────

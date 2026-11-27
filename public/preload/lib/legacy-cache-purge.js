@@ -10,8 +10,10 @@
  * 为什么单独成文件：这段与 store 的读写逻辑毫无关系，只是「一次性数据迁移」，
  * 放在 store.js 里既撑破它的体积棘轮，也让后来人误以为它是配置体系的一部分。
  *
- * ⚠️ 键名写成字面量：它们已从 constants.K 摘除（K 只留仍在用的键）。若改成从 K 取，
- * 拿到的是 undefined，getItem(undefined) 不报错但永远取不到，清理会静默失效。
+ * ⚠️ 键名一律写成字面量，不从 constants.K 取：K 里只保留了其中 7 个（models / codex /
+ * dshUsage / dshDiagnose / dshDump / dshMarket / taskbar，且旁边都标了「已迁 disk-cache」），
+ * update / dshVersions / dshVersionsQueried / dshNotes 根本不在 K 里。若改成从 K 取，
+ * 后者拿到的是 undefined，getItem(undefined) 不报错但永远取不到，清理会静默失效。
  */
 const { logErr } = require('./log')
 
@@ -19,6 +21,10 @@ const LEGACY_CACHE_KEYS = [
   'whale:models', 'whale:codex', 'whale:dshUsage', 'whale:dshDiagnose', 'whale:dshDump',
   'whale:dshMarket', 'whale:taskbar', 'whale:update',
   'whale:dshVersions', 'whale:dshVersionsQueried', 'whale:dshNotes',
+  // 邮件失败节流的纯运行时标记（v1.17.x 审核整改：迁到 disk-cache 'mail-fail'）
+  'whale:mailFailAt',
+  // 节假日联网覆盖层（v1.17.x 审核整改：迁到 disk-cache 'holidays'）
+  'whale:cnHolidays',
 ]
 
 // 返回删除条数（仅用于日志与单测断言）。逐键 try：单键失败不影响其它键，

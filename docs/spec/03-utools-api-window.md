@@ -5,7 +5,7 @@
     - **挂件是否夺焦**：`createWidget(focusable)` 按模式决定（`focusable` 只能在创建时指定）；`ensureWidget({ focus })` 检测到与现有窗口不一致时销毁重建。
     - `settings`：显式 `utools.showMainWindow()`，全程不创建挂件；
     - `widget`：`ensureWidget({ focus: true })` —— 挂件 `focusable:true`，一显示就抢前台焦点，uTools 主窗随即失焦并按**原生行为自动隐藏**，不用任何隐藏窗口的 API；
-    - `both`：`ensureWidget({ focus: false })`（挂件不夺焦，主窗焦点不被抢走）后 250ms `utools.showMainWindow()`，使挂件与设置窗同时可见。
+    - `both`：`ensureWidget({ focus: false })`（挂件不夺焦，主窗焦点不被抢走）后 250ms `utools.showMainWindow()`，使挂件与设置窗同时可见。该模式下挂件菜单**不借键盘焦点**（`whale:input-focus` 整条忽略，见 `05-ipc.md`），否则设置窗会失焦自动隐藏；代价是菜单里的输入框打不了字，编辑走设置页。
     - **踩坑（已废弃的两种抑制主窗方案）**：① `utools.outPlugin()` 会把插件「退出到后台」，之后挂件菜单的「打开设置」(`showMainWindow`) 唤不回主窗，而 `enterMode` 仍是 `widget`，导致「再也进不去设置」；② `utools.hideMainWindow()` 会连带隐藏 `createBrowserWindow` 的窗口，且在 `onPluginEnter` 中先调会让随后的窗口创建与 `setTimeout` 回调不执行（表现为点插件后挂件不出现）。抑制主窗只能靠 `feature.mainHide` + 「夺焦 → 失焦自动隐藏」。
     - `ensureWidget(opts)` 幂等：无存活窗口则创建；已有窗口且 `focusable` 与期望一致时，focus 模式 `show()` 夺焦、否则仅 `applyOnTop`/`moveTop`；`focusable` 与期望不一致则销毁重建。不传 `opts.focus` 时沿用当前窗口的 `focusable`（供 `toggleWidget` 等内部调用）。
     - `widget` 模式下主窗唯一入口：挂件菜单底部的「打开设置」→ `whale:open-settings` → 先 `utools.showMainWindow()`；返回 `false`（主窗已被 uTools 收起，如挂件夺焦后插件退到后台）时再 `utools.redirect('余额挂件', '')` 重新进入插件——`onPluginEnter` 检测到 `action.from === 'redirect'`（官方类型定义写作 `reirect`，疑为文档笔误，两种拼写都兼容）后显式 `utools.showMainWindow()` 唤回主窗并直接 `return`，不触碰挂件。

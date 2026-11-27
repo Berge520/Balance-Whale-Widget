@@ -13,12 +13,12 @@
  *  3. dsh-usage/provider-snapshots.json —— dsh-usage 抓到的官方余额快照与花费观察窗口，只作参考展示。
  *
  * 口径：账本有数据就用账本，否则回落到会话级聚合 —— 两者不混加，避免同一批 token 被算两遍。
- * 缓存：utools.dbStorage（whale:dshUsage），只存会话文件的 size/mtime 指纹与解析结果，不含任何凭据。
+ * 缓存：本地磁盘缓存文件（cache/dsh-usage.json），只存会话文件的 size/mtime 指纹与解析结果，不含任何凭据。
  */
 const path = require('path')
 const fs = require('fs')
-const { K } = require('./constants')
-const { log, logErr } = require('./log')
+const { log } = require('./log')
+const diskCache = require('./disk-cache')
 const { num, dayKeyFromTs, dayAdd, homeDir } = require('./util')
 
 // ── dsh 数据目录定位 ──
@@ -30,16 +30,15 @@ function dshHome() {
   return homeDir({ env: 'DSH_HOME', fallback: '.dsh', expand: true, relative: true })
 }
 
-// ── 缓存读写（utools.dbStorage）──
+// ── 缓存读写（本地磁盘缓存文件，不进 dbStorage）──
+// uTools 审核 1.16.0：派生缓存不该写进同步用的文档库；这份用量聚合丢了随时能重扫。
 function readCache() {
-  try {
-    const v = utools.dbStorage.getItem(K.dshUsage)
-    if (v && v.files && typeof v.files === 'object') return v
-  } catch (_) {}
+  const v = diskCache.readCache('dsh-usage')
+  if (v && v.files && typeof v.files === 'object') return v
   return { version: 1, files: {} }
 }
 function writeCache(c) {
-  try { utools.dbStorage.setItem(K.dshUsage, c) } catch (err) { logErr('[whale][dsh-usage] 写缓存失败', err && err.message) }
+  diskCache.writeCache('dsh-usage', c)
 }
 
 // ── 数据源 1：dsh-usage 的按天账本 ──
@@ -277,7 +276,7 @@ function dshUsageSummary() {
 function clearDshUsageCache() {
   memo = null
   memoAt = 0
-  try { utools.dbStorage.removeItem(K.dshUsage) } catch (_) {}
+  diskCache.removeCache('dsh-usage')
 }
 
 module.exports = { dshUsageSummary, clearDshUsageCache, dshHome }

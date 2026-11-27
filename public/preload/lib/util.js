@@ -39,6 +39,50 @@ function dayAdd(base, delta) {
   return dayKeyFromTs(d.getTime())
 }
 
+// ── 文本编码 ──
+// 子进程输出（Buffer）→ 文本。三条路径，顺序不能换：
+//   ① 正常 UTF-8；
+//   ② 窗口从多字节字符中间开始时，开头是 1–3 个续字节（0x80–0xBF）：丢掉再严格解一次。
+//      **这是「整段按 GBK 解」误判的唯一来源** —— 旧实现只要看到一个 U+FFFD 就把整段当 GBK，
+//      连本来完整的中文也一起毁掉（实测 '中文测试ABC' 从第 4 字节切断 → '涓'）。
+//      上游 dsh-market 的 proc-text 同款修复（#1203 后续）。
+//   ③ 仍解不出来才回退 GBK：Windows 自带命令（taskkill/tasklist/netstat）在中文系统上的真实编码。
+// 只接受「确实含非 ASCII」的严格解结果：GBK 文本被误切后剩下的纯 ASCII 不能当成 UTF-8 成功。
+function decodeOutput(buf) {
+  if (buf == null) return ''
+  if (typeof buf === 'string') return buf
+  let raw
+  try { raw = Buffer.isBuffer(buf) ? buf : Buffer.from(buf) } catch (err) { return String(buf) }
+  const u8 = raw.toString('utf8')
+  if (u8.indexOf('\uFFFD') < 0) return u8
+  let start = 0
+  while (start < 3 && start < raw.length && (raw[start] & 0xc0) === 0x80) start += 1
+  try {
+    // start=0 也试一次：合法的 U+FFFD 字符（EF BF BD）本身是有效 UTF-8，
+    // 不试就会把它当「解不出来」而误走 GBK。
+    const rest = new TextDecoder('utf-8', { fatal: true }).decode(start > 0 ? raw.subarray(start) : raw)
+    // 含非 ASCII 才算解成功：字节长度 > 字符长度即为「有非 ASCII」
+    if (Buffer.byteLength(rest) !== rest.length) return rest
+  } catch (err) { /* 不是 UTF-8，继续走 GBK */ }
+  try { return new TextDecoder('gbk').decode(raw) } catch (err) { return u8 }
+}
+
+// 末尾有几个字节构成「不完整的 UTF-8 序列」（0–3）。
+// 读文件窗口 / 流式 chunk 可能正好切在一个汉字中间；把这几个字节留到下一窗，
+// 否则下一窗会以续字节开头（解码出 U+FFFD，整段被判成 GBK）。
+// 返回 0 表示尾部是完整字符（或本来就不是 UTF-8 的多字节序列）。
+function incompleteUtf8Tail(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length === 0) return 0
+  for (let back = 1; back <= 3 && back <= buf.length; back++) {
+    const byte = buf[buf.length - back]
+    if ((byte & 0xc0) === 0x80) continue // 续字节，继续往前找起始字节
+    if ((byte & 0x80) === 0) return 0 // ASCII，尾部完整
+    const need = (byte & 0xe0) === 0xc0 ? 2 : (byte & 0xf0) === 0xe0 ? 3 : (byte & 0xf8) === 0xf0 ? 4 : 0
+    return need > back ? back : 0
+  }
+  return 0
+}
+
 // ── 窗口几何 / 节流 ──
 // 以下三个是「宿主侧穿透兜底」的判据（调用方 widget.js 的 cursorGuardTick）：
 // 取光标（utools.getCursorScreenPoint）与取窗口矩形（win.getBounds）都是 IO，由调用方做完再传进来。
@@ -376,6 +420,34 @@ async function readBodyWithProgress(res, onChunk) {
   return Buffer.concat(chunks)
 }
 
+// ── 下载中止信号：单源超时 + 用户取消 ──
+// 为什么不用 AbortSignal.timeout / AbortSignal.any：前者只能表达超时，后者在 uTools 7.x 的
+// 内核（Chromium 108）里不存在。下载要同时满足两件事 —— 单个源等太久就放弃、顺延下一个源；
+// 用户点了「取消」则立刻停 —— 所以用自己的 controller 手动合并两个中止源。
+// 返回 { signal, cleanup }：cleanup 必须在**响应体读完**之后调用（body 读取共享同一个 signal），
+// 否则会提前撤掉超时保护。极老环境没有 AbortController 时退化为不传 signal（不能中途打断，
+// 但调用方的 isCancelled 标志仍能阻止继续顺延 / 写入）。
+function abortSignalWithTimeout(timeoutMs, external) {
+  if (typeof AbortController !== 'function') return { signal: undefined, cleanup: function () {} }
+  const ac = new AbortController()
+  const ms = Number(timeoutMs)
+  const timer = ms > 0 ? setTimeout(function () { try { ac.abort() } catch (err) {} }, ms) : null
+  let onAbort = null
+  if (external) {
+    if (external.aborted) {
+      try { ac.abort() } catch (err) {}
+    } else {
+      onAbort = function () { try { ac.abort() } catch (err) {} }
+      try { external.addEventListener('abort', onAbort, { once: true }) } catch (err) {}
+    }
+  }
+  function cleanup() {
+    if (timer) clearTimeout(timer)
+    if (external && onAbort) { try { external.removeEventListener('abort', onAbort) } catch (err) {} }
+  }
+  return { signal: ac.signal, cleanup: cleanup }
+}
+
 // ── 并发调度 ──
 // 限并发：items 逐个交给 task，任一时刻最多 limit 个在跑，结果**按原顺序**返回（与完成先后无关）。
 // 用于「N 个互相独立的请求」：串行是 N 个往返相加，全并发又容易撞供应商限流，取中间值。
@@ -448,8 +520,11 @@ module.exports = {
   normalizePath,
   isIpv4,
   readBodyWithProgress,
+  abortSignalWithTimeout,
   mapLimit,
   serialQueue,
+  decodeOutput,
+  incompleteUtf8Tail,
   insideRect,
   shouldForcePass,
   reassertDue,

@@ -3,7 +3,7 @@
  *
  * 内置表 CN_HOLIDAYS 是手工抄的，且只有发版才能更新：官方次年安排在头一年 11 月前后才公布，
  * 跨年前后必然有「当年未收录」的空窗期。本模块让用户**手动点一下**就能从公开数据源拉取当年
- * （+ 次年）的放假日子，存进 dbStorage，判定时与内置表合并。
+ * （+ 次年）的放假日子，存进本地磁盘缓存（disk-cache），判定时与内置表合并。
  *
  * 设计原则（与项目「离线优先」一致）：
  *   - **默认零网络**：不自动联网，只在用户点「更新节假日表」时才发请求；
@@ -15,11 +15,17 @@
  * 我们**只取 holidays**（放假日子，全天谷价）；workdays（调休补班）与 inLieuDays（调休借用）
  * 官方定价规则未明说，屯着不用（本模块只判放假）。
  *
- * 依赖方向：constants（内置表 / 存储键）→ log。绝不 require pricing（避免循环：pricing 依赖本模块）。
+ * 依赖：constants（内置表）/ log / util / disk-cache（内部依赖 log 与 data-dir）。
+ * 绝不 require pricing（避免循环：pricing 依赖本模块）。
  */
-const { CN_HOLIDAYS, K } = require('./constants')
+const { CN_HOLIDAYS } = require('./constants')
 const { log, logErr } = require('./log')
 const { errMsg } = require('./util')
+const diskCache = require('./disk-cache')
+
+// 节假日覆盖层是派生缓存（丢了大不了重拉），放本地磁盘缓存而不是随账号同步的 dbStorage。
+// 缓存名固定，disk-cache 只允许 [a-z0-9-]；旧版 whale:cnHolidays 由 legacy-cache-purge 清理。
+const CACHE_NAME = 'holidays'
 
 // 数据源：主源走 jsDelivr CDN，回退 GitHub Raw 与 ghproxy 加速（镜像多源，任一可用即可）。
 // 顺序参考 lib/dsh-notes.js 的 SOURCES：先用最稳的 CDN，再退到 GitHub 直连/加速。
@@ -55,7 +61,7 @@ function now() {
 
 function readOverride() {
   try {
-    const raw = utools.dbStorage.getItem(K.cnHolidays)
+    const raw = diskCache.readCache(CACHE_NAME)
     if (!raw || !Array.isArray(raw.dates)) return null
     const dates = new Set()
     for (const d of raw.dates) {
@@ -179,11 +185,8 @@ async function update(timeSec) {
 
   const years = Array.from(new Set(dates.map((d) => d.slice(0, 4)))).sort()
   const payload = { fetchedAt: nowSec, dates: dates, years: years, sources: sources, failed: failed }
-  try {
-    utools.dbStorage.setItem(K.cnHolidays, payload)
-  } catch (err) {
-    logErr('[whale][holidays] 写存储失败', err && err.message)
-    return { ok: false, added: 0, years: [], sources: sources, error: '写入本地存储失败' }
+  if (!diskCache.writeCache(CACHE_NAME, payload)) {
+    return { ok: false, added: 0, years: [], sources: sources, error: '写入本地缓存失败' }
   }
   override = { fetchedAt: nowSec, dates: next, years: new Set(years), sources: sources }
 
@@ -194,7 +197,7 @@ async function update(timeSec) {
 
 // 清除联网覆盖层，回到纯内置表
 function clear() {
-  try { utools.dbStorage.removeItem(K.cnHolidays) } catch (err) { logErr('[whale][holidays] 清除存储失败', err && err.message) }
+  diskCache.removeCache(CACHE_NAME)
   override = null
   return { ok: true }
 }
@@ -221,7 +224,7 @@ function _resetCache() { override = null; lastFail = null }
 // 导出：把覆盖层的原始载荷（落库那份结构）原样交出去；没有覆盖层时返回 null（备份里就不带这一项）
 function snapshot() {
   try {
-    const raw = utools.dbStorage.getItem(K.cnHolidays)
+    const raw = diskCache.readCache(CACHE_NAME)
     if (!raw || typeof raw !== 'object' || !Array.isArray(raw.dates)) return null
     return raw
   } catch (err) { return null }
@@ -244,12 +247,7 @@ function restore(raw) {
     years: years,
     sources: raw.sources && typeof raw.sources === 'object' ? raw.sources : {},
   }
-  try {
-    utools.dbStorage.setItem(K.cnHolidays, payload)
-  } catch (err) {
-    logErr('[whale][holidays] 恢复覆盖层写存储失败', err && err.message)
-    return false
-  }
+  if (!diskCache.writeCache(CACHE_NAME, payload)) return false
   override = { fetchedAt: payload.fetchedAt, dates: new Set(sorted), years: new Set(years), sources: payload.sources }
   return true
 }

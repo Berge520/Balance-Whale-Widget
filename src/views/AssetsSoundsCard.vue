@@ -55,6 +55,8 @@ const props = defineProps<{
   // 下载源输入上限：与宿主 store.normSkinPackPrefix 同值
   skinPackSrc: string
   skinPackPrefixMax: number
+  // 下载会访问的第三方域名（父级从宿主 downloadHosts() 取，按候选链顺序）
+  dlHosts: string[]
   // —— 父级动作 ——
   // 一键下载前先展开本段（收起时点了看不见任何反馈）
   expandDownloads: () => void
@@ -76,6 +78,8 @@ const emit = defineEmits<{
   // 共享音效池段勾了哪些实播槽位（闲置判定用）
   (e: 'shared-sounds-meta', meta: Record<string, string[]>): void
   (e: 'toggle-dl'): void
+  // 取消当前下载（段内进度盒里的按钮）
+  (e: 'cancel-download'): void
 }>()
 
 // 槽位与共享库的挂载：面板开合 / 关键词筛选 / 试听高亮 / roles 落盘都在这里
@@ -264,13 +268,15 @@ function downloadAllSounds() {
                          :open="dlOpen"
                          :progress="dlProgress" :percent="dlPercent" :amount="dlAmountText"
                          :src-prefix="skinPackSrc" :src-prefix-max="skinPackPrefixMax"
+                         :dl-hosts="dlHosts"
                          :empty-hint="'共享音效清单未拉到时此处为空，展开本卡会自动重拉。'"
                          @toggle="emit('toggle-dl')"
                          @patch="emit('patch', $event)"
                          @refresh="refreshSharedSounds"
                          @meta="(m) => emit('shared-sounds-meta', m)"
                          @refresh-sounds="emit('refresh-sounds')"
-                         @dl-start="dlTickStart" />
+                         @dl-start="dlTickStart"
+                         @cancel-download="emit('cancel-download')" />
 
       <!-- 使用说明默认折叠：原先四行小字常驻卡尾，把六个槽位压到下面去了。
            摘要只报「能干什么」，不重复上方每行状态（那些行里已经写着「已导入 / 未导入（用内置音）」） -->

@@ -9,12 +9,12 @@
  *
  * 口径：优先用「累计量的差值」（total_token_usage 单调递增，天然免疫一次轮次多条 token_count 的重复），
  *       用量拆分按该事件的 last_token_usage 比例缩放；累计缺失时退回 last_token_usage。
- * 缓存：utools.dbStorage（whale:codex），只存各文件聚合与 size/mtime，不存任何凭据。
+ * 缓存：本地磁盘缓存文件（cache/codex.json），只存各文件聚合与 size/mtime，不存任何凭据。
  */
 const path = require('path')
 const fs = require('fs')
-const { K } = require('./constants')
 const { log, logErr } = require('./log')
+const diskCache = require('./disk-cache')
 const { dayKeyFromTs, dayAdd, homeDir, walkDir } = require('./util')
 
 // ── 扫描上限 ──
@@ -70,18 +70,17 @@ function codexHome() {
   return homeDir({ env: 'CODEX_HOME', fallback: '.codex' })
 }
 
-// ── 缓存读写（utools.dbStorage）──
+// ── 缓存读写（本地磁盘缓存文件，不进 dbStorage）──
 // v2 起每个文件多存订阅窗口快照（rl/rlTs）：老缓存没有这两个字段，而文件指纹没变时不会重新解析，
 // 会让窗口信息一直缺失 → 版本不符就当空缓存重扫一次
+// uTools 审核 1.16.0：session 文件的 size/mtime 指纹是纯派生数据，放本地缓存目录，不塞同步库。
 function readCodexCache() {
-  try {
-    const v = utools.dbStorage.getItem(K.codex)
-    if (v && v.version === 2 && v.files && typeof v.files === 'object') return v
-  } catch (_) {}
+  const v = diskCache.readCache('codex')
+  if (v && v.version === 2 && v.files && typeof v.files === 'object') return v
   return { version: 2, files: {} }
 }
 function writeCodexCache(c) {
-  try { utools.dbStorage.setItem(K.codex, c) } catch (err) { logErr('[whale][codex] 写缓存失败', err && err.message) }
+  diskCache.writeCache('codex', c)
 }
 
 // ── 列出所有会话文件 ──
@@ -472,7 +471,7 @@ function clearCodexCache() {
   snap = null
   snapAt = 0
   if (resumeTimer) { clearTimeout(resumeTimer); resumeTimer = null }
-  try { utools.dbStorage.removeItem(K.codex) } catch (_) {}
+  diskCache.removeCache('codex')
 }
 
 module.exports = {

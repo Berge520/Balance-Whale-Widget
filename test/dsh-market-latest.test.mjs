@@ -38,12 +38,22 @@ test('子域只收注入、不反向引用市场域', () => {
 
 test('翻页 / 换筛选清掉旧结论（漏了会显示上一页的滞后数）', () => {
   const latest = read('src/composables/dsh/useDshMarketLatest.ts')
-  const i = latest.indexOf('watch(watched')
-  assert.ok(i > 0, '缺少分页变化时的清理 watch')
+  const i = latest.indexOf('function resetIfQueried()')
+  assert.ok(i > 0, '缺少分页变化时的清理函数 resetIfQueried')
   const body = latest.slice(i, i + 260)
   assert.match(body, /latest\.value = new Map\(\)/)
   assert.match(body, /at\.value = 0/)
   assert.match(body, /fail\.value = 0/)
+  // ⚠️ 清理 watch 必须在市场域、列表子域构造完之后注册：子域里 watch 会在构造期求值 pageList，
+  //    此时分页 computed 尚未初始化 → TDZ，整个设置页 setup 挂掉（2026-11-22 白屏回归）
+  assert.doesNotMatch(latest, /watch\(/, '子域内不得再 watch pageList（构造期求值会 TDZ 白屏）')
+  const market = read('src/composables/dsh/useDshMarket.ts')
+  const w = market.indexOf('watch(dshMarketPageList')
+  const listAt = market.indexOf('useDshMarketList({')
+  const latestAt = market.indexOf('useDshMarketLatest({')
+  assert.ok(w > 0, '市场域缺少 pagelist 变化时的清理 watch')
+  assert.ok(latestAt > 0 && listAt > latestAt && w > listAt, '清理 watch 必须在列表子域构造之后注册')
+  assert.match(market.slice(w, w + 200), /dshMarketLatestResetIfQueried/)
 })
 
 test('市场域平铺子域键名，模板调用点不用改', () => {

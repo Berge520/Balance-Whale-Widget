@@ -155,6 +155,15 @@ export const CARD_FOLDS: Record<string, string> = {
   ghAccel: 'ghAccel',
 }
 
+// 一键批量设默认展开态（「管理显示内容」的「全部默认收起 / 展开」按钮）。
+// 只写 CARD_FOLDS 里的折叠键：合并卡 focus/timer 共用一个键，天然只写一次；
+// 隐藏 / 置顶 / 顺序归各自的动作，不在这里顺手改。
+export function allFoldDefaults(open: boolean): Record<string, boolean> {
+  const out: Record<string, boolean> = {}
+  for (const fk of Object.values(CARD_FOLDS)) out[fk] = !!open
+  return out
+}
+
 // 合并卡：一个卡根挂多张卡。排序与折叠都按「卡根代表键」算，
 // 否则拖一次会得到两个互相矛盾的顺序（focus / timer 各占一行）。
 export const MERGED_CARD_ROOT: Record<string, string> = { timer: 'focus' }

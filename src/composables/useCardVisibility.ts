@@ -51,12 +51,14 @@ export function useCardVisibility(opts: {
     return cardHiddenByCfg(cfg.hiddenTabs, cfg.hiddenCards, key)
   }
 
-  // 写隐藏列表并回执失败（不返回值给组件，组件按动作 emit，界面由配置回推驱动）
-  function saveHidden(patch: Record<string, any>) {
+  // 写隐藏列表并回执失败（返回是否落盘成功，供批量折叠这类需要立刻改界面的动作判断）
+  function saveHidden(patch: Record<string, any>): boolean {
     // 异常已在 patchCfg 内统一处理（重试 + 常驻失败条 + 回滚界面），这里只补一条就地回执：
     // 用户是在「显示管理」弹层里勾选的，弹层盖住了页头那条失败条 —— 不在这里说一声，
     // 他会以为勾选成功了（界面回滚后勾选框会变回去，但容易被当成「点了没反应」）
-    if (!opts.patchCfg(patch)) opts.showMsg('保存失败：这次勾选没存上，重开设置会恢复原样', true)
+    const ok = opts.patchCfg(patch)
+    if (!ok) opts.showMsg('保存失败：这次勾选没存上，重开设置会恢复原样', true)
+    return ok
   }
 
   // 当前 Tab 被隐藏后自动切到相邻的可见 Tab：否则 Tab 栏没有高亮、内容还停在已隐藏那组，

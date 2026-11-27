@@ -54,6 +54,8 @@ export interface SkinPackDownloadResult {
   // 本次实际命中的下载源 URL 与落地字节数（供结果提示写明「经哪个源下了多大」）
   source?: string
   bytes?: number
+  // 用户中途点了「取消下载」：ok 为 false，但不是故障（界面按「已取消」呈现，不报红）
+  cancelled?: boolean
 }
 
 export interface SkinImportResult {

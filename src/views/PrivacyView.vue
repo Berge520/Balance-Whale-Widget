@@ -106,7 +106,16 @@ function clearSelectedData() {
       </h2>
     </div>
     <template v-if="cardFold.open">
-    <p class="hint">凭据（API Key / 平台 Token / 各模型密钥 / 邮件 SMTP）由 uTools 加密存储；账本、窗口位置与导入素材只存本机，不上传第三方服务器。</p>
+    <p class="hint">凭据（API Key / 平台 Token / 各模型密钥 / 邮件 SMTP）由 uTools 加密存储；账本、窗口位置与导入素材只存本机。</p>
+    <p class="hint"><strong>会跟随 uTools 账号同步的数据：</strong>挂件设置、账本用量记录、待办与专注记录 —— 它们存放在 uTools 的账号同步存储里，换电脑登录同一账号会自动带过去。凭据是加密存储且按设备隔离；导入的素材文件本身也只存本机、不同步。模型的余额 / 额度与你手动更新过的<strong>节假日表</strong>只是运行时缓存，只存本机、不同步。</p>
+    <p class="hint"><strong>会出网的数据（按功能，请求都不含与你无关的本机数据）：</strong></p>
+    <p class="hint">· <strong>余额 / 用量</strong>：DeepSeek 官方（<code>api.deepseek.com</code> / <code>platform.deepseek.com</code>，含密钥）；你在「模型与余额」添加的模型会发往<strong>你填的该厂商接口</strong>（含密钥），不经过中转。</p>
+    <p class="hint">· <strong>邮件</strong>：只发往你自己填的 SMTP 服务器。</p>
+    <p class="hint">· <strong>素材 / 背景视频下载</strong>：jsDelivr、ghfast.top、GitHub（具体域名见「资源」页下载源旁），全部按官方 sha256 校验。</p>
+    <p class="hint">· <strong>检查更新</strong>：先直连 GitHub 取一次版本号，直连不通时经 ghfast.top 代理；不上传本机数据。</p>
+    <p class="hint">· <strong>GitHub 加速</strong>：社区源表（<code>raw.hellogithub.com</code> / <code>hosts.gitcdn.top</code>）、公共 DNS（<code>223.5.5.5</code> / <code>1.1.1.1</code> / <code>dns.google</code>）与 github.com 连通性自检。</p>
+    <p class="hint">· <strong>dsh</strong>：安装 / 查版本走你选的 npm 源；插件市场目录（npmmirror / <code>awesome-dsh-plugin.com</code>）；版本说明（<code>api.github.com</code> / <code>gh-proxy.com</code> / <code>ungh.cc</code>）。</p>
+    <p class="hint">· <strong>节假日表</strong>：只有你点「更新」才请求 jsDelivr 与 <code>gh-proxy.com</code>，不点一次都不发。</p>
     <p class="hint">卸载插件不会自动删除这些数据。要彻底清除请勾选下方内容（<strong>建议先导出备份</strong>，见「备份与恢复」）：</p>
     <label class="field row check">
       <span class="label">凭据 <em>（API Key / 平台 Token / 各模型密钥 / 邮件 SMTP 凭据）</em></span>

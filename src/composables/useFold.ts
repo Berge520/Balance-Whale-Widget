@@ -96,6 +96,22 @@ export function setFoldPrefs(next: { remember?: boolean; defaults?: Record<strin
   }
 }
 
+// 一键批量设默认展开态（「管理显示内容」的全部默认收起 / 展开）。
+// 为什么不能只靠 setFoldPrefs：配置里的目标值可能和上次批量写入的完全相同（例如用户手动展开了
+// 一张卡，再点一次「全部默认收起」），那时 prev/defaults 逐键相等，setFoldPrefs 不会动缓存也不会
+// 推 live，界面看起来像没反应。这里无条件清掉这些键的「记住上次状态」缓存并推给已挂载实例，
+// 与 remember 开关无关；只处理传进来的折叠键，不碰 mail / vol / 卡内小节那些未纳入管理的折叠态。
+export function applyAllFoldDefaults(defaults: Record<string, boolean>) {
+  prefs.defaults = { ...defaults }
+  for (const key of Object.keys(defaults)) {
+    safeRemove(FOLD_STORAGE_PREFIX + key)
+    const set = live.get(key)
+    if (!set) continue
+    const open = !!defaults[key]
+    for (const it of set) it.state.open = open
+  }
+}
+
 /**
  * 卡片级折叠状态。返回的对象只有 `open` 一个字段，直接绑 v-if / :class 即可。
  * 取值优先级：记住的上次状态（remember 开着且有缓存） > 配置里的默认值 > 代码默认值。

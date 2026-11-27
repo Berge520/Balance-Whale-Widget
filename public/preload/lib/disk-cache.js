@@ -12,7 +12,8 @@
  *
  * 设计口径：
  *   · 名字只允许 [a-z0-9-]（由调用方给常量），落盘文件固定 <name>.json
- *   · 读失败 / 解析失败 / 结构不是对象 —— 一律当「没有缓存」，不抛、不 logErr（缓存缺失是常态）
+ *   · 读失败 / 解析失败 / 结构不是对象 —— 一律当「没有缓存」，不抛；**解析失败顺手删文件**
+ *     （坏缓存永远修不好，留着只会每次启动白解析一次），并 logErr 留一条痕迹
  *   · 写失败只 logErr：缓存写不进去不影响功能，不能让用户因为磁盘只读而用不了插件
  *   · 原子写（复用 util.writeFileAtomicSync），避免进程被杀时留下半份 JSON
  *   · 旧数据迁移由调用方在自己模块里做（各自知道旧键名与结构），本模块只管新落点
@@ -47,18 +48,34 @@ function fileOf(name) {
   return path.join(dir(), n + '.json')
 }
 
-// 读缓存：拿不到 / 读坏了 / 不是对象 一律返回 null（缓存缺失是正常分支，不写日志）
+// 读缓存：拿不到 / 读坏了 / 不是对象 一律返回 null（缓存缺失是正常分支，不写日志）。
+// 但**读坏了要顺手删掉**：坏文件（半份 JSON / 被外部改乱）留着只会让每次启动都白解析一次，
+// 且永远修不好；删掉后下一次 writeCache 就能写回干净版本。这条留痕是排障唯一的线索
+// （文件不存在是常态、不记；存在却解析不出来才记）。
 function readCache(name) {
   const file = fileOf(name)
   if (!file) return null
+  let text = ''
   try {
     const st = fs.statSync(file)
     if (!st.size || st.size > MAX_BYTES) return null
-    const obj = JSON.parse(fs.readFileSync(file, 'utf8'))
-    return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : null
+    text = fs.readFileSync(file, 'utf8')
   } catch (err) {
+    // ENOENT 是常态；其它（权限 / 占用）只可能偶发，不留痕也不会让功能坏掉
     return null
   }
+  let obj = null
+  try {
+    obj = JSON.parse(text)
+  } catch (err) {
+    logErr('[whale][cache] 缓存已损坏，删除待重建', name, err && err.message)
+    removeCache(name)
+    return null
+  }
+  if (obj && typeof obj === 'object' && !Array.isArray(obj)) return obj
+  // 结构不对（数组 / 标量）同样视为损坏：下次写会覆盖，这里不删也能自愈，只留痕
+  logErr('[whale][cache] 缓存结构异常，已忽略', name)
+  return null
 }
 
 // 写缓存：成功返回 true；失败只留日志（缓存写不进去不该阻断任何功能）

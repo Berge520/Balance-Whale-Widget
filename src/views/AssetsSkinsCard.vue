@@ -88,6 +88,9 @@ const props = defineProps<{
   removeSkinTitle: (id: string, name: string) => string
   // 下载源输入上限：与宿主 store.normSkinPackPrefix 同值
   skinPackPrefixMax: number
+  // 下载会访问的第三方域名（父级从宿主 downloadHosts() 取，按候选链顺序）：
+  // 事前告知用户「连了谁」，避免下载开始后才发现有自己不接受的域名
+  dlHosts: string[]
 }>()
 
 const emit = defineEmits<{
@@ -121,6 +124,8 @@ const emit = defineEmits<{
   (e: 'shared-skin-cell', id: string): void
   (e: 'toggle-skin-pack-src', on: boolean): void
   (e: 'toggle-dl'): void
+  // 取消当前下载（进度盒里的按钮）
+  (e: 'cancel-download'): void
   // 缺失提示里的「改用默认形象」
   (e: 'use-default-skin'): void
 }>()
@@ -280,9 +285,11 @@ const {
         <template v-if="dlOpen">
           <div class="dl-body">
             <DownloadBox v-if="dlProgress && dlProgress.pack === 'skins'"
-                         :progress="dlProgress" :percent="dlPercent" :amount="dlAmountText" />
+                         :progress="dlProgress" :percent="dlPercent" :amount="dlAmountText"
+                         @cancel="emit('cancel-download')" />
             <DownloadBox v-if="dlProgress && dlProgress.pack === 'shared-skins'"
-                         :progress="dlProgress" :percent="dlPercent" :amount="dlAmountText" />
+                         :progress="dlProgress" :percent="dlPercent" :amount="dlAmountText"
+                         @cancel="emit('cancel-download')" />
             <p v-if="skinInUseMissing" class="msg err">
               正在使用的形象「{{ cfg.skin }}」这台电脑上还没有，挂件暂用默认形象。
               <template v-if="missingSkinDownloadable">点下方它的缩略图即可下载找回（下完自动切回这张）。</template>
@@ -341,6 +348,13 @@ const {
               <input type="checkbox" :checked="skinPackSrcOn"
                      @change="emit('toggle-skin-pack-src', ($event.target as HTMLInputElement).checked)" />
             </label>
+            <!-- 事前告知会连哪些第三方域名：有用户不接受某个域名，等到下载开始才看到就晚了。
+                 清单来自宿主 downloadHosts()（constants 候选链现推），不在页面手写副本 -->
+            <p v-if="dlHosts.length" class="hint">
+              下载会访问这些域名：<strong>{{ dlHosts.join('、') }}</strong>
+              <template v-if="skinPackSrcOn">；开启自定义源后，你填的地址会排在最前</template>。
+              所有下载都会按官方 sha256 校验，内容与清单不符会被丢弃。
+            </p>
             <label v-if="skinPackSrcOn" class="field row">
               <span class="label">自定义下载源前缀 <em>（须以 / 结尾）</em></span>
               <input type="text" :maxlength="skinPackPrefixMax" spellcheck="false" autocomplete="off"
@@ -349,7 +363,8 @@ const {
                      @change="emit('patch', { skinPackSrc: ($event.target as HTMLInputElement).value })" />
             </label>
             <p v-if="skinPackSrcOn" class="hint warn-hint">
-              形象与音效的下载请求会<strong>直接发往该地址</strong>（可能是第三方加速服务，会知道你下载了哪些素材）。
+              形象与音效的下载请求会<strong>优先发往该地址</strong>（失败时才顺延内置加速源与 GitHub 官方源；
+              该地址可能是第三方加速服务，会知道你下载了哪些素材）。
               请自行确认可信；留空或关闭时只使用内置加速源与 GitHub 官方源。
             </p>
             <p class="hint">

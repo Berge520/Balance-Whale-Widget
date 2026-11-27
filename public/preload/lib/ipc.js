@@ -31,7 +31,7 @@ const dsh = new Proxy({}, {
 })
 const {
   pushInit, sendToWidget, applyScaleToWindow, applyOnTop, pushConfig, pushTodo, pushFocusStats,
-  winAlive, getWindow, queueLiveScale, widgetOrigin,
+  winAlive, getWindow, queueLiveScale, widgetOrigin, createdFocusable,
   widgetSide, spaceAround, usableArea, snapRect, flippedOf, setWidgetPos,
   syncTaskbarWatch, destroyWidget, ensureWindowStyles, applyIgnoreMouse, show,
   beginDragSession, endDragSession, dragMoveTo, setPageHidden,
@@ -377,8 +377,15 @@ function registerIpc() {
   // 兜底顺序：setFocusable(true) → focus()（w.focus 不可用/抛错时退到 utools 侧）。
   // 关菜单时：setFocusable(false) 之后必须显式唤回 uTools 主窗，否则「设置窗」会
   // 因为刚被挂件抢过焦点而失焦，按 uTools 原生行为自动隐藏 —— 看起来就是设置窗莫名消失。
+  //
+  // 「设置页同时显示」模式（窗口以 focusable:false 创建，enterMode=both）下**整条忽略**：
+  // 借焦点会把 uTools 主窗顶掉（失焦自动隐藏），用户看到的就是「一开挂件菜单，设置页就没了」；
+  // 交还时那句 showMainWindow() 又会反过来把用户当前应用顶掉（这种模式根本没借过焦点，
+  // 没有要还的东西）。这种模式不切 focusable：菜单仍可鼠标操作，只有菜单里的输入框打不了字
+  // （编辑去设置页；快捷键唤出的挂件是 focusable:true，那里照常能打字）。
   ipcRenderer.on('whale:input-focus', (event, data) => {
     if (!winAlive()) return
+    if (!createdFocusable()) return
     const w = getWindow()
     const want = !!(data && data.focus)
     try {

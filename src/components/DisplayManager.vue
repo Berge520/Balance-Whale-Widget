@@ -44,6 +44,15 @@
           </span>
         </div>
 
+        <!-- 一键批量默认展开态：29 张卡逐张点太累。改的是同一份 foldDefaults，
+             经宿主回推会立刻作用到已挂载的卡（连「记住上次状态」的旧缓存一起清） -->
+        <div class="fold-batch">
+          <span class="fold-batch-label">默认展开态</span>
+          <button type="button" class="mini-btn" @click="$emit('update', { type: 'foldAll', open: false })">全部默认收起</button>
+          <button type="button" class="mini-btn" @click="$emit('update', { type: 'foldAll', open: true })">全部默认展开</button>
+          <span class="fold-batch-hint">一次作用到所有卡片，之后可再单独调整某一张</span>
+        </div>
+
         <div class="modal-body">
           <div v-for="tab in shownTabs" :key="tab.key" class="tab-section">
             <div class="tab-header" :class="{ 'is-off': tabOff(tab.key) }">
@@ -212,13 +221,13 @@ import { useDisplayFoldDefaults } from '../composables/useDisplayFoldDefaults'
 
 type TabItem = { key: string; label: string; desc: string; devOnly?: boolean }
 type DisplayAction = {
-  type: 'tab' | 'card' | 'cards' | 'reset' | 'showAll' | 'tabMove' | 'pin' | 'cardOrder' | 'pinOrder' | 'foldDefault' | 'foldRemember'
+  type: 'tab' | 'card' | 'cards' | 'reset' | 'showAll' | 'tabMove' | 'pin' | 'cardOrder' | 'pinOrder' | 'foldDefault' | 'foldAll' | 'foldRemember'
   key?: string
   hidden?: boolean
   delta?: number
   // type='pin' 时：true = 置顶，false = 取消置顶
   pinned?: boolean
-  // type='foldDefault' / 'foldRemember' 时：true = 默认展开 / 开启记忆
+  // type='foldDefault' / 'foldAll' / 'foldRemember' 时：true = 默认展开 / 开启记忆
   open?: boolean
   // type='cards' 时整份隐藏清单；type='cardOrder' / 'pinOrder' 时整份卡片顺序
   list?: string[]
@@ -465,6 +474,18 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
 }
 .fold-remember-check input[type="checkbox"] { width: 15px; height: 15px; cursor: pointer; }
 .fold-remember-hint { font-size: 11px; color: var(--fg-faint, #999); }
+
+/* 一键默认展开态：与折叠记忆开关同属「折叠行为」区，紧挨在下面。
+   标签 + 两个按钮 + 说明一行容不下时整体换行，按钮不会被挤成竖排（flex-wrap 在整行上） */
+.fold-batch {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 6px 18px 0;
+}
+.fold-batch-label { font-size: 13px; white-space: nowrap; }
+.fold-batch-hint { font-size: 11px; color: var(--fg-faint, #999); }
 
 .modal-body {
   flex: 1;

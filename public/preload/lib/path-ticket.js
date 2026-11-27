@@ -25,6 +25,7 @@ const tickets = new Map()
 
 function prune(now) {
   for (const [token, t] of tickets) {
+    if (t.persistent) continue // 持久票不看 TTL
     if (now - t.at > TTL_MS) tickets.delete(token)
   }
   // 仍然超量时按登记顺序淘汰最旧的（Map 迭代顺序 = 插入顺序）
@@ -55,9 +56,41 @@ function consume(kind, token) {
   if (!tk) return ''
   const t = tickets.get(tk)
   if (!t) return ''
+  // 持久票只给 resolvePersistent 用（见下）。判在这里、**删之前**：先 delete 会把持久票
+  // 顺手作废掉，之后用户再保存一次配置就还原不出目录了
+  if (t.persistent) return ''
   tickets.delete(tk)
   if (t.kind !== String(kind || '')) return ''
   if (Date.now() - t.at > TTL_MS) return ''
+  return t.path
+}
+
+// 登记一张**持久票**：不被 consume 作废，也不会因为 TTL 过期被裁掉。
+// 用于「用户选定的长期配置」——dsh 的 Node.js 目录要跨会话一直用，不能像导入票那样一次即废。
+// 与一次性票共用同一个票池，但用途隔离：只能由 resolvePersistent 读，consume 读它一律返回空，
+// 免得一次性导入的调用方误用持久票拿到路径。
+function issuePersistent(kind, filePath) {
+  const p = String(filePath || '')
+  const k = String(kind || '')
+  if (!p || !k) return ''
+  prune(Date.now())
+  seq += 1
+  const token = 'pp' + Date.now().toString(36) + seq.toString(36)
+  tickets.set(token, { kind: k, path: p, at: Date.now(), persistent: true })
+  // 持久票只在用户重新选择时产生，正常也就几张；真超量时按登记顺序淘汰最旧的
+  while (tickets.size > MAX_TICKETS) {
+    const oldest = tickets.keys().next()
+    if (oldest.done) break
+    tickets.delete(oldest.value)
+  }
+  return token
+}
+
+// 读持久票（**不作废**）：用途不符或不是持久票一律返回空
+function resolvePersistent(kind, token) {
+  const t = tickets.get(String(token || ''))
+  if (!t || !t.persistent) return ''
+  if (t.kind !== String(kind || '')) return ''
   return t.path
 }
 
@@ -67,4 +100,4 @@ function reset() {
   seq = 0
 }
 
-module.exports = { issue, consume, reset, TTL_MS, MAX_TICKETS }
+module.exports = { issue, consume, issuePersistent, resolvePersistent, reset, TTL_MS, MAX_TICKETS }

@@ -71,6 +71,102 @@ function noMatchingAsked(s) {
   return m ? { pkg: m[1], version: m[2] } : null
 }
 
+// ── ERR_PNPM_UNEXPECTED_STORE：node_modules 记的 store 与 pnpm 现在解析的不是同一个 ──
+//
+// 这条失败会让**这个 profile 的所有安装与卸载**都失败（不只用户点的那一个），
+// 而「把记录里的 store 写进 pnpm-workspace.yaml」只在一种形态下是正解：
+//   · 文件里已经写了同一个路径 → 再改文件是死循环，真正压住它的是环境变量 / 全局配置；
+//   · 文件里写的是 kebab 拼法 store-dir → pnpm 不认这个键（只在 stderr 留一行 WARN）；
+//   · 文件里写的是另一个路径 → 要改那一行，而不是再加一行；
+//   · 环境变量优先于文件 → 改文件永远不会生效；
+//   · pnpm 大版本变了 → 旧 store 不能给新 pnpm 用，只能装回原大版本或清空重装。
+// 这些事实（pin / env / 记录里的 store）由调用方读盘后注入（见 lib/pnpm-store.js），
+// 本模块保持「不读盘、不联网、只归因」的叶子约束。
+
+// 从 pnpm 输出里取两个 store 路径。
+// 人类可读报告会被换行折断（pnpm 12 连引号里都折），所以先把空白折掉再取；
+// NDJSON 报告（pnpm 12 非 TTY 时）把路径放在事件字段里，两路都认。
+function storesFromOutput(output) {
+  const s = String(output == null ? '' : output)
+  const rendered = (re) => {
+    const m = re.exec(s)
+    return m && m[1] ? m[1].replace(/\s*\n\s*/g, '') : undefined
+  }
+  const found = {
+    linked: rendered(/currently linked from the store at "([^"]+)"/),
+    wanted: rendered(/wants to use the store at "([^"]+)"/),
+  }
+  for (const line of s.split(/\r?\n/)) {
+    const t = line.trim()
+    if (t.charAt(0) !== '{') continue
+    try {
+      const ev = JSON.parse(t)
+      if (typeof ev.expectedStorePath === 'string' && !found.linked) found.linked = ev.expectedStorePath
+      if (typeof ev.actualStorePath === 'string' && !found.wanted) found.wanted = ev.actualStorePath
+      if (ev.name === 'pnpm:context' && typeof ev.storeDir === 'string' && !found.wanted) found.wanted = ev.storeDir
+    } catch (err) { /* 人类可读输出 / 被截断的 NDJSON */ }
+  }
+  return found
+}
+
+// 两个 store 路径是否同一个：容忍分隔符方向与 Windows 大小写。
+function sameStorePath(a, b) {
+  const norm = (p) => String(p == null ? '' : p).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+  return norm(a) === norm(b)
+}
+
+// store 路径末尾的大版本段（`.../v3` / `.../v10`），用来判 pnpm 是否跨大版本。
+function storeMajor(p) {
+  const m = /[/\\](v\d+)[/\\]*$/.exec(String(p == null ? '' : p))
+  return m ? m[1] : ''
+}
+
+// 按「哪一层真正决定 store」给出修法。store = { pin, env } 由调用方注入（可能为 null）。
+function storeAdvice(linked, wanted, store) {
+  const s = store && typeof store === 'object' ? store : {}
+  const pin = s.pin && typeof s.pin === 'object' ? s.pin : null
+  const env = s.env && typeof s.env === 'object' ? s.env : null
+  const envWins = env !== null && !sameStorePath(env.value, linked)
+  const want = wanted ? '（pnpm 现在解析到 ' + wanted + '）' : ''
+  const paste = "storeDir: '" + linked + "'"
+  const ladder = 'pnpm 解析 store 的优先级（高→低）：--store-dir 参数 → 环境变量 PNPM_CONFIG_STORE_DIR → profile 的 pnpm-workspace.yaml → 全局 pnpm 配置 → 默认位置。'
+  const verify = '改完先在 profile 目录执行 `pnpm store path` 验证：它必须正好打印 ' + linked + '；打印别的说明这一行没生效，先别急着重试。'
+  // 文件里已经是记录里的那个 store，却仍解析到别处：再改文件不会有任何效果。
+  if (pin !== null && pin.honoured === true && sameStorePath(pin.path, linked)) {
+    return (envWins
+      ? 'profile 的 pnpm-workspace.yaml 已经写了 ' + paste + '，pnpm 却仍解析到别处' + want + '：'
+        + '是被环境变量 ' + env.name + '=' + env.value + ' 压住了，再改文件没有任何效果。'
+        + '把 ' + env.name + ' 指向 ' + linked + '，或去掉它（通常更省事）。'
+      : 'profile 的 pnpm-workspace.yaml 已经写了 ' + paste + '，pnpm 却仍解析到别处' + want + '：'
+        + '被更高优先级的一层压住了（命令行 --store-dir 或全局 pnpm 配置）。改那一层，文件本身已经没得改。')
+      + ladder + verify
+  }
+  // 文件里写的是另一个路径：改这一行，不要追加第二行。
+  if (pin !== null && pin.honoured === true && !envWins) {
+    return 'profile 的 pnpm-workspace.yaml 里写的是 storeDir: \'' + pin.path + '\'，'
+      + '但 node_modules 记录的是 ' + linked + '。把这一行改成：\n\n  ' + paste + '\n\n' + verify
+  }
+  // 文件里写的是 kebab 拼法：pnpm 不认这个键，等于没写。
+  if (pin !== null && pin.honoured === false) {
+    return 'profile 的 pnpm-workspace.yaml 里写的是 kebab 写法 store-dir: \'' + pin.path + '\'——'
+      + 'pnpm 不认这个键（只在 stderr 留一行 WARN，然后当作没写，11.28.5 实测）。'
+      + '改成驼峰写法（单引号；Windows 路径放双引号里会被当成转义）：\n\n  ' + paste + '\n\n'
+      + (envWins ? '另外，' + env.name + '=' + env.value + ' 比这个文件优先，它还在时这一行同样不起作用。' : '')
+      + verify
+  }
+  // 文件里没写：环境变量在生效时，它才是要改的那一层。
+  if (envWins) {
+    return '现在生效的是环境变量 ' + env.name + '=' + env.value + '，它比 profile 的 pnpm-workspace.yaml 优先，'
+      + '所以往文件里写 storeDir 不会起作用。把 ' + env.name + ' 指向 ' + linked + '，或去掉它。'
+      + ladder + verify
+  }
+  return '把记录里的 store 写进 profile 的 pnpm-workspace.yaml：顶层、驼峰、单引号。\n\n  ' + paste + '\n\n'
+    + '加完不用重装任何东西——包本来就在那个 store 里，直接重试即可（dsh 正在运行可能占用文件，必要时先退出 dsh）。'
+    + verify
+    + '如果那个路径其实已经不存在了（盘换了、目录被删），写它只会把 profile 钉在一个空 store 上；'
+    + '那就改用 pnpm 现在解析出的这个（包要重新下载）。'
+}
+
 // ── 识别器表 ──
 //
 // ⚠️ **顺序即设计**：多个规则可能同时命中同一段输出（pnpm 的报错常常层层套娃），
@@ -115,6 +211,54 @@ const RECOGNIZERS = [
           + (culprit ? '卡住的脚本来自 ' + culprit + '。' : ''),
         hint: '多半是该插件的安装 / 构建脚本在等交互输入或访问被墙的网络。'
           + (culprit ? '可先单独确认 ' + culprit + ' 能否正常装好（必要时换镜像源），再重试。' : '可检查该插件是否依赖联网脚本，必要时换镜像源后再试。'),
+      })
+    },
+  },
+
+  // ── 1.7 store 对不上（先于锁类 / 网络类）──
+  // ⚠️ 必须排在锁类之前：这段原文里常带 node_modules 路径与「Cannot install」，
+  //    而它的出路是「改 store 配置」，不是「等别的进程让出锁」—— 归错会让用户白等。
+  // ⚠️ retryable=false：配置没改之前，原样重试必然再撞同一个 store。
+  // ⚠️ 两个路径与「哪一层在生效」都从输出 / 注入的语境里读；读不到就明说读不到，
+  //    不编路径、也不假设「写进 pnpm-workspace.yaml」一定是正解（见上面的注释）。
+  {
+    code: 'unexpected-store',
+    test: (s) => /ERR_PNPM_UNEXPECTED_STORE/.test(s),
+    make: (s, ctx) => {
+      const c = ctx && typeof ctx === 'object' ? ctx : {}
+      const store = c.store && typeof c.store === 'object' ? c.store : null
+      const found = storesFromOutput(s)
+      const linked = found.linked || (store && typeof store.linked === 'string' ? store.linked : '')
+      const wanted = found.wanted || ''
+      const detail = linked && wanted ? '\n  node_modules → ' + linked + '\n  pnpm 现在想用 → ' + wanted : ''
+      const reason = '这个 profile 的 node_modules 链接到的 pnpm store，和 pnpm 现在解析出的 store 不是同一个，'
+        + 'pnpm 因此拒绝这个 profile 的所有安装与卸载（典型触发：把 DSH 目录或 pnpm store 换了盘）。' + detail
+      const notFix = '\n注意 `pnpm install --store-dir <路径>` 不是修复：它只对那一次命令生效，'
+        + '也不会改写 node_modules/.modules.yaml 里的记录，下一条命令会报同样的错。'
+      if (!linked) {
+        return result('unexpected-store', {
+          retryable: false,
+          reason: reason,
+          hint: '这次没能从 pnpm 的输出里读出两个路径（它的措辞变了），请按上面的原文核对。'
+            + '修法是在 profile 的 pnpm-workspace.yaml 里用驼峰 `storeDir` 指定记录里的那个 store（单引号），'
+            + '改完用 `pnpm store path` 验证；环境变量 PNPM_CONFIG_STORE_DIR 比这个文件优先，'
+            + 'kebab 写法 `store-dir` 会被 pnpm 忽略。' + notFix,
+        })
+      }
+      const fromMajor = storeMajor(linked)
+      const toMajor = storeMajor(wanted)
+      if (fromMajor && toMajor && fromMajor !== toMajor) {
+        return result('unexpected-store', {
+          retryable: false,
+          reason: reason,
+          hint: 'pnpm 的大版本变了（store 布局 ' + fromMajor + ' → ' + toMajor + '），旧 store 不能给新 pnpm 用：'
+            + '要么把 pnpm 装回原来的大版本，要么清空 node_modules 重装（包会全部重新下载）。' + notFix,
+        })
+      }
+      return result('unexpected-store', {
+        retryable: false,
+        reason: reason,
+        hint: storeAdvice(linked, wanted, store) + notFix,
       })
     },
   },
@@ -304,22 +448,26 @@ const RECOGNIZERS = [
   },
 ]
 
-// classifyPnpmFailure(output, exitCode) → { code, retryable, reason, hint }
+// classifyPnpmFailure(output, exitCode, context) → { code, retryable, reason, hint }
 //
 // output：pnpm 的 stdout + stderr 合并文本（dsh.js 的 runPnpm 已合并，直接喂进来即可）。
 // exitCode：进程退出码；dsh.js 用 -1 表示「pnpm 根本没跑起来」。
+// context：可选，只放**调用方读盘 / 读环境变量得到的事实**（本模块自己不读）：
+//   { store: { pin: { path, honoured } | null, env: { name, value } | null, linked: string } }
+//   目前只有 unexpected-store 用它来决定「哪一层在生效」；缺省时退回通用建议。
 //
 // 认不出时返回 { code: null, retryable: false, reason: '', hint: '' }。
 // ⚠️ retryable 默认 false 而不是 true：认不出的失败，我们**没有证据**说重试有用；
 //    给用户一个「重试」按钮、点了还是同样报错，比自己翻日志更让人火大。
 //    （这与上游把 recoverable 默认 false 的口径一致。）
-function classifyPnpmFailure(output, exitCode) {
+function classifyPnpmFailure(output, exitCode, context) {
   const s = String(output == null ? '' : output)
   const code = Number.isFinite(exitCode) ? exitCode : -1
+  const ctx = context && typeof context === 'object' ? context : null
   for (let i = 0; i < RECOGNIZERS.length; i++) {
     const r = RECOGNIZERS[i]
     try {
-      if (r.test(s, code)) return r.make(s)
+      if (r.test(s, code)) return r.make(s, ctx)
     } catch (err) {
       // 识别器必须永不抛出：这里是「失败路径上的失败路径」，
       // 抛出去会把原始报错顶掉、用户连「安装失败」都看不到（#662 的教训）

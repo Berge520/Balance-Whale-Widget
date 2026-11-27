@@ -53,13 +53,19 @@ function run(args, cb, timeoutMs) {
   const limit = Number.isFinite(timeoutMs) ? timeoutMs : DUMP_TIMEOUT_MS
   let child = null
   let done = false
-  let out = ''
-  let errOut = ''
+  // ⚠️ 收**原始字节**，最后一次性解码，不要逐 chunk 解：
+  //    stdout 的 chunk 边界可能正好切在一个汉字中间，逐块 decodeOut 会把那一块整段判成 GBK
+  //    （util.decodeOutput 的注释里有实测）。攒字节后一次解，边界问题自然消失。
+  const outChunks = []
+  const errChunks = []
+  let outBytes = 0
+  let errBytes = 0
+  const textOf = (chunks) => decodeOut(Buffer.concat(chunks))
   const finish = (err, text) => {
     if (done) return
     done = true
     clearTimeout(timer)
-    cb(err, text, err ? '' : errOut)
+    cb(err, text, err ? '' : textOf(errChunks))
   }
   const timer = setTimeout(() => {
     try { if (child) child.kill() } catch (err) {}
@@ -73,23 +79,26 @@ function run(args, cb, timeoutMs) {
     return finish(new Error('启动 dsh 失败：' + errMsg(err)), '')
   }
   // stdout 进正文、stderr 单独留一份（修 B7）：
-  // 早先两路都往同一个 out 里拼，而成功路径 `finish(null, out)` 把 stderr 当成正常输出——
+  // 早先两路都往同一份正文里拼，而成功路径把 stderr 当成正常输出——
   // dsh 的 `patch: entry X not found` 警告当时**只在 stderr**（见下方 parseDshWarnings 的说明），
   // 混流后既污染了正文解析，也让「警告」和「dump 正文」在缓存里失去边界。
   // 现在正文只收 stdout，stderr 单独累积并只用于告警提示（仍要收：这些线索只此一份）。
   const collect = (d) => {
-    const t = decodeOut(d)
-    out += t
-    if (out.length > DUMP_MAX_BYTES) {
+    const b = Buffer.isBuffer(d) ? d : Buffer.from(d)
+    outChunks.push(b)
+    outBytes += b.length
+    if (outBytes > DUMP_MAX_BYTES) {
       try { child.kill() } catch (err) {}
-      logErr('[whale][dsh-dump] dump 输出超限', String(out.length) + ' 字符')
+      logErr('[whale][dsh-dump] dump 输出超限', String(outBytes) + ' 字节')
       finish(new Error('dump 输出异常大（超过 ' + Math.round(DUMP_MAX_BYTES / 1024 / 1024) + 'MB），已中止'), '')
     }
   }
   const collectErr = (d) => {
     // stderr 同样要限量：警告刷屏时不能让它把内存吃光（正文超限的本意就在这里）
-    if (errOut.length > DUMP_MAX_BYTES) return
-    errOut += decodeOut(d)
+    if (errBytes > DUMP_MAX_BYTES) return
+    const b = Buffer.isBuffer(d) ? d : Buffer.from(d)
+    errChunks.push(b)
+    errBytes += b.length
   }
   const onErr = (err) => {
     logErr('[whale][dsh-dump] 进程错误', (err && err.message) || '')
@@ -110,12 +119,13 @@ function run(args, cb, timeoutMs) {
   try {
     child.on('close', (code) => {
       if (done) return
+      const outText = textOf(outChunks)
       // 退出码非 0 且两路输出全空才算失败。判据必须看**两路之和**：
       // dsh 的失败信息可能只出现在 stderr，只看正文会把「有错误说明的失败」误报成「无输出」
-      if (code !== 0 && !stripAnsi(out + errOut).trim()) {
+      if (code !== 0 && !stripAnsi(outText + textOf(errChunks)).trim()) {
         return finish(new Error('dsh 退出码 ' + code + '（无输出）'), '')
       }
-      finish(null, out)
+      finish(null, outText)
     })
   } catch (err) {
     logErr('[whale][dsh-dump] 订阅退出事件失败', (err && err.message) || '')

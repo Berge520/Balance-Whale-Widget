@@ -17,7 +17,7 @@ const {
 const {
   ensureWidget, destroyWidget, winAlive,
   applyScaleToWindow, applyOnTop, pushConfig, queueLiveScale, repositionFromAnchor,
-  syncTaskbarWatch, sendToWidget, pushTodo, pushFocusStats,
+  syncTaskbarWatch, sendToWidget, pushTodo, pushFocusStats, queueSharedSkinsPush,
 } = require('./widget')
 // dsh 一族合计 300KB+，且本模块在设置窗加载时会被求值。下面所有 dsh.xxx 的调用都在函数体内
 // （无模块求值期引用），故改成惰性：首次访问 dsh.* 时才 require，之后复用同一份。
@@ -275,8 +275,8 @@ const configDomain = require('./settings/config')({
   syncTaskbarWatch: () => syncTaskbarWatch(),
   applyOnTop: (v) => applyOnTop(v),
   pushConfig: () => pushConfig(),
-  pushTodo: () => pushTodo(),
-  pushFocusStats: () => pushFocusStats(),
+  pushTodo: () => pushTodo(), pushFocusStats: () => pushFocusStats(), pushSharedSkins: () => queueSharedSkinsPush(),
+  pushBubbles: () => sendToWidget('whale:bubbles', bubbles.getBubbleData()), pushSounds: () => sendToWidget('whale:sounds', sounds.getSoundData()),
   resetBalanceCache: () => resetBalanceCache(),
   emitConfigChange: () => emitConfigChange(),
 })
@@ -678,7 +678,7 @@ module.exports = {
   listSharedSounds: (...a) => assetsDomain.listSharedSounds(...a),
   downloadSharedSkin: (...a) => assetsDomain.downloadSharedSkin(...a),
   downloadSharedSound: (...a) => assetsDomain.downloadSharedSound(...a),
-  downloadProgress: (...a) => assetsDomain.downloadProgress(...a),
+  downloadProgress: (...a) => assetsDomain.downloadProgress(...a), cancelDownload: (...a) => assetsDomain.cancelDownload(...a), downloadHosts: (...a) => assetsDomain.downloadHosts(...a),
   setSharedRoles: (...a) => assetsDomain.setSharedRoles(...a),
   readSharedSoundData: (...a) => assetsDomain.readSharedSoundData(...a),
   removeSharedSound: (...a) => assetsDomain.removeSharedSound(...a),

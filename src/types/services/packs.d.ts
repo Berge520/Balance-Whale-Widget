@@ -51,13 +51,15 @@ export interface SharedPackDownloadResult {
   // 本次实际命中的下载源 URL 与落地字节数
   source?: string
   bytes?: number
+  // 用户中途点了「取消下载」：ok 为 false，但不是故障（界面按「已取消」呈现，不报红）
+  cancelled?: boolean
 }
 
 // 素材包下载进度快照（三条资源卡片共用一条只读通道，见宿主 lib/download-progress.js）
 export interface DownloadProgress {
   // 'skins' | 'shared-skins' | 'shared-sounds' | 'bg-video'
   pack: string
-  // connect / download / verify / install / done / failed
+  // connect / download / verify / install / done / failed / cancelled
   phase: string
   // 已读字节 / 总量（totalKnown 为 false 时 total 不可信，读侧应显「不确定进度」）
   received: number
@@ -70,6 +72,8 @@ export interface DownloadProgress {
   bytes: number
   // 最后一次更新的时间戳（读侧据此忽略过期的终态）
   at: number
+  // 是否还能取消：只有进行中为 true，终态（done / failed / cancelled）为 false
+  cancellable?: boolean
 }
 
 // 素材包导出结果

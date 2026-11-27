@@ -34,10 +34,16 @@ test('widget.js 不再自带窗口字面量，改 require 真源', () => {
   assert.match(widget, /FOCUS_STATS_DAYS/, 'widget.js 没有消费 FOCUS_STATS_DAYS')
 })
 
-test('settings.js 两个服务的兜底默认走真源，不再写 || 7', () => {
-  const block = settings.slice(settings.indexOf('focusStats(days)'), settings.indexOf('onTodoChange(cb)'))
-  absent(block, '|| 7', 'focusStats / focusSessions 的兜底还是字面量 7')
-  assert.match(block, /FOCUS_STATS_DAYS/, '兜底默认没有走 FOCUS_STATS_DAYS')
+test('settings 侧的兜底默认走真源，不再写 || 7', () => {
+  // v1.19：focusStats / focusSessions 已沉到 settings/focus.js（P1 宿主切面），断言随之改读域模块；
+  // 装配层只许转发，不得把实现抄回去
+  const domain = read('public/preload/lib/settings/focus.js')
+  const body = domain.slice(domain.indexOf('function normDays'), domain.indexOf('module.exports'))
+  absent(body, '|| 7', 'focusStats / focusSessions 的兜底还是字面量 7')
+  assert.match(body, /FOCUS_STATS_DAYS/, '兜底默认没有走 FOCUS_STATS_DAYS')
+  assert.match(domain, /summarizeFocus\(readFocus\(\), todayKey\(\), n\)/, '汇总没有走 summarize + 真源窗口')
+  assert.match(settings, /focusStats: \(\.\.\.a\) => focusDomain\.focusStats\(\.\.\.a\)/, '装配层应只转发 focusStats')
+  assert.match(settings, /focusSessions: \(\.\.\.a\) => focusDomain\.focusSessions\(\.\.\.a\)/, '装配层应只转发 focusSessions')
 })
 
 test('设置页不再留统计窗口副本（统计层已下线）', () => {

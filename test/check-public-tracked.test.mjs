@@ -71,13 +71,14 @@ test('resources/ 下真正会被拷进包的文件被拦下', () => {
 })
 
 test('vite 构建期不拷贝的条目放行（清单与 vite.config.js 同源）', () => {
-  // 这四条都是「进不了 dist、不必入库」：跳过清单写在 vite.config.js 里，脚本直接 import
+  // 这些条目都是「进不了 dist、不必入库」：跳过清单写在 vite.config.js 里，脚本直接 import
   const r = run({
     CPT_STATUS: [
       '!! resources/skins-src/DSniang02.webp',
       '!! resources/manifest.json',
       '!! public/whale-pack/manifest.json',
       '!! public/shared/roles/role-01.webp',
+      '!! public/resources/thumbs/dev-only.webp',
       '',
     ].join('\n'),
   })
@@ -98,7 +99,7 @@ test('跳过目录按完整路径前缀匹配，与 vite 拷贝口径严格同�
   // 修后 vite 也按完整路径前缀比，清单里写的是 'shared' ⇒ 只排 public/shared，
   // public/whale-pack/shared/ 仍会进包，闸门必须**拦**。两条断言把两边钉在一起。
   const vite = await import('../vite.config.js')
-  assert.deepEqual([...vite.SKIP_PUBLIC_DIRS], ['shared'], '回归用例的嵌套断言依赖这条清单')
+  assert.deepEqual([...vite.SKIP_PUBLIC_DIRS], ['shared', 'resources'], '回归用例的嵌套断言依赖这两条顶层排除')
 
   const top = run({ CPT_STATUS: '!! public/shared/roles/role-01.webp\n' })
   assert.equal(top.status, 0, top.stderr)

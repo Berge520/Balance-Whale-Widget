@@ -203,12 +203,12 @@ watch(logEl, (el) => props.setDshMarketLogEl(el), { immediate: true })
       <!-- 入口态：「进入市场」点过后，按钮与介绍退场，联网警示必须留下（后面就是真正出站的按钮）。 -->
       <template v-if="!dshMarketRevealed">
         <p class="hint">浏览 dsh 插件目录（4000+ 条），搜到后<strong>直接装进 profile</strong>。</p>
-        <p class="hint">⚠️ <strong>本卡会联网</strong>（其余卡片只读本地文件）。默认不发请求：展开只读一次已装状态，点「进入市场」才出站。</p>
+        <p class="hint">⚠️ <strong>本卡会联网</strong>（其余卡片展开时只读本地，联网动作都要你点按钮）。默认不发请求：展开只读一次已装状态，点「进入市场」才出站。</p>
         <div class="btn-row">
           <button class="utils-btn utils-primary" @click="dshMarketReveal()">进入市场</button>
         </div>
       </template>
-      <p v-else class="hint">⚠️ <strong>本卡会联网</strong>（其余卡片只读本地文件）：点「加载目录」才出站，之前只读本地已装状态。</p>
+      <p v-else class="hint">⚠️ <strong>本卡会联网</strong>（其余卡片展开时只读本地）：点「加载目录」才出站，之前只读本地已装状态。</p>
 
       <!-- 已装包清单：「卸载」的兜底入口。放在「进入市场」之前 —— 它纯本地，多数人根本不进市场；
            且必须独立于目录列表：已装但不在目录里 / install 字段认不出的包，列表里永远找不到行。 -->
@@ -583,7 +583,7 @@ watch(logEl, (el) => props.setDshMarketLogEl(el), { immediate: true })
           <button class="link-btn utils-btn utils-secondary fold-toggle" :aria-expanded="dshMarketFolds.help" @click="dshMarketToggleFold('help')">{{ dshMarketFolds.help ? '收起说明' : '说明' }}</button>
           <div v-if="dshMarketFolds.help" class="guide">
             <p class="guide-use"><strong>目录从哪来：</strong>默认走 npm 镜像（<code>registry.npmmirror.com</code> 的 <code>dsh-plugin-catalog</code>，与官方同源，仅 1.09MB）。勾「官方源」会让 <code>awesome-dsh-plugin.com/plugins.json</code>（4.37MB）参赛。多源<strong>并发竞速、先到先用</strong>；全挂则用本地副本并标「可能已过期」。自定义 URL 优先于镜像。</p>
-            <p class="guide-use"><strong>为什么默认不联网：</strong>本 Tab 其余卡展开即读本地，唯独这张发 HTTP。所以展开只读已装状态，点「进入市场」→「加载目录」才抓取；来源单选只改偏好。</p>
+            <p class="guide-use"><strong>为什么默认不联网：</strong>本 Tab 其余卡展开时只读本地，联网动作都要你点按钮（dsh 的安装 / 查版本 / 版本说明）。这张卡则是展开后点「进入市场」→「加载目录」才抓取；来源单选只改偏好。</p>
             <p class="guide-use"><strong>安装用什么 spec：</strong>用目录条目的 <code>install</code> 字段（目录作者原话）剥出 spec 安装，<strong>不按 <code>npm</code> 字段拼</strong>：4183 条里 2033 条（48.6%）<code>npm</code> 为 null，实为 <code>github:owner/repo</code> 或远端 <code>.tgz</code>，只认 npm 名等于判死近一半。三种形态：裸包名、<code>github:owner/repo</code>、<code>https://…/x.tgz</code>；认不出时<strong>不给安装按钮</strong>。</p>
             <p class="guide-use"><strong>「需构建」是什么：</strong>github / tarball 来源靠 <code>prepare</code> 在安装时构建，pnpm 默认拦截（防止不明来源的包执行代码）。报错给出带 commit hash 的 key，需写进 profile 的 <code>pnpm-workspace.yaml</code> → <code>allowBuilds</code>。<strong>装前拿不到 key</strong>，注定先失败一次；<strong>不会替你放行</strong>，那等于废掉该机制。</p>
             <p class="guide-use"><strong>停用 vs 卸载：</strong>「停用」只往 patch 写 <code>disabled: true</code>，包留磁盘，随时改回；「卸载 / 彻底删除」跑 <code>npm uninstall</code>。<strong>只删你点的这个包名</strong>，不做依赖反查，以免连带删掉共用依赖。</p>

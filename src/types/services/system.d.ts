@@ -8,6 +8,8 @@ export interface UpdateCheckResult {
   current?: string
   latest?: string
   hasUpdate?: boolean
+  // 本次实际命中的地址：官方直连或 ghfast 代理（排障时能看出走的是哪条）
+  source?: string
   error?: string
 }
 

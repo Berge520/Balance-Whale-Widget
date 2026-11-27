@@ -39,7 +39,7 @@ const {
   SKIN_PACK_SHA256, SKIN_PACK_TIMEOUT_MS, SKIN_PACK_MAX_BYTES, SKIN_PACK_SKINS,
 } = require('./constants')
 const { log, logErr } = require('./log')
-const { errMsg, readBodyWithProgress, sha256 } = require('./util')
+const { errMsg, readBodyWithProgress, sha256, abortSignalWithTimeout } = require('./util')
 const skins = require('./skins')
 const dlp = require('./download-progress')
 
@@ -136,25 +136,32 @@ function labelOf(url) {
 
 // 从单个源取包并做全部前置校验。任何一步不过都抛错（供候选链顺延到下一个源）。
 // 返回 { buf, parsed }。
+// signal 同时接「单源超时」与「用户取消」：用户点取消时 body 读取会立刻中断，
+// 调用方据 dlp.isCancelled() 判断是取消而非源故障，不再顺延下一个源。
 async function fetchPackFrom(url, fetchImpl) {
-  const res = await fetchImpl(url, { signal: AbortSignal.timeout(SKIN_PACK_TIMEOUT_MS) })
-  if (!res.ok) throw new Error('HTTP ' + res.status + ' ' + (res.statusText || ''))
-  const buf = await readBodyWithProgress(res, (received, total) => dlp.progress(received, total))
-  if (!buf.length) throw new Error('下载到空内容')
-  if (buf.length > SKIN_PACK_MAX_BYTES) throw new Error('素材包异常大（' + buf.length + ' 字节）')
+  const combo = abortSignalWithTimeout(SKIN_PACK_TIMEOUT_MS, dlp.signal())
+  try {
+    const res = await fetchImpl(url, { signal: combo.signal })
+    if (!res.ok) throw new Error('HTTP ' + res.status + ' ' + (res.statusText || ''))
+    const buf = await readBodyWithProgress(res, (received, total) => dlp.progress(received, total))
+    if (!buf.length) throw new Error('下载到空内容')
+    if (buf.length > SKIN_PACK_MAX_BYTES) throw new Error('素材包异常大（' + buf.length + ' 字节）')
 
-  // ① 整包校验：代理返回 HTML 错误页 / 截断都能在这里被挡下
-  dlp.phase('verify')
-  const digest = sha256(buf)
-  if (SKIN_PACK_SHA256 && digest !== SKIN_PACK_SHA256) {
-    logErr('[whale][skin-packs] 素材包校验失败', 'got ' + digest)
-    throw new Error('素材包校验失败（内容与预期不符）')
+    // ① 整包校验：代理返回 HTML 错误页 / 截断都能在这里被挡下
+    dlp.phase('verify')
+    const digest = sha256(buf)
+    if (SKIN_PACK_SHA256 && digest !== SKIN_PACK_SHA256) {
+      logErr('[whale][skin-packs] 素材包校验失败', 'got ' + digest)
+      throw new Error('素材包校验失败（内容与预期不符）')
+    }
+
+    dlp.phase('install', { label: '正在解包…' })
+    const parsed = parsePack(buf)
+    if (parsed.error) throw new Error(parsed.error)
+    return { buf: buf, parsed: parsed, url: url }
+  } finally {
+    combo.cleanup()
   }
-
-  dlp.phase('install', { label: '正在解包…' })
-  const parsed = parsePack(buf)
-  if (parsed.error) throw new Error(parsed.error)
-  return { buf: buf, parsed: parsed, url: url }
 }
 
 // 下载并安装整个素材包。返回：
@@ -179,6 +186,8 @@ async function downloadSkinPacks(opts) {
     let pack = null
     const attempts = []
     for (const url of chain) {
+      // 取消后不再顺延：用户点的是「别下了」，不是「换个源再试」
+      if (dlp.isCancelled()) break
       const label = labelOf(url)
       try {
         dlp.source(url, label)
@@ -186,10 +195,16 @@ async function downloadSkinPacks(opts) {
         attempts.push(label + '：成功')
         break
       } catch (err) {
+        if (dlp.isCancelled()) break
         const why = errMsg(err)
         attempts.push(label + '：' + why)
         logErr('[whale][skin-packs] 下载源失败，顺延下一个', label, why)
       }
+    }
+    if (dlp.isCancelled()) {
+      dlp.end(false, 0)
+      log('[whale][skin-packs] 下载已取消')
+      return { ok: false, cancelled: true, error: '已取消下载' }
     }
     if (!pack) return { ok: false, error: '所有下载源都失败 —— ' + attempts.join('；') }
     const buf = pack.buf
@@ -208,6 +223,8 @@ async function downloadSkinPacks(opts) {
     const skipped = []
     const errors = []
     for (const it of parsed.manifest.skins) {
+      // 写入是同步的，abort 打断不了它：每张前查一次标志，取消后已写的保留、剩下的不写
+      if (dlp.isCancelled()) break
       const name = String(it.name || '')
       const meta = byFile[name]
       if (!meta) { skipped.push(name); continue }
@@ -238,6 +255,11 @@ async function downloadSkinPacks(opts) {
         if (r && r.error) logErr('[whale][skin-packs] 安装失败', meta.id + ': ' + r.error)
       }
     }
+    if (dlp.isCancelled()) {
+      dlp.end(false, buf.length)
+      log('[whale][skin-packs] 下载已取消（已写入 ' + installed.length + ' 张）')
+      return { ok: false, cancelled: true, installed: installed, skipped: skipped, error: '已取消下载' }
+    }
     log('[whale][skin-packs] 素材包已下载', {
       bytes: buf.length, source: pack.url, installed: installed.length, skipped: skipped.length, errors: errors.length,
     })
@@ -258,6 +280,12 @@ async function downloadSkinPacks(opts) {
     }
   } catch (err) {
     const why = errMsg(err)
+    // abort 抛出来的也是普通 Error：先看取消标志，别把用户主动取消记成「下载失败」刷进日志
+    if (dlp.isCancelled()) {
+      dlp.end(false, 0)
+      log('[whale][skin-packs] 下载已取消')
+      return { ok: false, cancelled: true, error: '已取消下载' }
+    }
     dlp.end(false, 0)
     logErr('[whale][skin-packs] 下载素材包失败', why)
     return { ok: false, error: why }
@@ -291,6 +319,7 @@ async function downloadSkinPackItem(id, opts) {
     const attempts = []
     let got = null
     for (const url of chain) {
+      if (dlp.isCancelled()) break
       const label = itemLabelOf(url, origin)
       try {
         dlp.source(url, label)
@@ -298,10 +327,16 @@ async function downloadSkinPackItem(id, opts) {
         attempts.push(label + '：成功')
         break
       } catch (err) {
+        if (dlp.isCancelled()) break
         const why = errMsg(err)
         attempts.push(label + '：' + why)
         logErr('[whale][skin-packs] 单张下载源失败，顺延下一个', label, why)
       }
+    }
+    if (dlp.isCancelled()) {
+      dlp.end(false, 0)
+      log('[whale][skin-packs] 下载已取消')
+      return { ok: false, cancelled: true, error: '已取消下载' }
     }
     if (!got) throw new Error('所有下载源都失败 —— ' + attempts.join('；'))
 
@@ -319,6 +354,11 @@ async function downloadSkinPackItem(id, opts) {
     return { ok: true, id: meta.id, name: meta.id, source: got.url, bytes: got.buf.length }
   } catch (err) {
     const why = errMsg(err)
+    if (dlp.isCancelled()) {
+      dlp.end(false, 0)
+      log('[whale][skin-packs] 下载已取消')
+      return { ok: false, cancelled: true, error: '已取消下载' }
+    }
     dlp.end(false, 0)
     logErr('[whale][skin-packs] 下载内置形象失败', meta.id + ': ' + why)
     return { ok: false, error: why }
@@ -346,19 +386,25 @@ function itemLabelOf(url, origin) {
 }
 
 // 从单个源取单张原图并逐张 sha256 校验。任何一步不过都抛错（供候选链顺延）。
+// signal 同 fetchPackFrom：单源超时 + 用户取消合并。
 async function fetchItemFrom(url, wantSha, fetchImpl) {
-  const res = await fetchImpl(url, { signal: AbortSignal.timeout(SKIN_PACK_TIMEOUT_MS) })
-  if (!res.ok) throw new Error('HTTP ' + res.status + ' ' + (res.statusText || ''))
-  const buf = await readBodyWithProgress(res, (received, total) => dlp.progress(received, total))
-  if (!buf.length) throw new Error('下载到空内容')
-  if (buf.length > SKIN_PACK_MAX_BYTES) throw new Error('文件异常大（' + buf.length + ' 字节）')
-  dlp.phase('verify')
-  const digest = sha256(buf)
-  if (wantSha && digest !== wantSha) {
-    logErr('[whale][skin-packs] 单张校验失败', url, 'got ' + digest)
-    throw new Error('校验失败（内容与预期不符）')
+  const combo = abortSignalWithTimeout(SKIN_PACK_TIMEOUT_MS, dlp.signal())
+  try {
+    const res = await fetchImpl(url, { signal: combo.signal })
+    if (!res.ok) throw new Error('HTTP ' + res.status + ' ' + (res.statusText || ''))
+    const buf = await readBodyWithProgress(res, (received, total) => dlp.progress(received, total))
+    if (!buf.length) throw new Error('下载到空内容')
+    if (buf.length > SKIN_PACK_MAX_BYTES) throw new Error('文件异常大（' + buf.length + ' 字节）')
+    dlp.phase('verify')
+    const digest = sha256(buf)
+    if (wantSha && digest !== wantSha) {
+      logErr('[whale][skin-packs] 单张校验失败', url, 'got ' + digest)
+      throw new Error('校验失败（内容与预期不符）')
+    }
+    return { buf: buf, url: url }
+  } finally {
+    combo.cleanup()
   }
-  return { buf: buf, url: url }
 }
 
 module.exports = {

@@ -81,9 +81,17 @@ const priceDelConfirm = ref<number | null>(null)
         改动在下次刷新余额时生效。
       </p>
 
-      <p class="group-title">
-        按模型覆盖 <em>（只改列出的模型，其余用内置价目表；名称按子串匹配）</em>
-      </p>
+      <div class="price-models-head">
+        <p class="group-title">
+          按模型覆盖 <em>（只改列出的模型，其余用内置价目表；名称按子串匹配）</em>
+        </p>
+        <!-- 添加按钮放在段头而不是列表末尾：列表满 20 条时要滚到底才点得到，
+             空列表时又会孤零零卡在图表上方（还被纵轴满格刻度压住） -->
+        <button class="export-btn utils-btn utils-outline price-add" type="button"
+                :disabled="cfg.tokenPrice.models.length >= priceModelMax"
+                :title="cfg.tokenPrice.models.length >= priceModelMax ? '已达上限（' + priceModelMax + ' 条）' : '加一条按模型覆盖的单价'"
+                @click="emit('add-price-model')">＋ 添加模型</button>
+      </div>
       <div v-for="(it, i) in cfg.tokenPrice.models" :key="i" class="price-row">
         <label class="price-cell price-cell-model">
           <span class="price-name">模型名</span>
@@ -116,9 +124,6 @@ const priceDelConfirm = ref<number | null>(null)
                 @click="emit('remove-price-model', priceDelConfirm as number); priceDelConfirm = null">确认删除</button>
         <button class="link-btn utils-btn utils-secondary" @click="priceDelConfirm = null">取消</button>
       </div>
-      <button class="export-btn utils-btn utils-outline" type="button"
-              :disabled="cfg.tokenPrice.models.length >= priceModelMax"
-              @click="emit('add-price-model')">＋ 添加模型</button>
     </div>
   </div>
 </template>
@@ -129,6 +134,27 @@ const priceDelConfirm = ref<number | null>(null)
   margin-top: 10px;
   padding-top: 10px;
   border-top: 1px dashed var(--line);
+}
+/* 「按模型覆盖」段头：标题与「＋ 添加模型」同一行（按钮靠右）。
+   分隔线原本挂在 .group-title 上，改由整行承担 —— 只挂标题时线只画到标题宽度，
+   按钮会像漂在线外；标题自身的 margin / padding / border 一并抹掉。 */
+.price-models-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 18px 0 6px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.price-models-head .group-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.price-add {
+  flex: none;
 }
 .price-row {
   display: flex;

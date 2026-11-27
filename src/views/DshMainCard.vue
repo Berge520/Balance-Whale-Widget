@@ -206,6 +206,8 @@ watch(() => props.cfg.dshElevated, (v) => { elevatedDraft.value = !!v })
           {{ dshFolds.notes ? '收起版本说明' : '版本说明' }}<template v-if="dshNotesSummary"> · {{ dshNotesSummary }}</template>
         </button>
         <div v-if="dshFolds.notes && !dshNotesLatest" class="guide notes-box">
+          <!-- 出网声明放在结果之前：说明是点开才去取，且只读公开的 release 列表 -->
+          <p class="hint notes-trunc">说明来自 GitHub 的公开 release 列表，取数会请求 <code>api.github.com</code>（失败时经 <code>gh-proxy.com</code> 或 <code>ungh.cc</code> 镜像）。</p>
           <div v-if="dshHasNotes">
             <div v-for="sec in dshNotes.sections" :key="sec.title" class="notes-sec">
               <div class="notes-sec-title">{{ sec.title }}（{{ sec.items.length }}）</div>
@@ -352,6 +354,7 @@ watch(() => props.cfg.dshElevated, (v) => { elevatedDraft.value = !!v })
             <option value="https://registry.npmmirror.com">淘宝镜像（registry.npmmirror.com）</option>
           </select>
         </label>
+        <p class="hint">安装 / 更新 / 查询 dsh 版本都会请求这个源；安装会下载约 500 个依赖包。</p>
         <label class="field row">
           <span class="label">Node.js 目录</span>
           <span class="ver">{{ dshNodeText }}</span>

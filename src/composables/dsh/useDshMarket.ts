@@ -286,6 +286,11 @@ export function useDshMarket(opts: {
     dshMarketPageList, dshMarketOnlyUpdate, dshMarketOnlyCompat,
   } = dshMarketListDomain
 
+  // 翻页 / 换筛选会换掉整批条目，「官方最新版」那批结论就过期了。清理动作归最新版子域
+  // （resetIfQueried），watch 必须注册在这里 —— 列表子域刚刚构造完，pageList 才可安全求值。
+  // ⚠️ 不能把这段 watch 挪回 useDshMarketLatest：那里构造早于列表子域，watch 构造期求值会 TDZ 白屏
+  watch(dshMarketPageList, () => { dshMarketLatestDomain.dshMarketLatestResetIfQueried() })
+
   // ── 三段式动作与回执（第十二批：拆到 ./useDshMarketOps，2026-11-20） ──
   // ⚠️ 构造点必须在上面这些名字声明之后（hitOf 来自已装包一族、planPlugin 在本段之前、
   //    latestOf 来自官方最新版子域）：提前会触发 TS2448 / TS2454。refreshStatus 是函数声明，有提升。

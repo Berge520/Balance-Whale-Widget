@@ -12,6 +12,7 @@
  *   3. homeDir 的三种调用形态 + env 优先 + `~` 展开 + relative 两种口径（D22）
  *   4. readTextSafe 的 ENOENT/ENOTDIR 静默 vs 真故障带 reason（D23）
  *   5. walkDir 的 match / maxDepth / sort / silent 与 errors 收集
+ *   6. decodeOutput / incompleteUtf8Tail：「UTF-8 被窗口切断」不等于 GBK
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -490,4 +491,89 @@ test('serialQueue 首轮失败不阻塞后续任务', async () => {
   await assert.rejects(q('first'), /boom/)
   await q('second')
   assert.equal(n, 2)
+})
+
+// ── decodeOutput / incompleteUtf8Tail ──
+// 背景：旧实现「见到一个 U+FFFD 就把整段当 GBK」，窗口从汉字中间开始时会把**整段**中文
+// 一起毁掉（实测 '中文测试ABC' 从第 4 字节切断 → '涓'）。这两条钉住修复后的口径。
+test('decodeOutput：正常 UTF-8 原样返回，字符串 / 空值不抛', () => {
+  assert.equal(util.decodeOutput(Buffer.from('中文测试ABC', 'utf8')), '中文测试ABC')
+  assert.equal(util.decodeOutput('已经是字符串'), '已经是字符串')
+  assert.equal(util.decodeOutput(null), '')
+  assert.equal(util.decodeOutput(undefined), '')
+  // 非 Buffer 的脏值走 String() 兜底，不抛
+  assert.equal(util.decodeOutput(123), '123')
+})
+
+test('decodeOutput：窗口从汉字中间开始时，丢掉开头续字节后按 UTF-8 解（不是 GBK）', () => {
+  const full = Buffer.from('中文测试ABC', 'utf8')
+  // '中' 占 3 字节，从第 2 字节切：开头是 1 个续字节
+  const cut = full.subarray(2, full.length)
+  assert.equal(util.decodeOutput(cut), '文测试ABC')
+  // 开头是 2 个续字节（切在 3 字节字符的最后 1 个字节之前）
+  assert.equal(util.decodeOutput(full.subarray(1, full.length)), '文测试ABC')
+})
+
+test('decodeOutput：真正的 GBK 文本仍回退 GBK（不能把 Windows 自带命令弄坏）', () => {
+  // '中文' 的 GBK 字节；按 UTF-8 解会失败，必须走回退
+  assert.equal(util.decodeOutput(Buffer.from([0xd6, 0xd0, 0xce, 0xc4])), '中文')
+})
+
+test('decodeOutput：文本里本来就有 U+FFFD（有效 UTF-8）时原样保留，不被当成 GBK', () => {
+  const text = '替换符\uFFFD结束'
+  assert.equal(util.decodeOutput(Buffer.from(text, 'utf8')), text)
+})
+
+test('incompleteUtf8Tail：识别末尾被切断的 1–3 个字节，完整字符返回 0', () => {
+  const full = Buffer.from('中文测试ABC', 'utf8')
+  assert.equal(util.incompleteUtf8Tail(Buffer.from('ABC', 'utf8')), 0)
+  assert.equal(util.incompleteUtf8Tail(Buffer.from('中', 'utf8')), 0) // 完整的 3 字节
+  assert.equal(util.incompleteUtf8Tail(Buffer.from('中', 'utf8').subarray(0, 1)), 1)
+  assert.equal(util.incompleteUtf8Tail(Buffer.from('中', 'utf8').subarray(0, 2)), 2)
+  // 4 字节 emoji 只到了 2 个字节 → 2
+  assert.equal(util.incompleteUtf8Tail(Buffer.from('😀', 'utf8').subarray(0, 2)), 2)
+  assert.equal(util.incompleteUtf8Tail(Buffer.alloc(0)), 0)
+  assert.equal(util.incompleteUtf8Tail(null), 0)
+  // 配合使用：先切掉不完整尾部再解，得到完整字符（readLogChunk 的用法）
+  const cut = full.subarray(0, 4) // 中 + 文的第 1 字节
+  const tail = util.incompleteUtf8Tail(cut)
+  assert.equal(tail, 1)
+  assert.equal(util.decodeOutput(cut.subarray(0, cut.length - tail)), '中')
+})
+
+// ── abortSignalWithTimeout：单源超时 + 外部取消合并 ──
+// 下载链路用它把「这个源等太久就放弃」与「用户点了取消立刻停」合成一个 signal。
+// 两个中止源都要真的能触发，cleanup 之后不能再被它们影响（否则已结束的下载还会被误 abort）。
+
+test('abortSignalWithTimeout：超时到点 abort', async () => {
+  const { signal, cleanup } = util.abortSignalWithTimeout(10, null)
+  assert.equal(signal.aborted, false)
+  await new Promise((r) => setTimeout(r, 30))
+  assert.equal(signal.aborted, true)
+  cleanup()
+})
+
+test('abortSignalWithTimeout：外部 signal abort 时跟着 abort', () => {
+  const ext = new AbortController()
+  const { signal, cleanup } = util.abortSignalWithTimeout(1000, ext.signal)
+  assert.equal(signal.aborted, false)
+  ext.abort()
+  assert.equal(signal.aborted, true)
+  cleanup()
+})
+
+test('abortSignalWithTimeout：外部已 abort 时立即 abort', () => {
+  const ext = new AbortController()
+  ext.abort()
+  const { signal, cleanup } = util.abortSignalWithTimeout(1000, ext.signal)
+  assert.equal(signal.aborted, true)
+  cleanup()
+})
+
+test('abortSignalWithTimeout：cleanup 后不再受外部取消影响', () => {
+  const ext = new AbortController()
+  const { signal, cleanup } = util.abortSignalWithTimeout(1000, ext.signal)
+  cleanup()
+  ext.abort()
+  assert.equal(signal.aborted, false)
 })

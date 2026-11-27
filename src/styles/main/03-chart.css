@@ -6,31 +6,33 @@
    三份内容近乎逐字相同，唯一实质差异是「超密」档阈值（UsageChart 组件用 30、用量卡用 90），
    而这个差异本该由组件 prop 表达、不是复制一份样式的理由。
    所以上提到这里作唯一来源：尺寸/配色只此一处，列宽等布局微调留在各自 scoped。
-   ⚠️ --day-row（日期行高）也定义在这里：网格线与纵轴刻度都用它把「0 刻度」
-      垫高一行再定位，dense 档字号变小、行高跟着换 —— 与下面 .chart-dense 同处一块，
-      改字号时一眼能看到要一起改，不会再漂移。 */
+   ⚠️ 刻度与参考线的对齐（v1.17.x 重做）：原先写 `bottom: calc(百分比 + var(--day-row))`，
+      百分比落在「柱值行 + 间距 + 轨道 + 间距 + 日期行」的**整列高**上 —— 刻度越高偏得越多
+      （满格线能高出柱顶 30+px，从图表里溢出去压住上一段内容）。现在刻度列与参考线盒都做成
+      **与 .bar-track 完全重合的盒子**，百分比直接就是轨道内的比例，0 刻度天然落在轨道底边。 */
 .chart-wrap {
-  --day-row: 15px;
+  /* 轨道几何三件套：柱值行高 / 柱列间距 / 轨道高。
+     刻度列与参考线盒都按它们对齐，改这里一处，柱子与刻度一起走。 */
+  --bar-val-h: 14px;
+  --bar-gap: 4px;
+  --bar-h: 90px;
+  --chart-pad-top: 6px;
   display: flex;
   gap: 6px;
-  padding-top: 6px;
-}
-.chart-wrap:has(.chart-dense) {
-  --day-row: 14px;
+  padding-top: var(--chart-pad-top);
 }
 /* 纵轴刻度列：宽度随刻度文字自适应（min-width 兜住 token 缩写那档的 34px）。
    早期写死 flex:0 0 34px，对 token 缩写（3.2K，约 18px）够用；但金额卡刻度是
    「¥ 1234.00」这类长串，写死宽度会让 nowrap 的刻度从右侧向左溢出、压住绘图区柱子。
    改成 auto + min-width：短刻度仍按 34px 对齐，长刻度才撑开，各档之间不会来回抖。
-   height 与 .bar-track 的 90px 对齐 —— 刻度按「相对轨道的百分比」定位，
-   取整列高度（含日期行）会整体错位；padding-top 对应 track 上方的 .bar-val(14px) + gap(4px)。 */
+   height 与 margin-top 让内容盒与 .bar-track 完全重合（margin 让出 .chart 的 padding-top
+   + .bar-val + 柱列间距），刻度按「相对轨道」的百分比定位，与参考线同一坐标系。 */
 .chart-axis {
   position: relative;
   flex: 0 0 auto;
   min-width: 34px;
-  height: 90px;
-  padding-top: 18px;
-  box-sizing: content-box;
+  height: var(--bar-h);
+  margin-top: calc(var(--chart-pad-top) + var(--bar-val-h) + var(--bar-gap));
 }
 .axis-label {
   position: absolute;
@@ -45,39 +47,48 @@
   flex: 1;
   min-width: 0;
 }
-/* 水平参考线铺在柱子背后，只作读数量的背景刻度。bottom 由内联 style 给（calc 里带 --day-row），
-   因为 0 刻度不是绘图区底边 —— 下面还有 .bar-day 那一行。 */
+/* 参考线专用盒：与 .bar-track 完全重合（同样的 margin-top 与高度），
+   线用 bottom: 百分比 直接落在轨道内，不再相对整列定位。
+   不接收鼠标事件：它整块铺在柱子上方，别把 hover / 点击拦走。 */
+.grid-lines {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(var(--chart-pad-top) + var(--bar-val-h) + var(--bar-gap));
+  height: var(--bar-h);
+  pointer-events: none;
+  z-index: 0;
+}
 .grid-line {
   position: absolute;
   left: 0;
   right: 0;
   height: 1px;
   background: var(--line);
-  z-index: 0;
 }
 .chart {
   display: flex;
   align-items: flex-end;
   gap: 8px;
-  padding-top: 6px;
+  padding-top: var(--chart-pad-top);
 }
 .bar-col {
   flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: var(--bar-gap);
   min-width: 0;
 }
 .bar-val {
   font-size: 10px;
   color: var(--fg-dim);
   white-space: nowrap;
-  height: 14px;
+  height: var(--bar-val-h);
 }
 .bar-track {
   width: 100%;
-  height: 90px;
+  height: var(--bar-h);
   display: flex;
   align-items: flex-end;
   background: var(--track);

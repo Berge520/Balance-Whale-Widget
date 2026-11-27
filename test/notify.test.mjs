@@ -12,6 +12,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import notify from '../public/preload/lib/notify.js'
@@ -224,11 +225,13 @@ test('notifyTimer：空文案不发，返回实际分发结果', () => {
 // 自动提醒的邮件失败原先只进日志，用户配错 SMTP 后以为「提醒没触发」。
 // ──────────────────────────────────────────────
 
-// utools 桩：dbStorage 用普通对象模拟，showNotification 收文案
-function stubUtools(store) {
+// utools 桩：dbStorage 用普通对象模拟，showNotification 收文案。
+// userData 给 disk-cache 用（邮件失败节流标记已迁本地缓存，不再进同步库）。
+function stubUtools(store, userData) {
   const prev = globalThis.utools
   const shown = []
   globalThis.utools = {
+    getPath: () => userData || '',
     showNotification: (t) => shown.push(t),
     dbStorage: {
       getItem: (k) => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null),
@@ -237,6 +240,10 @@ function stubUtools(store) {
     },
   }
   return { shown, restore: () => { globalThis.utools = prev } }
+}
+
+function mailFailCacheFile(dir) {
+  return path.join(dir, 'cache', 'mail-fail.json')
 }
 
 test('shouldNoticeMailFail：没提示过 / 超 24h / 时钟回拨都放行', () => {
@@ -252,27 +259,39 @@ test('shouldNoticeMailFail：没提示过 / 超 24h / 时钟回拨都放行', ()
 })
 
 test('noticeMailFail：首次提示并落标记，24h 内不再提示', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-notify-'))
   const store = {}
-  const { shown, restore } = stubUtools(store)
+  const { shown, restore } = stubUtools(store, tmp)
   try {
     assert.equal(noticeMailFail(new Error('535 auth failed')), true)
     assert.equal(shown.length, 1)
     assert.match(shown[0], /邮件通知没发出去/)
     assert.match(shown[0], /535 auth failed/)
-    assert.ok(store['whale:mailFailAt'] > 0, '提示后必须落标记（否则每封失败都弹）')
+    const cache = JSON.parse(fs.readFileSync(mailFailCacheFile(tmp), 'utf8'))
+    assert.ok(cache.at > 0, '提示后必须落标记（否则每封失败都弹）')
+    assert.equal(store['whale:mailFailAt'], undefined, '不得再写同步库')
     assert.equal(noticeMailFail(new Error('again')), false)
     assert.equal(shown.length, 1)
-  } finally { restore() }
+  } finally {
+    restore()
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
 })
 
 test('noticeMailFail：标记超过 24h 后重新提示', () => {
-  const store = { 'whale:mailFailAt': Date.now() - 25 * 60 * 60 * 1000 }
-  const { shown, restore } = stubUtools(store)
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-notify-'))
+  fs.mkdirSync(path.join(tmp, 'cache'), { recursive: true })
+  fs.writeFileSync(mailFailCacheFile(tmp), JSON.stringify({ at: Date.now() - 25 * 60 * 60 * 1000 }))
+  const { shown, restore } = stubUtools({}, tmp)
   try {
     assert.equal(noticeMailFail(new Error('boom')), true)
     assert.equal(shown.length, 1)
-    assert.ok(store['whale:mailFailAt'] > Date.now() - 60 * 1000, '提示后标记要刷新')
-  } finally { restore() }
+    const cache = JSON.parse(fs.readFileSync(mailFailCacheFile(tmp), 'utf8'))
+    assert.ok(cache.at > Date.now() - 60 * 1000, '提示后标记要刷新')
+  } finally {
+    restore()
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
 })
 
 test('自动提醒才开失败提示：notifyTimer 的邮件带 noticeFail，设置页测试不强制', () => {
@@ -284,11 +303,13 @@ test('自动提醒才开失败提示：notifyTimer 的邮件带 noticeFail，设
   } finally { _setSendersForTest(null) }
 })
 
-test('发送成功即解除节流（源码契约：成功分支删掉 mailFailAt）', () => {
+test('发送成功即解除节流（源码契约：成功分支删掉本地缓存标记）', () => {
   const src = fs.readFileSync(
     path.join(path.dirname(fileURLToPath(import.meta.url)), '../public/preload/lib/notify.js'),
     'utf8',
   )
-  assert.match(src, /if\s*\(r\.ok\)\s*\{[\s\S]{0,200}removeItem\(K\.mailFailAt\)/,
+  assert.match(src, /if\s*\(r\.ok\)\s*\{[\s\S]{0,200}removeCache\(MAIL_FAIL_CACHE\)/,
     '修好后再次坏掉要能立刻提示，成功分支必须删掉节流标记')
+  assert.doesNotMatch(src, /dbStorage\.(get|set|remove)Item\(K\.mailFailAt\)/,
+    '节流标记不得再进同步库（审核口径：纯运行时状态放本地）')
 })

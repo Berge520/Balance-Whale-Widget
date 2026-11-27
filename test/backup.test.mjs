@@ -260,7 +260,10 @@ test('applyBackup：节假日表按校验后写回并进 applied；脏数据记 
   const r1 = applyBackup({ holidays: true })
   assert.equal(r1.ok, true, r1.error)
   assert.deepEqual(r1.applied, ['holidays'])
-  assert.deepEqual(store.get('whale:cnHolidays').dates, ['2026-10-01', '2026-10-02'])
+  const saved = loadLib('disk-cache').readCache('holidays')
+  assert.ok(saved, '节假日表应落在本地磁盘缓存，不再写 dbStorage')
+  assert.deepEqual(saved.dates, ['2026-10-01', '2026-10-02'])
+  assert.equal(store.has('whale:cnHolidays'), false, '同步库里不该再出现节假日缓存')
 
   // dates 不是非空数组 → 视为「这份备份没带节假日表」记 skipped，而非报错
   stage({ holidays: { dates: [] } })

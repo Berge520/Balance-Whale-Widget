@@ -61,12 +61,51 @@ function sentToWidgetChannels(src) {
   return set
 }
 
+// settings.js 的 module.exports 对象体原文：只认 `module.exports = {` 到它**自己那个**闭合大括号
+// （按括号深度配对，不靠「到文件末尾」—— 块后面还挂着注入域视图的几行代码）
+function settingsExportsBody() {
+  const src = stripComments(read('public/preload/lib/settings.js'))
+  const m = src.match(/module\.exports\s*=\s*\{/)
+  assert.ok(m, 'settings.js 里找不到 module.exports = {，解析契约失败')
+  const open = m.index + m[0].length - 1
+  let depth = 0
+  let end = -1
+  for (let i = open; i < src.length; i++) {
+    if (src[i] === '{') depth++
+    else if (src[i] === '}' && --depth === 0) { end = i; break }
+  }
+  assert.ok(end > open, 'settings.js 的 module.exports 对象没有闭合，解析契约失败')
+  return src.slice(open + 1, end)
+}
+
 // settings.js 的 module.exports 对象键集：与顶层 require 无关，只需其导出契约
 function settingsExports() {
+  return new Set([...settingsExportsBody().matchAll(/(?:^|[\s,{])([A-Za-z_$][\w$]*)\s*(?:,|:|\(|$)/gm)].map((x) => x[1]))
+}
+
+// 取域命名空间视图（`key: { a: b, … }` 字面量，或 `exported.key = Object.fromEntries(Object.entries(K).map(...))`）
+// 解析成 { 域内键 → 宿主平铺方法名 }
+function domainView(domain) {
+  const body = settingsExportsBody()
+  const lit = body.search(new RegExp(`(?:^|[\\s,{])${domain}\\s*:\\s*\\{`))
+  if (lit >= 0) {
+    const open = body.indexOf('{', lit)
+    const close = body.indexOf('}', open)
+    assert.ok(open >= 0 && close > open, `${domain} 域视图的对象体不完整`)
+    const seg = body.slice(open + 1, close)
+    const map = new Map()
+    for (const m of seg.matchAll(/([A-Za-z_$][\w$]*)\s*:\s*([A-Za-z_$][\w$]*)/g)) map.set(m[1], m[2])
+    return map
+  }
+  // 兼容写法：`exported.<域> = Object.fromEntries(Object.entries(<表>).map(...))`，表在文件里以字面量声明
   const src = stripComments(read('public/preload/lib/settings.js'))
-  const m = src.match(/module\.exports\s*=\s*\{([\s\S]*)\}\s*$/)
-  assert.ok(m, 'settings.js 里找不到 module.exports = { ... }，解析契约失败')
-  return new Set([...m[1].matchAll(/(?:^|[\s,{])([A-Za-z_$][\w$]*)\s*(?:,|:|\(|$)/gm)].map((x) => x[1]))
+  const asg = src.match(new RegExp(`exported\\.${domain}\\s*=\\s*Object\\.fromEntries\\(Object\\.entries\\(([A-Za-z_$][\\w$]*)\\)`))
+  if (!asg) return null
+  const tbl = src.match(new RegExp(`const ${asg[1]}\\s*=\\s*\\{([\\s\\S]*?)\\n\\}`))
+  assert.ok(tbl, `${domain} 域视图的表 ${asg[1]} 找不到字面量声明`)
+  const map = new Map()
+  for (const m of tbl[1].matchAll(/([A-Za-z_$][\w$]*)\s*:\s*'([A-Za-z_$][\w$]*)'/g)) map.set(m[1], m[2])
+  return map
 }
 
 // floating.js 的 `const api = { name(...) {...}, ... }` 成员集
@@ -95,6 +134,43 @@ const FLOAT_API = floatingApiMembers()
  */
 const ALLOW_SERVICES = new Set([])
 const ALLOW_FLOAT_API = new Set([])
+
+/*
+ * 域命名空间视图（docs/spec/13-evolution.md §13.3「契约先行」）：
+ * `services.<域>.<键>` 是宿主平铺方法 `services.<方法>` 的**同引用折叠**，不新建实现。
+ * 登记一张「域内键 → 宿主平铺方法名」表，用来验证三件事：域视图确实存在、域内每个键都
+ * 指向真方法（避免指向拼错的名字 → 运行时 undefined 调用）、域内键名与前端用一致。
+ * 新增域时在这里加一条即可；表外的域视图不会被断言覆盖。
+ */
+const DOMAIN_VIEWS = {
+  dsh: [
+    // 用量 / 只读诊断 / 配置转储
+    ['usageSummary', 'dshUsageSummary'], ['clearUsageCache', 'clearDshUsageCache'],
+    ['diagnose', 'diagnoseDsh'], ['clearDiagnoseCache', 'clearDshDiagnoseCache'],
+    ['dumpConfig', 'dumpDshConfig'], ['clearDumpCache', 'clearDshDumpCache'],
+    // 进程与安装
+    ['status', 'dshStatus'], ['progress', 'dshProgress'], ['start', 'dshStart'], ['stop', 'dshStop'],
+    ['restart', 'dshRestart'], ['update', 'dshUpdate'], ['openWeb', 'dshOpenWeb'], ['openHome', 'dshOpenHome'],
+    ['listVersions', 'dshListVersions'], ['loadNotes', 'dshLoadNotes'], ['clearLog', 'dshClearLog'],
+    ['removePlugin', 'dshRemovePlugin'], ['cleanNpxCache', 'dshCleanNpxCache'],
+    // 插件市场
+    ['marketCatalog', 'dshMarketCatalog'], ['marketRegistries', 'dshMarketRegistries'],
+    ['marketPing', 'dshMarketPing'], ['marketStatus', 'dshMarketStatus'],
+    ['marketInstall', 'dshMarketInstall'], ['marketUninstall', 'dshMarketUninstall'],
+    ['marketCheckUpdates', 'dshMarketCheckUpdates'], ['marketRegistryLatest', 'dshMarketRegistryLatest'],
+    ['marketUpdate', 'dshMarketUpdate'],
+    ['hostCompatCheck', 'dshHostCompatCheck'], ['hostVersion', 'dshHostVersion'],
+    // 写锁 / Node 目录 / patch / 隔离
+    ['lockStale', 'dshLockStale'], ['lockClear', 'dshLockClear'], ['pickNodeDir', 'dshPickNodeDir'],
+    ['patchList', 'dshPatchList'], ['patchToggle', 'dshPatchToggle'],
+    ['isolateCandidates', 'dshIsolateCandidates'], ['isolateApply', 'dshIsolateApply'],
+    // 快照备份 / 全量导出
+    ['backupList', 'dshBackupList'], ['backupCreate', 'dshBackupCreate'], ['backupRestore', 'dshBackupRestore'],
+    ['backupRemove', 'dshBackupRemove'], ['backupSetMeta', 'dshBackupSetMeta'],
+    ['backupPrune', 'dshBackupPrune'], ['backupSetKeep', 'dshBackupSetKeep'],
+    ['exportPreview', 'dshExportPreview'], ['exportCreate', 'dshExportCreate'], ['exportReveal', 'dshExportReveal'],
+  ],
+}
 
 test('设置页引用的每个 services.<name>，宿主 module.exports 都要提供', () => {
   const used = refsOf(SERVICES_SRC, 'services')
@@ -142,7 +218,6 @@ test('宿主推给悬浮窗的每个 whale:<x> 通道，floating.js 都要接收
 })
 
 test('允许清单里不得有已不存在于两侧的条目（清单不能随代码漂移）', () => {
-  // ALLOW_SERVICES 里的名字必须真的被前端引用过（否则是删掉的旧引用，清单成了垃圾）
   const usedSvc = refsOf(SERVICES_SRC, 'services')
   for (const n of ALLOW_SERVICES) {
     assert.ok(usedSvc.has(n), `ALLOW_SERVICES 里的 ${n} 前端已不再引用，应从清单删除`)
@@ -152,5 +227,35 @@ test('允许清单里不得有已不存在于两侧的条目（清单不能随�
   for (const n of ALLOW_FLOAT_API) {
     assert.ok(usedFloat.has(n), `ALLOW_FLOAT_API 里的 ${n} 页面已不再引用，应从清单删除`)
     assert.ok(!FLOAT_API.has(n), `ALLOW_FLOAT_API 里的 ${n} 已在 floating.js 暴露，应从清单删除`)
+  }
+})
+
+test('域命名空间视图存在，且每个键都指向宿主真实提供的平铺方法', () => {
+  for (const domain of Object.keys(DOMAIN_VIEWS)) {
+    // 域视图允许两种落地写法：module.exports 字面量内的 `dsh: { … }`，或块外的
+    // `exported.dsh = Object.fromEntries(...)` 注入。两种都不在 SETTINGS_EXPORTS 键集里时才算缺失
+    const injected = new RegExp(`exported\\.${domain}\\s*=`).test(stripComments(read('public/preload/lib/settings.js')))
+    assert.ok(SETTINGS_EXPORTS.has(domain) || injected, `宿主 module.exports 缺少域命名空间 ${domain}`)
+    const view = domainView(domain)
+    assert.ok(view, `settings.js 里找不到 ${domain}: { ... } 域视图，解析契约失败`)
+    assert.ok(view.size > 0, `${domain} 域视图为空`)
+    const missing = []
+    for (const [key, target] of view) {
+      // 指向的平铺方法必须真的在 module.exports 上（拼错即运行时 undefined 调用）
+      if (!SETTINGS_EXPORTS.has(target)) missing.push(`${domain}.${key} → ${target}（宿主无此方法）`)
+    }
+    assert.deepEqual(missing.sort(), [], '域视图指向了宿主不提供的方法，运行时会 undefined 调用报错；缺口：\n' + missing.join('\n'))
+  }
+})
+
+test('域视图的键与登记表完全一致（不漏、不多、不错指）', () => {
+  for (const [domain, table] of Object.entries(DOMAIN_VIEWS)) {
+    const view = domainView(domain) || new Map()
+    const want = new Map(table)
+    const got = [...view.keys()].sort()
+    const expect = [...want.keys()].sort()
+    assert.deepEqual(got, expect, `${domain} 域视图的键与 DOMAIN_VIEWS 登记表不一致 —— 改了视图就要同步登记表`)
+    const wrong = [...want].filter(([k, v]) => view.get(k) !== v).map(([k, v]) => `${domain}.${k} 应为 ${v}，实为 ${view.get(k)}`)
+    assert.deepEqual(wrong.sort(), [], '域视图指错了宿主方法：\n' + wrong.join('\n'))
   }
 })

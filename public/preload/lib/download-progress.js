@@ -21,6 +21,12 @@
  * 时进度区还杵在那里。保留窗口由读侧决定，写侧只如实记时间戳。
  */
 let current = null
+// 取消控制：每次 begin 建一个新的 AbortController，cancel() 置标志并 abort 当前请求。
+// 为什么放在这里：三条下载链路（内置包 / 共享素材 / 背景视频）共用同一份进度快照，
+// 同一时刻也只允许一条在跑（各模块自己的 running 锁），所以「取消」天然是全局单例操作 ——
+// 用户点的就是当前那一次下载，不需要带 pack 参数。
+let cancelCtl = null
+let cancelled = false
 
 // 单条阶段的默认文案。phase 是给程序判断的，label 是给用户看的（也可以在 set 时覆盖）
 const PHASE_LABEL = {
@@ -28,12 +34,17 @@ const PHASE_LABEL = {
   download: '正在下载…',
   verify: '正在校验…',
   install: '正在写入…',
+  cancelled: '已取消',
 }
 
-// 开一次下载。pack 用 'skins' | 'shared-skins' | 'shared-sounds'，读侧据此决定文案与
-// 「下完要刷新哪份清单」。total 未知时传 0，读侧退化为「只显示已下载字节 + 不确定进度条」。
+// 开一次下载。pack 用 'skins' | 'shared-skins' | 'shared-sounds' | 'bg-video'，读侧据此决定
+// 文案与「下完要刷新哪份清单」。total 未知时传 0，读侧退化为「只显示已下载字节 + 不确定进度条」。
 function begin(pack, total) {
   const t = Number(total) || 0
+  cancelled = false
+  // 老环境（没有 AbortController）只是不能中途打断网络，下载本身照常跑；
+  // 取消按钮此时仍能阻止候选链继续顺延与逐张写入（isCancelled 是纯标志判断）
+  cancelCtl = typeof AbortController === 'function' ? new AbortController() : null
   current = {
     pack: String(pack || ''),
     phase: 'connect',
@@ -46,6 +57,31 @@ function begin(pack, total) {
     bytes: 0,
     at: Date.now(),
   }
+}
+
+// 当前下载的中止信号：下载函数把它与「单源超时」组合后交给 fetch（见 util.abortSignalWithTimeout）。
+// 没有进行中的下载时返回 null。
+function signal() {
+  return cancelCtl ? cancelCtl.signal : null
+}
+
+// 用户是否已请求取消。下载函数在候选链换源前、逐张写盘前都要查它：
+// abort 只能打断正在飞的网络请求，打不断「同步写盘 / 已经排好的下一步」。
+function isCancelled() {
+  if (!cancelled || !current) return false
+  const p = current.phase
+  return p !== 'done' && p !== 'failed' && p !== 'cancelled'
+}
+
+// 请求取消当前下载。幂等；没有进行中的下载时返回失败（设置页据此不显示按钮）。
+function cancel() {
+  if (!current || current.phase === 'done' || current.phase === 'failed' || current.phase === 'cancelled') {
+    return { ok: false, error: '当前没有进行中的下载' }
+  }
+  if (cancelled) return { ok: true }
+  cancelled = true
+  try { if (cancelCtl) cancelCtl.abort() } catch (err) {}
+  return { ok: true }
 }
 
 // 进入某个阶段。切到 download 时会把上一源残留的 received 归零 —— 候选链换源要重新计，
@@ -100,11 +136,18 @@ function progress(received, total) {
 }
 
 // 结束一次下载。ok 决定读侧显示成功还是失败；bytes 是最终落地的包体积。
+// 用户中途取消时 ok=false，但终态记成 'cancelled' —— 读侧据此显示「已取消」而不是红色失败
+// （取消是用户自己的选择，不该被当成故障）。
 // 保留 current（不清空）—— 让读侧还能把终态呈现出来，由读侧按时间窗口自行忽略。
 function end(ok, bytes) {
   if (!current) return
-  current.phase = ok ? 'done' : 'failed'
-  current.label = ok ? '下载完成' : '下载失败'
+  if (!ok && cancelled) {
+    current.phase = 'cancelled'
+    current.label = PHASE_LABEL.cancelled
+  } else {
+    current.phase = ok ? 'done' : 'failed'
+    current.label = ok ? '下载完成' : '下载失败'
+  }
   current.bytes = Number(bytes) || 0
   if (ok) {
     // 成功时把 received 对齐到总量，避免进度条停在 99.x% 的观感（实际字节已齐，
@@ -112,6 +155,7 @@ function end(ok, bytes) {
     if (current.totalKnown) current.received = current.total
   }
   current.at = Date.now()
+  cancelCtl = null
 }
 
 // 丢弃进度（读侧忽略窗口过后不必调用，这里给「用户主动重开一次」等场景留后门）
@@ -122,6 +166,7 @@ function clear() { current = null }
 // 下载中的高频 progress() 会让渲染层读到「半更新」的字段组合。
 function snapshot() {
   if (!current) return null
+  const p = current.phase
   return {
     pack: current.pack,
     phase: current.phase,
@@ -132,7 +177,9 @@ function snapshot() {
     label: current.label,
     bytes: current.bytes,
     at: current.at,
+    // 设置页据此显示「取消下载」按钮：只有进行中的下载可取消，终态（完成 / 失败 / 已取消）不给按钮
+    cancellable: p !== 'done' && p !== 'failed' && p !== 'cancelled',
   }
 }
 
-module.exports = { begin, phase, source, progress, end, clear, snapshot, PHASE_LABEL }
+module.exports = { begin, phase, source, progress, end, clear, snapshot, signal, isCancelled, cancel, PHASE_LABEL }

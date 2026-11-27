@@ -1,6 +1,7 @@
 **第五批（柱状图不出柱 + 加纵轴参考线）**
 
 > **⚠️ 本批「选择器全部命中 `data-v-458f7017`（UsageChart）」已被第 ㉑ 段推翻**：柱状图整套（`.chart-*` / `.bar-*` / `.grid-line` / `.axis-label` / `.chart-wrap` / `.chart-dense` / `.chart-ultra`）已上提 `src/main.css` 作唯一来源，产物不带 `data-v-` 哈希。正文保留作历史。
+> **⚠️ 第 8–11 条的「`calc(百分比 + var(--day-row))` 相对整列定位」已被重做**：百分比落在整列高（柱值行 + 间距 + 轨道 + 间距 + 日期行）上，刻度越高偏得越多 —— 满格线能高出柱顶 30+px、溢出图表压住上一段内容（真机：用量卡「＋ 添加模型」被满格刻度与参考线压住）。现改为**刻度列与参考线盒都与 `.bar-track` 完全重合**（`--bar-val-h` / `--bar-gap` / `--bar-h` 三个变量推出来，见 `src/styles/main/03-chart.css`），百分比即轨道内比例，0 刻度不再靠 `--day-row` 垫高（该变量已删）。正文保留作历史。
 
 - **柱状图整段不出柱**：`.chart` / `.bar-col` / `.bar-track` / `.bar` / `.bar-day` / `.chart-dense` / `.chart-ultra` 全错写在 App.vue 的 scoped 块里，`.bar-track` 的 `height: 90px` 不生效 → 有数值、有日期、有横轴，柱高为 0。整段移进 `UsageChart.vue` scoped 块。**不报错、不警告，读代码看不出**：必须去 `dist/assets/*.css` 对哈希。
 - **数据切片方向写反（`slice(-N)` → `slice(0, N)`）**：`days31` 是**新→旧**（`days31[0]` 是今天，宿主按 `dayAdd(today, -i)` 递减生成），取最近 N 天必须 `slice(0, N)`。原 `dshUsageDays` / `codexDays` 都写 `slice(-N)`，「7 天档」实际画 30~24 天前。**同一错误两处**（源头是 `dsh-usage.js` 注释「按 7/14/30 档位取尾部渲染」）。

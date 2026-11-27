@@ -3,10 +3,13 @@
   "main": "index.html",
   "preload": "preload/services.js",
   "logo": "logo.png",
+  "development": {
+    "main": "http://127.0.0.1:5173"
+  },
   "features": [
     {
       "code": "whale",
-      "explain": "小鲸鱼余额挂件：桌面置顶小窗显示 DeepSeek 余额，也能管理 dsh 开发者环境",
+      "description": "小鲸鱼余额挂件：桌面置顶小窗显示 DeepSeek 余额，也能管理 dsh 开发者环境",
       "mainHide": true,
       "cmds": [
         "余额挂件",
@@ -18,7 +21,7 @@
     },
     {
       "code": "whale-toggle",
-      "explain": "显示 / 隐藏桌面的余额挂件（建议绑全局快捷键）",
+      "description": "显示 / 隐藏桌面的余额挂件（建议绑全局快捷键）",
       "mainHide": true,
       "cmds": [
         "显示/隐藏挂件",
@@ -27,7 +30,7 @@
     },
     {
       "code": "whale-passthrough",
-      "explain": "切换挂件鼠标穿透（穿透后只能靠快捷键关掉）",
+      "description": "切换挂件鼠标穿透（穿透后只能靠快捷键关掉）",
       "mainHide": true,
       "cmds": [
         "切换鼠标穿透",
@@ -36,7 +39,7 @@
     },
     {
       "code": "whale-refresh",
-      "explain": "立即刷新 DeepSeek 余额（挂件没开会自动唤出）",
+      "description": "立即刷新 DeepSeek 余额（挂件没开会自动唤出）",
       "mainHide": true,
       "cmds": [
         "刷新余额",
@@ -45,7 +48,7 @@
     },
     {
       "code": "whale-timer",
-      "explain": "开始 / 暂停番茄钟计时（挂件没开会自动唤出）",
+      "description": "开始 / 暂停番茄钟计时（挂件没开会自动唤出）",
       "mainHide": true,
       "cmds": [
         "计时器",
@@ -56,7 +59,7 @@
     },
     {
       "code": "whale-todo",
-      "explain": "快速添加待办：输入「待办 买牛奶」直接记下，只输「添加待办」则唤出挂件输入框",
+      "description": "快速添加待办：输入「待办 买牛奶」直接记下，只输「添加待办」则唤出挂件输入框",
       "mainHide": true,
       "cmds": [
         {

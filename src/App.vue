@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import { computed, defineAsyncComponent, reactive, ref } from 'vue'
 import './app.css'
-import type { WhaleServices } from './types/services'
+import { hostMissingTip, readHostServices } from './utils/host-services'
 import SkinCropper from './components/SkinCropper.vue'
 import SoundTrimmer from './components/SoundTrimmer.vue'
 import FirstRunGuide from './components/FirstRunGuide.vue'
@@ -33,7 +33,7 @@ import { useConfigPatch } from './composables/useConfigPatch'
 import { usePolling } from './composables/usePolling'
 import { SCALE_STEPS, useWidgetScale } from './composables/useWidgetScale'
 import { ALERT_SOUND_ROLES, SOUND_ROLE_LABEL, useSounds } from './composables/useSounds'
-import { useFold } from './composables/useFold'
+import { useFold, applyAllFoldDefaults } from './composables/useFold'
 import { useTabSwitch } from './composables/useTabSwitch'
 import { useDisplayManager } from './composables/useDisplayManager'
 import { useDebugSelfCheck } from './composables/useDebugSelfCheck'
@@ -148,8 +148,8 @@ import DshIsolateCard from './views/DshIsolateCard.vue'
 // 原先模板里就地改的分类、筛选、翻页、关闭提示等，已收敛成 useDshMarket 的 dshMarketXxx 动作。
 import DshMarketCard from './views/DshMarketCard.vue'
 
-// 主窗 preload（services.js）注入的宿主 API；dsh 域必选（见 services-domain.d.ts），标可选会逼每处 `services.dsh!`
-const services: Partial<WhaleServices> & Pick<WhaleServices, 'dsh'> = window.services as WhaleServices
+// 主窗 preload（services.js）注入的宿主 API；dsh 域必选，标可选会逼每处 `services.dsh!`。取值与兜底见 utils/host-services.ts
+const services = readHostServices()
 
 // 低余额预警阈值的按币种默认值。唯一来源是宿主 constants.LOW_ALERT_BY_CURRENCY，
 // 设置页拿不到宿主常量（preload 不参与打包），这里只放一份同值副本。
@@ -410,7 +410,7 @@ const cfg = reactive(createDefaultConfig({
 }))
 // 切换卡片显隐（由 DisplayManager 组件调用）；逻辑见 composables/useDisplayManager.ts。
 // 必须在 cfg 声明之后：composable 在调用时就要拿到同一个 reactive 引用（不是 getter）
-const { onDisplayManagerUpdate, unhideCard } = useDisplayManager({ cfg, saveHidden, togglePin })
+const { onDisplayManagerUpdate, unhideCard } = useDisplayManager({ cfg, saveHidden, togglePin, applyFoldAll: applyAllFoldDefaults })
 // —— 视觉主题（深浅色 / 背景氛围） ——
 // 必须在 cfg 声明之后构造：域内 applyUtoolsDark 读 cfg.uiMode，提前会撞 TDZ（见上方注释）。
 // 域内自带 1s 深浅色轮询（uTools 没有主题变更事件）与卸载清理。
@@ -1013,7 +1013,7 @@ useAppLifecycle({
   showGuide,
   maybePlayBootIntro,
   stopCodexTick,
-  finishBootIntro,
+  finishBootIntro, hostMissingTip: hostMissingTip(services), widgetFlash,
 })
 </script>
 
@@ -1024,7 +1024,7 @@ useAppLifecycle({
       ref="bgLayerRef"
       :cfg="cfg"
       :services="services"
-      @tune="(v) => { patchCfg({ bgScrim: v }) }"
+      @tune="(v) => onBgTune({ bgScrim: v })"
     />
     <h1>🐳 小鲸鱼余额挂件</h1>
     <p class="sub">桌面透明置顶小窗 · 显示 DeepSeek 余额</p>
@@ -1128,9 +1128,9 @@ useAppLifecycle({
               :sound-unused="soundUnused"
               :scale-steps="SCALE_STEPS"
               :builtin-sound-sets="BUILTIN_SOUND_FILES"
-              :bg-media-paused="bgLayerRef?.paused ?? false"
-              :bg-media-is-video="bgLayerRef?.customKind === 'video'"
-              :bg-media-error="bgLayerRef?.customError || bgLayerRef?.error || ''"
+              :bg-media-paused="cfg.bgMode === 'custom' ? (bgLayerRef?.customPaused ?? false) : (bgLayerRef?.paused ?? true)"
+              :bg-media-is-video="cfg.bgMode === 'custom' ? bgLayerRef?.customKind === 'video' : cfg.bgMode === 'video'"
+              :bg-media-error="cfg.bgMode === 'custom' ? (bgLayerRef?.customError || '') : (bgLayerRef?.error || '')"
               :boot-intro-auto-played="bootIntroAutoPlayed"
               @patch="patchCfg"
               @scale-num-live="onScaleNumLive"
@@ -1553,9 +1553,9 @@ useAppLifecycle({
       :dsh-rename-cancel="dshRenameCancel"
     />
     <!-- [dsh] dsh 插件市场：浏览/搜索/筛选官方目录并安装插件。
-         ⚠️ 本 Tab 里**唯一会联网**的卡 —— 其余卡都在 hint 里写明「不发网络请求」，
-         所以这张反过来必须显式声明会联网，且**默认一个请求都不发**：
-         展开只读一次本地已装状态，要点「进入市场」+「加载目录」才出站（见 dshMarketRevealed）。
+         ⚠️ 本 Tab 里**联网动作最集中的卡** —— 其余卡展开时只读本地，联网动作都要单独点按钮
+         （dsh 的安装 / 查版本 / 版本说明、Codex / 用量 / 诊断 / 转储等纯本地），
+         这张卡则是展开后点「进入市场」+「加载目录」才出站（见 dshMarketRevealed），**默认一个请求都不发**。
          联网警示在「进入市场」前后各留一份（文案不同）—— 出站点在后面，不能只在入口说一次。
          P2 第二刀：整块模板下沉到 views/DshMarketCard.vue（状态仍全在 useDshMarket）。 -->
     <DshMarketCard

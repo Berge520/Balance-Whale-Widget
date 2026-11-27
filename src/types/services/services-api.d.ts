@@ -220,6 +220,12 @@ export interface WhaleServices {
   // 素材包下载进度快照：只读内存、零副作用，供设置页下载期间 1Hz 轮询。
   // 返回 null 表示从未下载过；下载结束后快照仍保留终态一小段时间（含命中源与体积）
   downloadProgress(): DownloadProgress | null
+  // 取消当前进行中的下载（三条下载链共用一份进度，无需带 pack 参数）。
+  // 没有进行中的下载时返回 ok:false；下载函数会返回 { ok:false, cancelled:true }
+  cancelDownload(): { ok: boolean; error?: string }
+  // 下载会访问的第三方域名（按候选链顺序去重；用户自填源不在内，它由设置页另行说明）。
+  // 从宿主 constants 的候选链现推，设置页只负责展示 —— 不要在页面里手写域名副本
+  downloadHosts(): { shared: string[]; skinPack: string[]; bgVideo: string[] }
   // —— 「未至之境」视频壁纸（CC BY-NC-SA 4.0，用户主动下载，不随包分发） ——
   bgVideoStatus(): BgVideoStatus
   // 下载并校验（jsDelivr / ghfast / raw 候选链），进度走 downloadProgress（pack='bg-video'）
@@ -326,7 +332,7 @@ export interface WhaleServices {
   // dryRun=true 只算不写，返回 plans 让界面把「会动哪几行」先摆给用户过目；
   // 真正写入时写前自动建快照（reason='before-isolate'），建失败即中止
   dshIsolateApply(opts: { profile?: string; ids: string[]; dryRun?: boolean }): DshIsolateApplyResult
-  // ── dsh 插件市场：本 Tab 里**唯一会联网**的卡 ──
+  // ── dsh 插件市场：本 Tab 里**联网动作最集中的卡**（其余卡的联网动作都要单独点按钮）──
   // 抓目录。锁定的来源**同时发请求、先到先用**，胜出者一到就 abort 其余连接（实测官方源
   // body 要下 50–130s，串行回退等于白等）。全部来源都挂时**不返回 ok:false**，而是降级给
   // 上次的目录并置 stale=true + staleReason —— 界面必须把这两项显示出来。

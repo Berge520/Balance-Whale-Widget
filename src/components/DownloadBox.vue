@@ -13,10 +13,15 @@ const props = defineProps<{
   // 行进字节文案（「12 MB / 40 MB」或「12 MB」）
   amount: string
 }>()
+defineEmits<{ (e: 'cancel'): void }>()
 
-// 终态（下载完成 / 下载失败）必须停掉「来回扫」：否则「下载失败」旁边那根条还在动，
-// 看起来像仍在重试；总量未知时终态也按满格收尾（完成绿 / 失败红），让条形自己说明结果。
-const terminal = computed(() => props.progress.phase === 'done' || props.progress.phase === 'failed')
+// 终态（下载完成 / 下载失败 / 用户取消）必须停掉「来回扫」：否则终态旁边那根条还在动，
+// 看起来像仍在重试；总量未知时终态也按满格收尾（完成绿 / 失败红 / 取消灰），让条形自己说明结果。
+const cancelled = computed(() => props.progress.phase === 'cancelled')
+const terminal = computed(() => props.progress.phase === 'done' || props.progress.phase === 'failed' || cancelled.value)
+// 取消按钮只在进行中给：宿主快照的 cancellable 是权威判据（终态一律 false），
+// 老宿主没有该字段时按「非终态即可取消」兜底
+const canCancel = computed(() => props.progress.cancellable !== false && !terminal.value)
 // 「总量未知」的滑块态只属于进行中
 const indet = computed(() => props.percent === null && !terminal.value)
 const barStyle = computed(() => (indet.value ? undefined : { width: (props.percent === null ? 100 : props.percent) + '%' }))
@@ -25,7 +30,7 @@ const barStyle = computed(() => (indet.value ? undefined : { width: (props.perce
 <template>
   <div class="dl-box">
     <div class="dl-track">
-      <div class="dl-bar" :class="{ indet: indet, done: progress.phase === 'done', err: progress.phase === 'failed' }"
+      <div class="dl-bar" :class="{ indet: indet, done: progress.phase === 'done', err: progress.phase === 'failed', cancelled: cancelled }"
            :style="barStyle"></div>
     </div>
     <div class="dl-line">
@@ -36,6 +41,10 @@ const barStyle = computed(() => (indet.value ? undefined : { width: (props.perce
     <div v-if="progress.url" class="dl-src">
       <span class="dl-src-tag">下载源</span>
       <a class="dl-src-url" :href="progress.url" target="_blank" rel="noreferrer" :title="progress.url">{{ progress.url }}</a>
+    </div>
+    <!-- 取消入口：下载卡住 / 选错源时不必等满超时，也不用重载插件 -->
+    <div v-if="canCancel" class="dl-ops">
+      <button class="dl-cancel" type="button" @click="$emit('cancel')">取消下载</button>
     </div>
   </div>
 </template>
@@ -65,6 +74,8 @@ const barStyle = computed(() => (indet.value ? undefined : { width: (props.perce
 }
 .dl-bar.done { background: var(--ok); }
 .dl-bar.err { background: var(--err); }
+/* 用户主动取消：灰色收尾，不按故障报红 */
+.dl-bar.cancelled { background: var(--fg-dim); }
 /* 总量未知（加速代理回 Transfer-Encoding: chunked，拿不到 Content-Length）：
    不谎报百分比，改成来回扫的滑块表示「在动，但说不准还有多久」 */
 .dl-bar.indet {
@@ -117,5 +128,26 @@ const barStyle = computed(() => (indet.value ? undefined : { width: (props.perce
   opacity: 0.75;
   word-break: break-all;
   text-decoration: underline;
+}
+/* 取消入口：右对齐的小按钮，不抢进度信息的视觉权重 */
+.dl-ops {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 6px;
+}
+.dl-cancel {
+  padding: 2px 10px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  opacity: 0.85;
+}
+.dl-cancel:hover {
+  border-color: var(--err);
+  color: var(--err);
+  opacity: 1;
 }
 </style>

@@ -10,7 +10,7 @@
 // 本组件只做展示与交互，改动一律 emit('patch', {...}) 或语义化事件上抛，
 // 不直接改写 cfg / 不直接落盘（导入形象、导入音效的两个裁剪弹层归父级所有）。
 // ============================================================================
-import { computed, onMounted, watch, nextTick } from 'vue'
+import { computed, onMounted, ref, watch, nextTick } from 'vue'
 import type { Flash } from '../composables/useFlash'
 import { useSkinDownloads } from '../composables/useSkinDownloads'
 import { useSkinOrganizeMenu } from '../composables/useSkinOrganizeMenu'
@@ -141,6 +141,29 @@ function pinCls(key: string) {
 }
 
 const services = computed(() => props.services)
+
+// —— 下载会访问的第三方域名（事前告知，安全相关） ——
+// 清单由宿主从 constants 的候选链现推（downloadHosts），页面只展示、不手写域名副本 ——
+// 改候选链时文案自动跟着变。老宿主没有该 API 时保持空数组，卡片里的提示自然隐藏。
+const dlHosts = ref<{ shared: string[]; skinPack: string[]; bgVideo: string[] }>({ shared: [], skinPack: [], bgVideo: [] })
+function refreshDlHosts() {
+  try {
+    const h = services.value.downloadHosts?.()
+    if (h) dlHosts.value = { shared: h.shared || [], skinPack: h.skinPack || [], bgVideo: h.bgVideo || [] }
+  } catch (err) { /* 预期分支：老宿主无此 API，提示不显示即可，不影响下载 */ }
+}
+// 形象卡同时覆盖两批（共享角色 + 随包内置），按候选链顺序合并去重
+const skinDlHosts = computed(() => {
+  const out: string[] = []
+  for (const h of [...dlHosts.value.shared, ...dlHosts.value.skinPack]) {
+    if (h && out.indexOf(h) < 0) out.push(h)
+  }
+  return out
+})
+// 取消当前下载：全局单例操作（同一时刻只有一条下载在跑），进度盒会按宿主快照自行收尾
+function cancelDownload() {
+  try { services.value.cancelDownload?.() } catch (err) { /* 失败也不影响界面：快照仍是进行中 */ }
+}
 
 // —— 下载进度（宿主内存快照，轮询） ——
 // 整段已沉到 composables/useDownloadProgress.ts（AssetsView 有行数棘轮）；
@@ -371,6 +394,7 @@ onMounted(() => {
   refreshSkinPacks()
   refreshSharedSkins()
   refreshSharedSounds()
+  refreshDlHosts()
   // 用 dlTickStart 而不是单次 dlTick：下载可能在别的页（如新手引导「去挑形象」）就开始了，
   // 只取一次快照的话进度会定格在打开设置页那一刻，看起来像卡住不动
   dlTickStart()
@@ -509,6 +533,7 @@ defineExpose({ refreshSkinPacks, refreshSharedSkins, refreshSharedSounds })
                :missing-skin-downloadable="missingSkinDownloadable"
                :current-skin-name="currentSkinName"
                :skin-pack-src-on="skinPackSrcOn"
+               :dl-hosts="skinDlHosts"
                :dl-open="dlFolds.skins"
                :dl-progress="dlProgress"
                :dl-percent="dlPercent ?? 0"
@@ -545,6 +570,7 @@ defineExpose({ refreshSkinPacks, refreshSharedSkins, refreshSharedSounds })
                @skin-pack-cell="doSkinPackCell"
                @shared-skin-cell="doSharedSkinCell"
                @toggle-skin-pack-src="toggleSkinPackSrc"
+               @cancel-download="cancelDownload"
                @toggle-dl="dlFolds.skins = !dlFolds.skins"
                @use-default-skin="useDefaultSkin" />
     <!-- [资源] 导入的气泡图：整卡下沉到 views/AssetsBubblesCard.vue（画廊 / 导入格 / 删除）。
@@ -590,6 +616,7 @@ defineExpose({ refreshSkinPacks, refreshSharedSkins, refreshSharedSounds })
                       :dl-amount-text="dlAmountText ?? ''"
                       :skin-pack-src="cfg.skinPackSrc || ''"
                       :skin-pack-prefix-max="SKIN_PACK_PREFIX_MAX"
+                      :dl-hosts="dlHosts.shared"
                       :expand-downloads="() => openDl('sounds')"
                       :refresh-shared-sounds="refreshSharedSounds"
                       :do-preview-shared-sound="doPreviewSharedSound"
@@ -603,7 +630,8 @@ defineExpose({ refreshSkinPacks, refreshSharedSkins, refreshSharedSounds })
                       @preview-shared-sound="(f, done) => emit('preview-shared-sound', f, done)"
                       @refresh-sounds="emit('refresh-sounds')"
                       @shared-sounds-meta="(m) => emit('shared-sounds-meta', m)"
-                      @toggle-dl="dlFolds.sounds = !dlFolds.sounds" />
+                      @toggle-dl="dlFolds.sounds = !dlFolds.sounds"
+                      @cancel-download="cancelDownload" />
   </div>
 </template>
 

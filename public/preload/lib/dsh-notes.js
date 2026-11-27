@@ -30,7 +30,7 @@
  */
 const { cmpVer } = require('./dsh-market')
 const { log, logErr } = require('./log')
-const { K } = require('./constants')
+const diskCache = require('./disk-cache')
 const { errMsg } = require('./util')
 
 // 「a 是否晚于 b」。有发布时间就按时间比，否则退回 semver（cmpVer）。
@@ -66,44 +66,35 @@ const TIMEOUT_MS = 10000
 // 缓存的是**上游正文**这一层，不是聚合结果：聚合随所选区间变（区间一变结论就不同），
 // 存下来只会出现「版本号是新的、说明还是旧的」。正文这一层与区间无关，怎么复用都对。
 //
-// 存储不可用（无 utools 桩、写失败）时全部静默降级为「每次重取」——
+// 存储不可用（磁盘只读、写失败）时全部静默降级为「每次重取」——
 // 这是纯优化路径，它挂掉不该让取说明本身失败。
+//
+// 落点：本地磁盘缓存文件（disk-cache），不进 dbStorage —— uTools 审核 1.16.0：
+// 派生数据该在自己的本地目录里，不该塞进同步用的文档库。
 const CACHE_MAX_VERSIONS = 40 // 最多留多少版正文：覆盖默认 60 版列表里会用到的区间，超出的按最老优先淘汰
 
 function loadCached() {
-  try {
-    if (typeof utools === 'undefined' || !utools.dbStorage) return new Map()
-    const c = utools.dbStorage.getItem(K.dshNotes)
-    const items = c && typeof c === 'object' && c.items && typeof c.items === 'object' ? c.items : null
-    if (!items) return new Map()
-    const out = new Map()
-    for (const v of Object.keys(items)) {
-      const md = items[v]
-      if (typeof md === 'string' && md) out.set(String(v), md)
-    }
-    return out
-  } catch (err) {
-    // 读失败只当没缓存（等价于首次取），不影响本次取说明
-    logErr('[whale][dsh-notes] 读说明缓存失败', errMsg(err))
-    return new Map()
+  const c = diskCache.readCache('dsh-notes')
+  const items = c && c.items && typeof c.items === 'object' ? c.items : null
+  if (!items) return new Map()
+  const out = new Map()
+  for (const v of Object.keys(items)) {
+    const md = items[v]
+    if (typeof md === 'string' && md) out.set(String(v), md)
   }
+  return out
 }
 
 function saveCached(map) {
-  try {
-    if (typeof utools === 'undefined' || !utools.dbStorage) return
-    // 超出上限时按版本序淘汰最老的：旧版本正文最不可能再被看到（用户在降级场景下才会选到它们）
-    let keys = Array.from(map.keys())
-    if (keys.length > CACHE_MAX_VERSIONS) {
-      keys.sort(cmpVer)
-      for (const k of keys.slice(0, keys.length - CACHE_MAX_VERSIONS)) map.delete(k)
-    }
-    const items = {}
-    for (const [v, md] of map) items[v] = md
-    utools.dbStorage.setItem(K.dshNotes, { version: 1, at: Date.now(), items: items })
-  } catch (err) {
-    logErr('[whale][dsh-notes] 写说明缓存失败', errMsg(err))
+  // 超出上限时按版本序淘汰最老的：旧版本正文最不可能再被看到（用户在降级场景下才会选到它们）
+  let keys = Array.from(map.keys())
+  if (keys.length > CACHE_MAX_VERSIONS) {
+    keys.sort(cmpVer)
+    for (const k of keys.slice(0, keys.length - CACHE_MAX_VERSIONS)) map.delete(k)
   }
+  const items = {}
+  for (const [v, md] of map) items[v] = md
+  diskCache.writeCache('dsh-notes', { version: 1, at: Date.now(), items: items })
 }
 
 // ── 数据源（多源按序回退）────────────────────────────────────

@@ -340,7 +340,8 @@ defineExpose({ closeModelForm })
     <template v-if="cardFold.open">
     <p class="hint">
       挂件默认显示 DeepSeek 余额，这里添加的模型（{{ modelConfigs.length }}/{{ modelMax }}）可在挂件菜单切换主显示。
-      余额按原币种、不折算汇率，仅本机查询；密钥用 uTools 加密存储，不进备份。
+      余额按原币种、不折算汇率；<strong>查询会直接发往你填的该厂商接口地址（含密钥），不经过任何中转服务器</strong>；
+      密钥用 uTools 加密存储，不进备份。
     </p>
     <div class="mm-list">
       <div v-for="m in modelRows" :key="m.id" class="mm-item">

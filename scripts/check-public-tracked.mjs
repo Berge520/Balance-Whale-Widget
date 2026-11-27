@@ -15,7 +15,8 @@
  *
  * 例外：vite 构建期**本来就不拷贝**的条目不算 —— 那类文件进不了 dist，要求它入库没有意义。
  * 清单直接 import vite.config.js 里的常量，不在这里抄一份（抄一份必漂移）。
- * 目前是 resources/skins-src/（发布者本机素材源，.gitignore 有意排除）与两个 manifest.json。
+ * 目前例外包括 resources/skins-src/、两个 manifest.json，以及 public 下的开发桥接、
+ * 生成 IIFE 与开发态 resources/ 缩略图；它们都进不了 dist。
  *
  * 反向约束（有意为之）：public/ 下新加的文件必须 `git add`。它能进发行包，就该进仓库；
  * 只想本地试一下的东西别往 public/ 放。release zip 那边还有后缀黑名单兜底

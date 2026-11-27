@@ -18,6 +18,8 @@ import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import skinPacks from '../public/preload/lib/skin-packs.js'
 import constants from '../public/preload/lib/constants.js'
+// 与 skin-packs 内部 require 的是同一实例（CJS require 缓存），取消标志才能互通
+import dlp from '../public/preload/lib/download-progress.js'
 
 const { _parsePack: parsePack, listSkinPacks, downloadSkinPacks } = skinPacks
 const { SKIN_PACK_SKINS, SKIN_PACK_SHA256 } = constants
@@ -616,4 +618,30 @@ test('downloadSkinPackItem：所有源失败时报错串起各源标签，且不
   assert.match(r.error, /直连 raw\.githubusercontent\.com/)
   assert.equal(calls.length, 3, '自填 → 默认前缀 → 直连，三条都试过')
   assert.equal(skins.builtinIds().indexOf(meta.id), -1, '全失败不应落盘')
+})
+
+// ── 取消下载 ─────────────────────────────────────────────────────────────
+// 与 assets-packs 同口径：取消后立刻停（signal abort），候选链不再顺延下一个源，
+// 返回 cancelled 而不是 failed。
+
+test('downloadSkinPacks：取消后立刻返回 cancelled，且不再顺延下一个源', async () => {
+  const calls = []
+  const impl = (url, opts) => new Promise((resolve, reject) => {
+    calls.push(url)
+    const sig = opts && opts.signal
+    const abort = () => reject(new Error('aborted'))
+    if (!sig) return
+    if (sig.aborted) abort()
+    else sig.addEventListener('abort', abort)
+  })
+  const p = downloadSkinPacks({ fetchImpl: impl, prefix: '' })
+  // 等第一个请求发出（fetchImpl 同步记录 calls）
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(calls.length, 1, '应已发出第一个请求')
+  assert.equal(dlp.cancel().ok, true)
+  const r = await p
+  assert.equal(r.ok, false)
+  assert.equal(r.cancelled, true)
+  assert.equal(calls.length, 1, '取消后不应再顺延第二个源')
+  assert.equal(dlp.snapshot().phase, 'cancelled')
 })

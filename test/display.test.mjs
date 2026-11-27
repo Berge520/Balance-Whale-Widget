@@ -18,7 +18,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import {
   CARD_FOLDS, CORE_CARDS, CORE_TABS, FOLD_DEFAULTS, MERGED_CARD_ROOT, SEARCH_INDEX, TABS,
-  cardRootKey, isCardHidden, pinnedInTab, sortByOrder, sortCardsByOrder,
+  allFoldDefaults, cardRootKey, isCardHidden, pinnedInTab, sortByOrder, sortCardsByOrder,
 } from '../src/constants/display.ts'
 
 // Tab 默认顺序是产品决策（高频组靠前），不是随手排的：
@@ -187,6 +187,21 @@ test('sortCardsByOrder：按自定义顺序排，未列出的补尾，合并卡�
   assert.deepEqual(items.map((i) => i.key), ['a', 'b', 'timer', 'c'])
 })
 
+test('allFoldDefaults：一键收起/展开覆盖每个折叠键，合并卡只写一份', () => {
+  const keys = [...new Set(Object.values(CARD_FOLDS))]
+  const closed = allFoldDefaults(false)
+  const opened = allFoldDefaults(true)
+  assert.deepEqual(Object.keys(closed).sort(), [...keys].sort(), '收起要覆盖所有折叠键（含合并卡共用的那一个）')
+  assert.deepEqual(Object.keys(opened).sort(), [...keys].sort(), '展开要覆盖所有折叠键')
+  for (const k of keys) {
+    assert.equal(closed[k], false, `${k} 收起值错`)
+    assert.equal(opened[k], true, `${k} 展开值错`)
+  }
+  // CARD_FOLDS 里 focus/timer 两个卡片键映射到同一个折叠键，批量表只应有一个键
+  assert.equal(Object.keys(closed).length, keys.length)
+  assert.ok(keys.includes('focusTimer'), '合并卡的折叠键 focusTimer 必须在批量表里')
+})
+
 // FOLD_DEFAULTS 是「管理显示内容」弹窗展示默认值的唯一来源，而真正生效的默认值在
 // 各组件 useFold(key, defaultOpen) 的第二参 —— 两处各写一份必然漂移（改了一边忘了另一边，
 // 弹窗写着「默认展开」、实际打开是收起的）。这里扫源码逐条比对，并顺带查出「表里有、
@@ -218,4 +233,42 @@ test('FOLD_DEFAULTS 与各 useFold(key, defaultOpen) 调用点逐条一致', () 
   for (const key of Object.keys(FOLD_DEFAULTS)) {
     assert.ok(actual.has(key), `FOLD_DEFAULTS 里的 ${key} 没有任何 useFold 调用点，是陈旧项`)
   }
+})
+
+// 「一键默认收起/展开」的动作处理链路（composable 相对 import 缺扩展名，Node 无法直接加载，
+// 沿用本仓库静态钉契约的惯例）：三个环节的约定一旦被改坏，用户就会看到「点了没反应」或
+// 「存储没存上却假装收起了」，都是静默的用户可见错误，必须有闸门。
+test('foldAll 动作链路：批量写盘成功才推 live，失败不改界面', () => {
+  const manager = readFileSync(path.join(root, 'src/composables/useDisplayManager.ts'), 'utf8')
+  const fold = readFileSync(path.join(root, 'src/composables/useFold.ts'), 'utf8')
+  const vis = readFileSync(path.join(root, 'src/composables/useCardVisibility.ts'), 'utf8')
+  const dlg = readFileSync(path.join(root, 'src/components/DisplayManager.vue'), 'utf8')
+
+  // ① 动作处理：saveHidden 的返回值必须作为是否推 live 的闸门（写盘失败不能假装生效）
+  assert.match(manager, /if \(act\.type === 'foldAll'\)/,
+    'useDisplayManager 缺少 foldAll 分支：弹窗按钮点了不会写 foldDefaults')
+  assert.match(manager, /if \(saveHidden\(\{ foldDefaults: defaults \}\)\) applyFoldAll\?\.\(defaults\)/,
+    'applyFoldAll 必须挂在 saveHidden 成功分支上：写盘失败时推 live 会让界面假装收起、重启又变回')
+  assert.match(manager, /allFoldDefaults\(act\.open === true\)/,
+    'foldAll 必须用 allFoldDefaults 生成整份默认值，不能只改单张')
+
+  // ② saveHidden 必须返回落盘结果（否则上面的成功闸门恒为假/恒为真）
+  assert.match(vis, /function saveHidden\(patch: Record<string, any>\): boolean/,
+    'saveHidden 必须声明返回 boolean，供 foldAll 判断落盘是否成功')
+  assert.match(vis, /return ok/, 'saveHidden 必须把 patchCfg 的结果返回出去')
+
+  // ③ applyAllFoldDefaults：无条件清缓存 + 推 live（同值重复点也必须生效），且不动 remember 开关
+  assert.match(fold, /export function applyAllFoldDefaults/,
+    'useFold 缺少批量应用入口：配置回推在值没变时不会动界面，重复点「全部收起」看起来像坏了')
+  const applyBody = fold.slice(fold.indexOf('export function applyAllFoldDefaults'))
+  assert.match(applyBody, /safeRemove\(FOLD_STORAGE_PREFIX \+ key\)/,
+    '批量应用必须清掉旧记忆缓存，否则「记住上次状态」开着时旧展开态会压住新默认值')
+  assert.match(applyBody, /it\.state\.open = open/,
+    '批量应用必须推给已挂载的 useFold 实例，否则当前会话界面不会变')
+  assert.ok(!/FOLD_REMEMBER_KEY/.test(applyBody.slice(0, applyBody.indexOf('\n}'))),
+    '批量应用不能动 foldRemember：它只改每张卡的默认值，不改「是否记忆」这个总开关')
+
+  // ④ 弹窗按钮必须发 foldAll 且带 open 标志（不是复用单张的 foldDefault）
+  assert.equal((dlg.match(/type: 'foldAll'/g) || []).length, 2,
+    '弹窗必须有「全部默认收起」与「全部默认展开」两个 foldAll 按钮')
 })

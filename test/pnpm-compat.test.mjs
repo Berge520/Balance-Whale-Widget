@@ -298,6 +298,115 @@ test('shouldAutoRetryOnce：release-age / lockfile / build-key / host-peer 一�
   assert.equal(shouldAutoRetryOnce({ code: 'host-peer' }), false)
 })
 
+// ── unexpected-store：说清「哪一层决定 store」，而不是一律让人写 pnpm-workspace.yaml ──
+//
+// 这条失败会让整个 profile 的装 / 卸都失败，而「写进 pnpm-workspace.yaml」只在一种形态下是正解：
+// 文件里已经写了 / 写的是 kebab / 被环境变量压住 / pnpm 跨大版本，各有各的出路。
+// 归错 = 用户照着改一遍，下一次报同样的错（上游 #244 / #715 的真实体验）。
+const STORE_LINKED = 'C:\\Users\\x\\AppData\\Local\\pnpm\\store\\v3'
+const STORE_WANTED = 'D:\\pnpm-store\\v3'
+const STORE_OUT = [
+  'ERR_PNPM_UNEXPECTED_STORE  The dependencies at "E:\\dsh\\profiles\\web" were installed by a different store',
+  '',
+  'This modules directory was created using a different store.',
+  'The store is currently linked from the store at "' + STORE_LINKED + '"',
+  'but pnpm wants to use the store at "' + STORE_WANTED + '"',
+].join('\n')
+
+test('unexpected-store：命中并把两个路径写进原因（retryable=false）', () => {
+  const r = classifyPnpmFailure(STORE_OUT, 1)
+  assert.equal(r.code, 'unexpected-store')
+  assert.equal(r.retryable, false, '配置没改之前，原样重试必然再撞同一个 store')
+  assert.match(r.reason, /C:\\Users\\x/)
+  assert.match(r.reason, /D:\\pnpm-store/)
+  // 默认建议：驼峰 storeDir + 验证命令，并明确「install --store-dir 不是修复」
+  assert.match(r.hint, /storeDir: '/)
+  assert.match(r.hint, /pnpm store path/)
+  assert.match(r.hint, /不是修复/)
+})
+
+test('unexpected-store：输出里混着 EBUSY 也不能被锁类抢走（顺序即设计）', () => {
+  const r = classifyPnpmFailure(STORE_OUT + '\nEBUSY: resource busy or locked, rmdir node_modules\\foo', 1)
+  assert.equal(r.code, 'unexpected-store', 'store 对不上要排在文件锁之前')
+})
+
+test('unexpected-store：文件已写对、被环境变量压住 → 明确指出改文件没用', () => {
+  const r = classifyPnpmFailure(STORE_OUT, 1, {
+    store: {
+      pin: { path: STORE_LINKED, honoured: true },
+      env: { name: 'PNPM_CONFIG_STORE_DIR', value: STORE_WANTED },
+    },
+  })
+  assert.equal(r.code, 'unexpected-store')
+  assert.match(r.hint, /环境变量/)
+  assert.match(r.hint, /PNPM_CONFIG_STORE_DIR/)
+  assert.match(r.hint, /没有任何效果/)
+})
+
+test('unexpected-store：文件写的是另一个路径 → 改那一行，不追加第二行', () => {
+  const r = classifyPnpmFailure(STORE_OUT, 1, {
+    store: { pin: { path: 'E:\\old-store\\v3', honoured: true }, env: null },
+  })
+  assert.equal(r.code, 'unexpected-store')
+  assert.match(r.hint, /E:\\old-store\\v3/)
+  assert.match(r.hint, /把这一行改成/)
+})
+
+test('unexpected-store：kebab 写法 pnpm 不认 → 要求改成驼峰', () => {
+  const r = classifyPnpmFailure(STORE_OUT, 1, {
+    store: { pin: { path: STORE_LINKED, honoured: false }, env: null },
+  })
+  assert.equal(r.code, 'unexpected-store')
+  assert.match(r.hint, /kebab/)
+  assert.match(r.hint, /不认这个键/)
+  assert.match(r.hint, /驼峰/)
+})
+
+test('unexpected-store：文件没写、环境变量在生效 → 改环境变量或去掉它', () => {
+  const r = classifyPnpmFailure(STORE_OUT, 1, {
+    store: { pin: null, env: { name: 'PNPM_CONFIG_STORE_DIR', value: STORE_WANTED } },
+  })
+  assert.equal(r.code, 'unexpected-store')
+  assert.match(r.hint, /现在生效的是环境变量/)
+  assert.match(r.hint, /PNPM_CONFIG_STORE_DIR/)
+})
+
+test('unexpected-store：pnpm 跨大版本 → 只给「装回原大版本或清空重装」两条路', () => {
+  const out = [
+    'ERR_PNPM_UNEXPECTED_STORE',
+    'The store is currently linked from the store at "' + STORE_LINKED + '"',
+    'but pnpm wants to use the store at "D:\\pnpm-store\\v10"',
+  ].join('\n')
+  const r = classifyPnpmFailure(out, 1)
+  assert.equal(r.code, 'unexpected-store')
+  assert.match(r.hint, /大版本/)
+  assert.match(r.hint, /v3 → v10/)
+  assert.doesNotMatch(r.hint, /storeDir: '/, '跨大版本时不能让人去写旧 store 的路径')
+})
+
+test('unexpected-store：读不出路径时明说读不出，不编路径、仍给关键键与验证命令', () => {
+  const r = classifyPnpmFailure('ERR_PNPM_UNEXPECTED_STORE', 1)
+  assert.equal(r.code, 'unexpected-store')
+  assert.match(r.hint, /没能从 pnpm 的输出里读出/)
+  assert.match(r.hint, /storeDir/)
+  assert.match(r.hint, /pnpm store path/)
+})
+
+test('unexpected-store：NDJSON 报告也能取到两个路径', () => {
+  const out = [
+    JSON.stringify({ name: 'pnpm:context', storeDir: STORE_WANTED }),
+    JSON.stringify({ expectedStorePath: STORE_LINKED, actualStorePath: STORE_WANTED }),
+    'ERR_PNPM_UNEXPECTED_STORE',
+  ].join('\n')
+  const r = classifyPnpmFailure(out, 1)
+  assert.equal(r.code, 'unexpected-store')
+  assert.match(r.reason, /D:\\pnpm-store/)
+})
+
+test('shouldAutoRetryOnce：unexpected-store 不自动重试（配置没改，重试必再撞）', () => {
+  assert.equal(shouldAutoRetryOnce({ code: 'unexpected-store' }, { hasWorkspaceFile: true }), false)
+})
+
 test('shouldAutoRetryOnce：认不出（code=null）与非对象输入都不放行', () => {
   assert.equal(shouldAutoRetryOnce({ code: null }), false)
   assert.equal(shouldAutoRetryOnce(null), false)

@@ -13,8 +13,14 @@ const USAGE_TIMEOUT_MS = 15000
 // 更新检查接口单次超时（原先硬编码字面量 15000）；更新检查不重试，故无独立重试常量
 const UPDATE_FETCH_TIMEOUT_MS = 15000
 
-// 检查更新：拉取远端 package.json（经 ghfast 加速），只取 version 字段做比对
-const UPDATE_CHECK_URL = 'https://ghfast.top/https://raw.githubusercontent.com/Berge520/Balance-Whale-Widget/refs/heads/main/package.json'
+// 检查更新：拉取远端 package.json，只取 version 字段做比对。
+// 候选链 = 官方直连优先 → ghfast 加速代理兜底（国内直连 raw 经常超时，但不能因此
+// 让所有用户一上来就经第三方域名；直连给较短超时，不通才快速回退）。
+const UPDATE_CHECK_RAW = 'https://raw.githubusercontent.com/Berge520/Balance-Whale-Widget/refs/heads/main/package.json'
+const UPDATE_CHECK_PROXY = 'https://ghfast.top/' + UPDATE_CHECK_RAW
+const UPDATE_CHECK_URLS = [UPDATE_CHECK_RAW, UPDATE_CHECK_PROXY]
+// 官方直连的独立超时：国内不通时不该让用户干等完整 15s 才回退代理
+const UPDATE_DIRECT_TIMEOUT_MS = 5000
 // 当前插件版本。uTools 未提供读取插件自身版本的 API，此处由 scripts/sync-version.mjs
 // 在构建前从 package.json 的 version 自动写入，无需手动维护
 const PLUGIN_VERSION = '1.17.1'
@@ -43,7 +49,7 @@ const SCALE_STEPS = 15
 //   真源直连（SKIN_PACK_ORIGIN）在国内不稳，默认走 ghfast 加速前缀（= 改动前的老行为），
 //   代理全挂时再退回直连兜底；用户也可在设置页自填前缀排在最前（见 skin-packs.js#sourceChain）。
 const SKIN_PACK_ORIGIN = 'https://github.com/Berge520/Balance-Whale-Widget/releases/latest/download/skins-pack.whaleassets'
-// 内置默认加速前缀（与 UPDATE_CHECK_URL 同款 ghfast.top）。末尾必须带 '/'，
+// 内置默认加速前缀（与 UPDATE_CHECK_PROXY 同款 ghfast.top）。末尾必须带 '/'，
 // 拼接规则是「前缀 + 真源」直接相连（如 https://ghfast.top/https://github.com/…）
 const SKIN_PACK_DEFAULT_PREFIX = 'https://ghfast.top/'
 const SKIN_PACK_URL = SKIN_PACK_DEFAULT_PREFIX + SKIN_PACK_ORIGIN
@@ -298,7 +304,7 @@ const PRICING = {
 // 被判成谷价，不影响；而放假当天落在工作日时才需要这张表来纠正。
 // 官方次年安排通常在头一年 11 月前后公布，届时在此追加即可（跨年查不到就按普通工作日算，
 // 只会把少数的放假工作日按峰价高估，不会少计；当年未收录时 lib/pricing.js 会记一次日志提示更新）。
-// 这是**内置兜底表**：判定实际走 lib/holidays.js（本表 ∪ 用户手动联网更新的覆盖层，见 K.cnHolidays），
+// 这是**内置兜底表**：判定实际走 lib/holidays.js（本表 ∪ 用户手动联网更新的覆盖层，落本地缓存 holidays.json），
 // 所以即便用户用设置页「更新节假日表」拿到了更全的年份，本表也保留不动（纯加法，不反向删）。
 // 表内日期的结构（格式 / 去重 / 真实存在 / 均判为谷价）由 test/pricing.test.mjs 的静态校验兜住。
 const CN_HOLIDAYS = new Set([
@@ -376,9 +382,7 @@ const K = {
   ledger: 'whale:ledger',   // dbStorage：本地账本
   win: 'whale:window',      // dbStorage：窗口锚点
   timer: 'whale:timer',     // dbStorage：计时状态（重建挂件后恢复）
-  // dbStorage：上一次「邮件发送失败」系统提示的时间戳（epoch ms）。只用于 24h 节流，
-  // 发送成功即删；纯运行时状态，不进备份
-  mailFailAt: 'whale:mailFailAt',
+  // 邮件失败节流标记已迁 disk-cache 'mail-fail'（纯运行时状态不进同步库）；旧键由 legacy-cache-purge 清理
   // dbStorage：待办清单 { items: [{ id, text, done, at, doneAt, est, rounds, tm, mins }], focusId }。
   // rounds（该任务的完成轮数）是会话明细的派生缓存，由 store.syncTodoRounds 用 focus.roundsByTodo 回填，不再自己累加
   // 与计时分开存：清单是长期数据（进备份），计时是易失的会话状态（只用于重建恢复）
@@ -405,9 +409,9 @@ const K = {
   dshDump: 'whale:dshDump',     // 已迁 disk-cache 'dsh-dump'：dsh 配置转储缓存（60s TTL）
   dshMarket: 'whale:dshMarket', // 已迁 disk-cache 'dsh-market'：插件市场目录的离线兜底副本
   taskbar: 'whale:taskbar',   // 已迁 disk-cache 'taskbar'：任务栏方向/厚度探测结果
-  // dbStorage：联网更新的节假日表覆盖层 { fetchedAt, dates:[YYYY-MM-DD], years:[...], sources:{年:源序号} }。
-  // 只存「放假日子」（holidays），不含调休补班；与内置 CN_HOLIDAYS 取并集参与峰谷判定
-  cnHolidays: 'whale:cnHolidays',
+  // ⚠️ v1.17.x 起已迁 disk-cache 'holidays'（已迁 disk-cache），保留键名只为启动时清理旧数据。
+  // 旧值结构：{ fetchedAt, dates:[YYYY-MM-DD], years:[...], sources:{年:源序号} }
+  cnHolidays: 'whale:cnHolidays', // 已迁 disk-cache 'holidays'：保留键名只为启动时清理旧数据
 }
 
 // ──────────────────────────────────────────────
@@ -584,7 +588,10 @@ module.exports = {
   FETCH_TIMEOUT_MS,
   USAGE_TIMEOUT_MS,
   UPDATE_FETCH_TIMEOUT_MS,
-  UPDATE_CHECK_URL,
+  UPDATE_CHECK_RAW,
+  UPDATE_CHECK_PROXY,
+  UPDATE_CHECK_URLS,
+  UPDATE_DIRECT_TIMEOUT_MS,
   PLUGIN_VERSION,
   UPDATE_TTL_MS,
   MIN_SCALE,

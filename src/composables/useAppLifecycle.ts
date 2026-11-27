@@ -40,6 +40,10 @@ export function useAppLifecycle(deps: {
   maybePlayBootIntro: () => void
   stopCodexTick: () => void
   finishBootIntro: () => void
+  // 宿主 API 缺失时的可见提示文案（空串 = 正常）。判据与文案在 utils/host-services.ts
+  hostMissingTip: string
+  // 提示写进「挂件窗口」卡的共用消息槽
+  widgetFlash: { msg: string; err: boolean }
 }) {
   // 宿主推送的配置变更订阅（挂件菜单改设置时，让本页开关同步）
   let unsubConfig: (() => void) | undefined
@@ -105,6 +109,10 @@ export function useAppLifecycle(deps: {
         deps.showGuide.value = true
       } else {
         deps.maybePlayBootIntro()
+      }
+      if (deps.hostMissingTip) {
+        deps.widgetFlash.err = true
+        deps.widgetFlash.msg = deps.hostMissingTip
       }
     })
   })

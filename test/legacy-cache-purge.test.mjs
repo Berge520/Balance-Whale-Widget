@@ -119,9 +119,9 @@ test('单键读写抛错不影响其它键（一次启动能清多少算多少�
 test('清单键名与 constants.K 的关系已在 K 里写明（防漂移）', () => {
   const mod = fresh()
   // constants.js 加载时不依赖 utools，可直接 require；只取 K 表核对键名。
-  // 事实（v1.17.0 核对）：K 里**仍保留** models/codex/dshUsage/dshDiagnose/dshDump/dshMarket/taskbar
-  // 这 7 个键名，只为让本模块「删旧数据」时有据可依；update / dshVersions / dshVersionsQueried /
-  // dshNotes 则已完全从 K 摘除、只在本模块写字面量。
+  // 事实（节假日缓存 v1.17.x 迁本地后更新）：K 里**仍保留** models/codex/dshUsage/dshDiagnose/
+  // dshDump/dshMarket/taskbar/cnHolidays 这 8 个键名，只为让本模块「删旧数据」时有据可依；
+  // update / dshVersions / dshVersionsQueried / dshNotes 则已完全从 K 摘除、只在本模块写字面量。
   // 故这里钉的是：本清单里的键**要么**在 K 里且旁边注明已迁出，**要么**根本不在 K 里 ——
   // 不允许出现「在 K 里、却没写已迁出」的键（那说明有人把它当成在用键又加回来了）。
   const { K } = loadLib('constants')

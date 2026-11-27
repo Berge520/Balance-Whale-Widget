@@ -234,6 +234,8 @@
     return api;
   }
 
+  // 当前倍率（不是档位）。默认 1.3 = 默认档位 6（与设置页 cfg.scale 默认一致）；宿主回推会覆盖。⚠️ 必须先于 scaleInput 初始化（下面 snapNum(curScale) 是顶层立即求值，放后面会读到 undefined）。
+  var curScale = 1.3;
   // 大小：菜单里只留滑块（原先滑块旁还挂一个 1–15 档位数字框，同一行两个控件冗余，
   // 精确输入去设置页「外观」）。滑块走整数档位 1–SCALE_STEPS，与设置页同一刻度；
   // 值经 numToScale 换算成倍率后推给宿主。
@@ -1347,6 +1349,18 @@
   }
   whaleApi.onDsh(function (s) { dshRender(s); });
 
+  // 共享角色图池（台词 v2 randimg 段取图）在 floating-shared-pool.js：清单登记 / 单张按需索取 / 12MB 预算淘汰 / 首帧后预取都在那个闭包里，与 customBubbles 分开。
+  // ⚠️ 必须先于下面 bubbleMods / renderer 创建（它们的 deps 直接取 randImgSrc；放后面 var 是 undefined，取值当场抛错、整页白屏）。
+  var sharedPoolMod = window.WhaleSharedPool.create({
+    deps: {
+      pickOne: pickOne,
+      toList: toList,
+      isLite: function () { return liteMode; },
+      canSend: function () { return !!whaleApi.requestRandimg; },
+      send: function (id) { try { whaleApi.requestRandimg(id); return true; } catch (err) { return false; } },
+    },
+  });
+
   // 按压气泡（bubble v3）的模块取值在 floating-bubble-mods.js：文本 / 取图 / 峰谷配色三组回调。
   // 页面只把实时数据源按名注入（全部是「取当前值」的回调，不传入快照），
   // 「上次抽中下标」那张 WeakMap 收在分片闭包里。
@@ -1466,9 +1480,7 @@
   var mainModelId = 'deepseek';
   // 币种前缀与宿主 constants.js 的 MODEL_MONEY_PREFIX 保持一致（浮动页没有 require，读不到宿主常量）
   var MODEL_MONEY_PREFIX = { CNY: '¥ ', USD: '$' };
-  // 当前倍率（不是档位）。默认 1.3 即默认档位 6（与设置页 cfg.scale 默认一致）；宿主回推会覆盖
-  var curScale = 1.3;
-  // 滑块初值所用的本地默认倍率即上方 curScale（见 scaleInput 初始化）。
+  // 滑块初值所用的本地默认倍率 curScale 已提前到 scaleInput 初始化之前声明（那里要按它算首帧档位）。
   var flipped = false;
   var animDelayTimer = null, drag = null, shown = null, animId = null;
   var flashTimer = null; // 余额变动动效定时器（1.3s 后移除 flash 类名）
@@ -1551,18 +1563,6 @@
   // 宿主推送的自定义气泡图片（whale:bubbles，base64 data URL 数组）。与形象不同，这里没有
   // 「当前用哪张」：抽到「动图组」时从里面随机取一张，空数组则回退内置 rua.webp
   var customBubbles = [];
-  // 共享角色图池（台词 v2 randimg 段的取图）在 floating-shared-pool.js：
-  // 清单登记 / 单张本体按需索取 / 12MB 字节预算淘汰 / 首帧后预取全部收在那个闭包里，
-  // 与 customBubbles（用户自定义气泡图）分开 —— 这里抽的是共享角色形象图。
-  var sharedPoolMod = window.WhaleSharedPool.create({
-    deps: {
-      pickOne: pickOne,
-      toList: toList,
-      isLite: function () { return liteMode; },
-      canSend: function () { return !!whaleApi.requestRandimg; },
-      send: function (id) { try { whaleApi.requestRandimg(id); return true; } catch (err) { return false; } },
-    },
-  });
   var skinId = DEFAULT_SKIN;   // 当前形象：BUILTIN_SKINS 的键，或 'custom'（用户导入）
   var themeId = 'default';     // 当前气泡配色：'default' | 'dark' | 'sakura' | 'fantasy'
   var opacityPct = 100;        // 窗口透明度 20–100
@@ -4533,7 +4533,7 @@
       peakMode = (cfg.peakMode === 'liangwen' || cfg.peakMode === 'qiangqiang') ? cfg.peakMode : 'default';
       peakSelect.value = peakMode;
     }
-    if (typeof cfg.lite === 'boolean') { liteMode = cfg.lite === true; menuBox.classList.toggle('dshwv-lite', liteMode); if (liteMode && (timerRunning || timerPaused || timerFinished)) resetTimer('off'); syncLiteTimers(); } // 立即停计时 + 停重定时器
+    if (typeof cfg.lite === 'boolean') { var wasLite = liteMode; liteMode = cfg.lite === true; menuBox.classList.toggle('dshwv-lite', liteMode); if (liteMode && (timerRunning || timerPaused || timerFinished)) resetTimer('off'); syncLiteTimers(); if (wasLite !== liteMode) { stopPolling(); if (!document.hidden) startPolling(); } } // 立即停计时 + 停重定时器 + 重建轮询间隔（定时器一旦建立不会自己改间隔）
     if (typeof cfg.bubbleOn === 'boolean') {
       bubbleOn = cfg.bubbleOn;
       bubbleToggle.checked = bubbleOn;
@@ -4975,7 +4975,7 @@
       // 菜单里的数字不该是几分钟前的。余额侧有 25s 缓存 + 请求去重（见 preload/lib/api.js），
       // 这个补充很便宜；走的是与轮询同一条路径，所以不会切到 loading 态
       refresh(false);
-      // 菜单里还有输入框（倒计时时长 / 定时刻），窗口默认 focusable:false 收不到键盘 → 借一次焦点
+      // 菜单输入框（倒计时 / 定时刻）在显示挂件模式借键盘焦点；设置页同时显示模式宿主会忽略（见 ipc.js 的 whale:input-focus）
       try { whaleApi.setInputFocus(true); } catch (err) {}
       // 打开菜单这一刻指针往往停在按钮上，而「穿透恢复」定时器（PASS_RELEASE_MS）可能在
       // 菜单展开后才开火，把整窗切成点击穿透 —— 菜单明明画着，点输入框却点到了下层应用。
@@ -5009,8 +5009,8 @@
     // 会让按钮停在打开菜单时的强显态，且窗口此刻仍可交互，没有 pointermove 就永不复位
     applyMenuBtnAtLast();
   }
-  // Esc 关菜单：挂件窗口默认 focusable=false，但菜单打开时会经 whale:input-focus 借到焦点，
-  // 所以菜单开着时 Esc 能收到；菜单没开时收不到也不影响原有的「点空白关闭」。
+  // Esc 关菜单：只有 focusable:true 建的窗口（显示挂件模式）收得到；设置页同时显示模式
+  // 宿主不借焦点（见 ipc.js 的 whale:input-focus），Esc 收不到，靠点空白 / 再点按钮关闭。
   // 组字期间按 Esc 是输入法的「取消组字」，不能抢着关菜单
   window.addEventListener('keydown', function (e) {
     if (menuOpen && (e.key === 'Escape' || e.key === 'Esc') && !e.isComposing && e.keyCode !== 229) { closeMenu(); return; }

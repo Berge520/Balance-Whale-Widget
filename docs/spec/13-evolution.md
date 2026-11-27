@@ -921,6 +921,18 @@
 - 四道闸门 + 仓库闸门全绿（lint / typecheck / test 1830 条 1827 pass / 3 skipped / 0 fail / build `✓ built` / `check-file-size` 306 文件 / 白名单 9 条 / `check-public-tracked` / `check-doc-refs` / `check-dead-settings` 136 键）。
 - **收尾判断**：`App.vue` 现在 1799 行，其中模板约 720 行、`useDsh` 与素材域两段大解构约 400 行、其余为常量与逐卡接线。**零风险小函数已搬完**；再往下必须动模板（注入上下文分片）或拆大解构，单批收益与风险都会明显上升，建议在此收束，后续另开专项。
 
+**preload 层第六刀（market-compat 的 pnpm 包装与 patch 清理）：`settings/market-pnpm.js` + `settings/market-patch.js`（第七十四批 P2，2026-11-21）**
+
+- [market-compat.js](file:///e:/Github/AI/Balance-Whale-Widget/public/preload/lib/settings/market-compat.js) **696 → 521 行**（低于 700 行默认上限；该文件不在白名单，拆完留出 179 行余量）。
+- 新增 [market-pnpm.js](file:///e:/Github/AI/Balance-Whale-Widget/public/preload/lib/settings/market-pnpm.js)（96 行）：`profileDirOf` / `hasPnpmWorkspace` / `storeContext` / `runPnpmWithCompat` / `compatText`。依赖 `../pnpm-compat` / `../pnpm-store` / `../log` 叶子，`dshBackup` 由装配层注入。
+- 新增 [market-patch.js](file:///e:/Github/AI/Balance-Whale-Widget/public/preload/lib/settings/market-patch.js)（113 行）：`shortName` / `patchRowsOf` / `cleanupPatchRows` / `realDepKey`。依赖 `../util` / `../log` 叶子，`dsh` / `dshMarket` / `dshPatchPath` / `parsePatch` / `removePatchItem` 由装配层注入。
+- **切分口径**：两片各自闭合，互不调用、也不被 market-compat 其余函数调用；`market-compat` 只在工厂开头各调一次子工厂，末尾用 `...pnpmOps` / `...patchOps` 原样展开，**导出的 28 个键名与拆分前逐一对应**（已用独立加载断言核对）。
+- **依赖方向**：两个子模块只 require lib 叶子，不反向 require `market-compat` / 装配层；`settings.js` 的 `market-write` 注入仍按名解构，零改动。
+- **测试**：新增 [settings-market-split.test.mjs](file:///e:/Github/AI/Balance-Whale-Widget/test/settings-market-split.test.mjs)（9 条）：pnpm 包装的「成功不重试 / 只重试白名单 / root-add 才补 -w / store 语境透传」与 patch 清理的「只清真存在的 id / 写完回读 / 依赖键反查」。
+- 对外可观察面：存储键无变化、IPC 通道无变化、用户可见交互无变化（纯搬移，函数体与注释逐字搬移）。
+- 四道闸门 + 仓库闸门全绿（lint / typecheck / test 1860 条 1857 pass / 3 skipped / 0 fail / build `✓ built` / `check-file-size` 310 文件 / 白名单 9 条 / `check-public-tracked` / `check-doc-refs` / `check-dead-settings` / `check-orphan-css` 0 条）。
+- **下一刀候选（已评估、未开工）**：`market-compat.js` 剩余 522 行，最大一块是「更新检测」（`marketCheckUpdates` / `blockedByPolicy` / `downgradedBy` / `mismatchResolved`，约 160 行）；其次「宿主兼容」`enforceHostCompat` 一族（约 120 行）。白名单存量（`floating-page.js` / `dsh.js` / `store.js`）属大件专项，不在这条线上顺手做。
+
 ### 13.6 P3 · 模块纪律与文档
 
 - 新增 `test/helpers/lib.mjs`：统一从 lib 取模块（按路径导出 + 可选桩），把「拆 lib 文件要改一百余处测试」压成改一处。**先从新增测试用起，存量测试按改动顺路迁**，不做一次性全量改写。

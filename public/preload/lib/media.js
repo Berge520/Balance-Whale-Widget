@@ -14,6 +14,8 @@ const { logErr } = require('./log')
 const { errMsg, writeFileAtomicSync } = require('./util')
 const { readConfig, patchConfig } = require('./store')
 const { dataDir } = require('./data-dir')
+// 一次性路径票：pick 登记、import 消费。页面只拿票号，拿不到也回传不了真实路径
+const ticket = require('./path-ticket')
 
 const MAX_ITEMS = 20
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024
@@ -154,8 +156,11 @@ function pick(kind) {
   if (!stat.isFile()) return { ok: false, error: '请选择一个文件' }
   const max = want === 'video' ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES
   if (stat.size > max) return { ok: false, error: `文件过大（限 ${max / 1024 / 1024}MB）` }
+  // 路径不出宿主：登记一张 media 用途的票，页面回传票号即可（见 path-ticket.js 文件头）
+  const tk = ticket.issue('media', file)
+  if (!tk) return { ok: false, error: '登记文件失败，请重新选择' }
   const result = {
-    ok: true, name: path.basename(file), ext: ext, type: want, size: stat.size, filePath: file,
+    ok: true, name: path.basename(file), ext: ext, type: want, size: stat.size, ticket: tk,
   }
   if (want === 'image') {
     const url = readFileUrl(file, MIME[ext] || 'image/png')
@@ -179,11 +184,12 @@ function writeThumb(id, dataUrl) {
   if (!w.ok) logErr('[whale][media] 写缩略图失败', w.error)
 }
 
-// 导入已选好的文件：校验 -> 复制 -> 写元信息。thumb 只有图片会带（设置页 canvas 生成）。
+// 导入已选好的文件：按票取回路径（页面拿不到真路径）-> 校验 -> 复制 -> 写元信息。
+// thumb 只有图片会带（设置页 canvas 生成）。票在 consume 时即作废，重放一律判「未选择文件」
 function importFile(opts) {
   const o = opts && typeof opts === 'object' ? opts : {}
-  const file = String(o.filePath || '')
-  if (!file) return { ok: false, error: '缺少文件路径' }
+  const file = ticket.consume('media', o.ticket)
+  if (!file) return { ok: false, error: '这次选择已失效，请重新选文件' }
   const ext = extOf(file)
   const type = typeOf(ext)
   if (!type) return { ok: false, error: '不支持的文件格式' }

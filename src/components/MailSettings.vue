@@ -71,7 +71,7 @@ function applyMailSecrets(m: WhaleMailSecrets | undefined) {
   // 不能写死 465 —— 未配过端口的 587 用户回填会被强行改成 465
   mail.mailPort = Number(m.mailPort) > 0 ? Number(m.mailPort) : (mail.mailSecure ? 465 : 587)
   mail.mailUser = String(m.mailUser || '')
-  mailPassSaved.value = !!m.mailPass
+  mailPassSaved.value = !!m.hasPass
   mail.mailPass = ''
 }
 // 读回凭据：读失败是预期分支（存储未就绪 / 老宿主无此 API），静默保持空表单，用户重填即可
@@ -155,6 +155,7 @@ defineExpose({ collapse, stop: mailFlashStop })
        **默认收起**（未配置时也只留一行「SMTP 配置（必填）」按钮），点开才铺开表格；
        配置齐全收起时显示一行「已配置」摘要 -->
   <div class="fold">
+    <p class="hint">邮件由本插件直接连你填的那台 SMTP 服务器发出（不经过任何中转服务器），只有提醒内容会发到收件人。</p>
     <p v-if="mailConfigured && !mailOpen" class="mail-summary">
       <span class="ok-tag">已配置</span>
       {{ mail.mailHost }}:{{ mail.mailPort }} → {{ cfg.mailTo || '（未填收件人）' }}

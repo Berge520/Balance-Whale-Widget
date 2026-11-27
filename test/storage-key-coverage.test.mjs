@@ -7,7 +7,7 @@
  * 本测试以 K 为基准逐键对账，要求每个键**明确归类**到下面某一张表里；
  * 新增键却没归类 → 测试直接失败，逼人当场决定「它属于哪一类、要不要清、要不要备份」。
  *
- * 归类口径（v1.17.0 现状核对）：
+ * 归类口径（节假日缓存 v1.17.x 迁本地磁盘后更新）：
  *   clearOnly      —— 只被 clearAllData 覆盖（用户数据 / 缓存），不进备份
  *   backup         —— 进备份，且被 clearAllData 覆盖
  *   clearNoBackup  —— 见 clearOnly 的说明：本清单即前一类，合并表述见下
@@ -26,7 +26,7 @@ const { K } = loadLib('constants')
 // ── 三类归类 ──
 // 用户数据：进备份，也由 clearAllData 清
 const BACKUP_AND_CLEAR = [
-  K.config, K.ledger, K.todo, K.focus, K.timer, K.cnHolidays,
+  K.config, K.ledger, K.todo, K.focus, K.timer,
 ]
 // 只在「清除数据」里出现，不进备份
 const CLEAR_ONLY = [
@@ -35,7 +35,6 @@ const CLEAR_ONLY = [
 // 既不进备份、也不由 clearAllData 直接删（要么运行时瞬态，要么按项另行处理，要么本身就是「清除」的对象）
 const NEITHER = [
   K.secrets,                // 加密凭据：clearAllData 的 secrets 项另走 dbCryptoStorage
-  K.mailFailAt,             // 纯运行时节流标记，禁进备份；clearAllData 不清（无意义，发送成功即删）
   K.dshAutoRefreshVersions, // 设置页侧偏好；clearAllData 的 window 项会单独删（settings.js）
   K.sounds,                 // clearAllData 的 sounds 项由 sounds.clearAll() 删；备份不带
   K.skins,                  // 同上（skins.clearAll()）
@@ -45,7 +44,7 @@ const NEITHER = [
 // 已废弃的派生缓存键（v1.17.0 迁到 disk-cache）：K 里只**留名不留用**，
 // 唯一用途是让 legacy-cache-purge.js 删旧数据；已由该模块在启动时清理，故不进备份、不走 clearAllData
 const LEGACY_DERIVED = [
-  K.models, K.codex, K.dshUsage, K.dshDiagnose, K.dshDump, K.dshMarket, K.taskbar,
+  K.models, K.codex, K.dshUsage, K.dshDiagnose, K.dshDump, K.dshMarket, K.taskbar, K.cnHolidays,
 ]
 
 test('K 表里每个键都被显式归类（新增键必须当场决定「清不清 / 备不备份」）', () => {
@@ -76,7 +75,6 @@ test('clearAllData 的源码里确实清掉了这些 K 键（直删或经对应 
     [K.secrets]: ['K.secrets'],
     [K.todo]: ['clearTodo()'],
     [K.focus]: ['clearFocus()'],
-    [K.cnHolidays]: ['holidays.clear()'],
     [K.sounds]: ['sounds.clearAll()'],
     [K.skins]: ['skins.clearAll()'],
     [K.bubbles]: ['bubbles.clearAll()'],
@@ -94,7 +92,7 @@ test('备份里带上了应进备份的用户数据（exportBackup 的 data 字�
   const body = src.slice(start, src.indexOf('\n// ── 选择备份文件', start) || src.length)
   for (const [field, hint] of [
     ['config', 'stripDshKeys(readConfig())'], ['ledger', 'readLedger()'], ['window', 'readAnchor()'],
-    ['timer', 'readTimer()'], ['holidays', 'holidays.snapshot()'], ['todo', 'readTodo()'], ['focus', 'readFocus()'],
+    ['timer', 'readTimer()'], ['todo', 'readTodo()'], ['focus', 'readFocus()'],
   ]) {
     assert.ok(body.includes(`${field}:`) && body.includes(hint), `exportBackup 的 data 缺少 ${field}（期望含 ${hint}）`)
   }

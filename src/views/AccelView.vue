@@ -195,6 +195,7 @@ const {
       <div v-if="ghAccelIntroFold" class="guide">
         <p class="hint">改写系统 <strong>hosts</strong>，让 GitHub 域名直连可用 IP，浏览器 / git / 下载全生效，不占常驻进程。写入需一次 <strong>UAC 确认</strong>，关闭即删块，不动原有内容。只写通过 HTTPS 探测与证书校验的 IP，同域名写多个备用。</p>
         <p class="hint">IP 失效时<strong>关一次开关再开</strong>即按新表重写。首次开启会把原 hosts 备份到<strong>插件数据目录 <code>whale-hosts-backup</code></strong>；卸载不会清理系统 hosts，请先关闭。</p>
+        <p class="hint">开启 / 刷新时会出网：拉取社区源表（<code>raw.hellogithub.com</code>、<code>hosts.gitcdn.top</code>）、向公共 DNS 查询（<code>223.5.5.5</code>、<code>1.1.1.1</code>、<code>dns.google</code>），并对 <code>github.com</code> 做连通性自检。请求只含要解析的域名，不含任何本机数据。</p>
       </div>
     </div>
     <label class="field row check">

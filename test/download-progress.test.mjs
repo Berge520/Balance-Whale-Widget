@@ -141,3 +141,62 @@ test('未 begin 就写：所有写操作静默无副作用（不抛错、不凭�
   dlp.end(true, 200)
   assert.equal(dlp.snapshot(), null)
 })
+
+// ── 取消 ────────────────────────────────────────────────────────────────
+// 取消是用户主动行为：终态必须记成 cancelled（灰色「已取消」），不能混进 failed 报红；
+// 同时 signal 要真的 abort，否则正在飞的请求会拖到单源超时才停。
+
+test('cancel：进行中可取消，signal 立即 abort，快照仍标 cancellable（下载函数还在收尾）', () => {
+  dlp.begin('skins', 1000)
+  assert.equal(dlp.snapshot().cancellable, true)
+  const sig = dlp.signal()
+  assert.ok(sig, 'begin 后应有中止信号')
+  const r = dlp.cancel()
+  assert.equal(r.ok, true)
+  assert.equal(dlp.isCancelled(), true)
+  assert.equal(sig.aborted, true)
+  assert.equal(dlp.snapshot().cancellable, true)
+})
+
+test('cancel：没有进行中的下载时返回 ok:false（设置页据此不显示按钮）', () => {
+  dlp.clear()
+  assert.equal(dlp.cancel().ok, false)
+})
+
+test('cancel：幂等，连点两次仍返回 ok:true', () => {
+  dlp.begin('skins', 1000)
+  assert.equal(dlp.cancel().ok, true)
+  assert.equal(dlp.cancel().ok, true)
+})
+
+test('end：取消后 ok=false 记成 cancelled（不是 failed），signal 清空', () => {
+  dlp.begin('skins', 1000)
+  dlp.cancel()
+  dlp.end(false, 0)
+  const s = dlp.snapshot()
+  assert.equal(s.phase, 'cancelled')
+  assert.equal(s.label, '已取消')
+  assert.equal(s.cancellable, false)
+  assert.equal(dlp.signal(), null)
+})
+
+test('cancel：终态后再取消返回 ok:false，不会把已完成改回已取消', () => {
+  dlp.begin('skins', 1000)
+  dlp.end(true, 1000)
+  assert.equal(dlp.cancel().ok, false)
+  assert.equal(dlp.snapshot().phase, 'done')
+  assert.equal(dlp.snapshot().cancellable, false)
+})
+
+test('begin：下一次下载重置取消标志与信号（上一轮取消不粘到下一轮）', () => {
+  dlp.begin('skins', 1000)
+  dlp.cancel()
+  dlp.end(false, 0)
+  assert.equal(dlp.isCancelled(), false)
+  dlp.begin('shared-skins', 500)
+  assert.equal(dlp.isCancelled(), false)
+  assert.equal(dlp.snapshot().phase, 'connect')
+  assert.equal(dlp.snapshot().cancellable, true)
+  assert.ok(dlp.signal())
+  assert.equal(dlp.signal().aborted, false)
+})

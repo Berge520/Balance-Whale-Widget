@@ -67,6 +67,11 @@ export function useSkinDownloads(opts: {
       const r = await opts.services().downloadSkinPacks?.(opts.cfg.skinPackSrc || '')
       opts.refreshSkin()
       refreshSkinPacks()
+      if (r && r.cancelled) {
+        skinPackFlash.msg = '已取消下载'
+        skinPackFlash.err = false
+        return
+      }
       if (!r || !r.ok) {
         skinPackFlash.msg = (r && r.error) || '下载失败，请稍后重试'
         skinPackFlash.err = true
@@ -94,6 +99,11 @@ export function useSkinDownloads(opts: {
       const r = await opts.services().downloadSkinPackItem?.(id, opts.cfg.skinPackSrc || '', thumb)
       opts.refreshSkin()
       refreshSkinPacks()
+      if (r && r.cancelled) {
+        skinPackFlash.msg = '已取消下载'
+        skinPackFlash.err = false
+        return
+      }
       if (!r || !r.ok) {
         skinPackFlash.msg = (r && r.error) || '下载失败，请稍后重试'
         skinPackFlash.err = true
@@ -130,9 +140,11 @@ export function useSkinDownloads(opts: {
     sharedSkinList.value = r && Array.isArray(r.items) ? r : null
   }
   // 36 张串行、单张失败不中断；调方（卡头「下载剩余」/ 点缩略图）只关心把请求发出去，
-  // 失败明细由 sharedSkinFlash 回显
-  async function doDownloadSharedSkins() {
-    if (sharedSkinBusy.value) { busyNote(sharedSkinFlash, skinPackFlash); return }
+  // 失败明细由 sharedSkinFlash 回显。
+  // 返回值 = 用户是否中途取消：「下载剩余 N 张」的编排据此停掉后面的整包下载，
+  // 否则取消完共享角色还会接着下随包内置那批，与「取消」的预期相反。
+  async function doDownloadSharedSkins(): Promise<boolean> {
+    if (sharedSkinBusy.value) { busyNote(sharedSkinFlash, skinPackFlash); return false }
     sharedSkinFlash.msg = ''
     sharedSkinFlash.err = false
     sharedSkinBusy.value = true
@@ -140,10 +152,18 @@ export function useSkinDownloads(opts: {
     try {
       const todo = sharedSkinItems.value.filter((it) => !it.installed)
       const failed: string[] = []
+      let done = 0
       for (const it of todo) {
         const r = await opts.services().downloadSharedSkin?.(it.id, opts.cfg.skinPackSrc || '',
           await opts.sharedSkinThumbDataUrl(it.id))
+        // 用户点了取消：立刻停掉整批（36 张串行时尤其重要），提示已下多少、不当失败报红
+        if (r && r.cancelled) {
+          sharedSkinFlash.msg = `已取消下载（本次已下载 ${done} 张）`
+          sharedSkinFlash.err = false
+          return true
+        }
         if (!r || !r.ok) failed.push(it.name + '：' + ((r && r.error) || '下载失败'))
+        else done++
         refreshSharedSkins()
         opts.refreshSkin()
       }
@@ -151,10 +171,11 @@ export function useSkinDownloads(opts: {
       if (failed.length) {
         sharedSkinFlash.msg = `已下载 ${okCount} 张，${failed.length} 张失败 —— ${failText(failed)}`
         sharedSkinFlash.err = true
-        return
+        return false
       }
       sharedSkinFlash.msg = todo.length ? `已下载 ${todo.length} 张共享角色` : '共享角色已是最新，无需重复下载'
       sharedSkinFlash.err = false
+      return false
     } finally {
       sharedSkinBusy.value = false
     }
@@ -175,6 +196,11 @@ export function useSkinDownloads(opts: {
     }).then((r) => {
       opts.refreshSkin()
       refreshSharedSkins()
+      if (r && r.cancelled) {
+        sharedSkinFlash.msg = '已取消下载'
+        sharedSkinFlash.err = false
+        return
+      }
       if (!r || !r.ok) {
         sharedSkinFlash.msg = (r && r.error) || '下载失败，请稍后重试'
         sharedSkinFlash.err = true
@@ -199,11 +225,15 @@ export function useSkinDownloads(opts: {
     + (sharedSkinItems.value.length - sharedSkinInstalledCount.value))
   const skinRemainBytes = computed(() => skinPackRemainBytes.value + sharedSkinRemainBytes.value)
   const skinAnyBusy = computed(() => skinPackBusy.value || sharedSkinBusy.value)
-  // 先补共享角色（36 张串行、每张独立失败反馈，是大头），再补随包内置（整包 Release）
+  // 先补共享角色（36 张串行、每张独立失败反馈，是大头），再补随包内置（整包 Release）。
+  // 共享角色被用户取消时不再接着下随包内置 —— 否则「取消」只停了一半
   async function doDownloadAllSkins() {
     if (skinAnyBusy.value) return
     opts.openDl('skins') // 进度条与 flash 都在「可下载形象」段内，收起时用户看不到下载反馈
-    if (sharedSkinItems.value.some((it) => !it.installed)) await doDownloadSharedSkins()
+    if (sharedSkinItems.value.some((it) => !it.installed)) {
+      const cancelled = await doDownloadSharedSkins()
+      if (cancelled) return
+    }
     if (skinPackItems.value.some((it) => !it.installed)) await doDownloadSkinPacks()
   }
 

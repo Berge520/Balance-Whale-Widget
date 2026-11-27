@@ -6,7 +6,7 @@
 //
 // ⚠️ 不会成环：本模块只依赖 useDshMarket 注入进来的读值函数（当前页列表 / 实装版本 / 消息槽 /
 //    services），不反向 require 市场域；市场域在装配时调用本 hook，并把它导出的名字并进返回对象。
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import type {
   DshMarketPlugin,
   DshMarketRegistryLatestEntry,
@@ -154,16 +154,19 @@ export function useDshMarketLatest(opts: {
 
   // 翻页 / 换筛选会换掉整批条目，「官方最新版」那批结论就过期了（结论是按 spec 存的，
   // 与新条目对不上）。不清的话顶部汇总会把「上一页的滞后结论」当成本页的结论显示出来。
-  // 注：pageList 是读值函数而不是 computed 本身，故这里包一层 computed 再 watch —— getter
-  // 每次返回新数组，直接 watch 函数会把每次求值都当成变化
-  const watched = computed(() => pageList())
-  watch(watched, () => {
+  //
+  // ⚠️ 这里**只返回清理函数，不自己 watch**：pageList 背后的分页 computed 由市场域的列表子域持有，
+  //    而本 hook 先于列表子域构造（市场域第 149 行 vs 第 273 行）。watch 在构造期就会求值一次 source，
+  //    在此处注册等于提前读列表子域里还没初始化的绑定 —— 实测抛
+  //    `ReferenceError: Cannot access 'pe' before initialization`，整个设置页 setup 挂掉 = 白屏。
+  //    故由市场域在列表子域构造完之后再调 watch，见 useDshMarket 里的 resetLatestIfQueried。
+  function resetIfQueried() {
     if (at.value) {
       latest.value = new Map()
       at.value = 0
       fail.value = 0
     }
-  })
+  }
 
   // 键名与市场域其余键同构（dshMarket* 前缀），调用方在 useDshMarket 的返回对象里直接平铺
   return {
@@ -177,5 +180,7 @@ export function useDshMarketLatest(opts: {
     dshMarketLatestTargets: targets,
     dshMarketCheckLatestPage: checkPage,
     dshMarketLatestSummary: summary,
+    // 翻页 / 换筛选后清掉过期结论；由市场域在列表子域构造完后 watch 调用（本 hook 不自己 watch，理由见上）
+    dshMarketLatestResetIfQueried: resetIfQueried,
   }
 }

@@ -16,6 +16,8 @@ const tls = require('tls')
 const { logErr } = require('./log')
 const { errMsg } = require('./util')
 const { K } = require('./constants')
+// 邮件失败节流标记是纯运行时状态（发送成功即删），按审核口径不进同步库，落本地磁盘缓存
+const diskCache = require('./disk-cache')
 
 // 单测注入点：SmtpClient 正常只碰 net/tls，但 feed() 这类「纯解析」逻辑不该为了可测
 // 就去起真连接。测试用 _setNetForTest() 换成假 socket，跑完传 null 还原。
@@ -344,6 +346,8 @@ function mailConfig() {
 // 刻意不看 notifySystemOn：总开关关的是「自动提醒弹窗」，而这是一条故障告知；
 // 用户把邮件关掉后根本走不到这里，不存在「关了还弹」的骚扰。
 const MAIL_FAIL_NOTICE_MS = 24 * 60 * 60 * 1000
+// 节流标记的磁盘缓存名（<userData>/cache/mail-fail.json）。纯运行时状态，不进同步库
+const MAIL_FAIL_CACHE = 'mail-fail'
 
 // 纯函数：距上次提示是否已过 24h。last 非正数（从没提示过 / 存储坏了）视为该提示；
 // 时钟回拨（last 在未来）也放行 —— 不然一次系统时间错乱就把提示永久钉死。
@@ -356,10 +360,10 @@ function shouldNoticeMailFail(now, last) {
 
 function noticeMailFail(err) {
   let last = 0
-  try { last = Number(utools.dbStorage.getItem(K.mailFailAt)) || 0 } catch (e) {}
+  try { const v = diskCache.readCache(MAIL_FAIL_CACHE); last = Number(v && v.at) || 0 } catch (e) {}
   if (!shouldNoticeMailFail(Date.now(), last)) return false
   // 先落标记再弹窗：弹窗本身失败也不该让它退化成「每封都提示」
-  try { utools.dbStorage.setItem(K.mailFailAt, Date.now()) } catch (e) {}
+  try { diskCache.writeCache(MAIL_FAIL_CACHE, { at: Date.now() }) } catch (e) {}
   const reason = errMsg(err).trim().slice(0, 120)
   notifySystem('小鲸鱼提醒：邮件通知没发出去' + (reason ? '（' + reason + '）' : '') +
     '。连续失败时 24 小时内只提示这一次（邮件恢复后重新计时），可在设置页「通知与提醒」检查邮箱配置')
@@ -384,7 +388,7 @@ function sendMailAsync(cfg, text, opts) {
   return sendMail(mail, mailSubject(title ? title + ' ' + text : text), text).then((r) => {
     if (r.ok) {
       // 发成功就解除节流：修好之后再次坏掉，要能第一时间再提示一次
-      try { utools.dbStorage.removeItem(K.mailFailAt) } catch (err) {}
+      try { diskCache.removeCache(MAIL_FAIL_CACHE) } catch (err) {}
       return r
     }
     logErr('[whale][notify] 邮件通知失败', r.error)
