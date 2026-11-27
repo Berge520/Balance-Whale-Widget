@@ -38,7 +38,8 @@ jobs:
       - name: 单元测试
         run: npm test
 
-      # prebuild 钩子会先跑 sync-version / check-shared，
-      # 因此这一步同时校验了「版本号单一来源」与「跨文件副本一致」
+      # prebuild 钩子会先跑 package.json 里登记的全部构建闸门（版本号同步、跨文件副本一致、
+      # 文档引用 / z-index / 孤儿 CSS / 野文件 / 文件体积 / AI 规则副本等），
+      # 因此这一步不只是编译，同时校验了这些构建期不变量；闸门清单以 package.json 的 prebuild 为准
       - name: 构建
         run: npm run build

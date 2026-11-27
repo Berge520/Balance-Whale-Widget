@@ -49,6 +49,11 @@ balance-whale-widget-*.zip
 *.whaleassets
 !public/whale-pack/*.whaleassets
 
+# 开发态由 scripts/dev.mjs 生成，供 public 插件根目录下的挂件页与设置页直接加载
+public/bubble-render.js
+public/offwork-core.js
+public/resources/
+
 # ── 素材源（不进仓库）──
 # 上游 QQ 群分享的原始素材（角色图 / 音频），文件名是中文原名。它是
 # scripts/export-shared-assets.mjs 的输入、不是分发产物：入库会同时撑爆仓库
@@ -93,11 +98,23 @@ resources/manifest.json
 *.sw?
 *.code-workspace
 
-# ── AI 助手工作区配置（项目规则 / 技能），不进仓库 ──
-# 注意：换机器时这份要单独拷过去（内部含 utools-api 技能与项目规则）
+# ── AI 助手工作区配置（项目规则 / 技能）──
+# 真源**入库**，其余工具入口由脚本生成：
+#   真源：AGENTS.md（项目规则）、.agents/skills/**（技能）
+#   副本：scripts/sync-agent-docs.mjs 生成，prebuild 用 --check 校验，不一致直接构建失败
+# 换机器时只需拉仓库 + 跑 `npm run agent-docs`，不再靠手工拷贝 .trae/。
 .trae/
-.cursor/
-.claude/
+# .trae/ 是 Trae 的本地工作区（含市场文案 .trae/market/），整体不入库；
+# 其中的规则 / 技能副本由脚本按需生成，缺了不影响构建。
+# .cursor/ 与 .claude/ 同理：只放行规则 / 技能这两个生成副本，其余本地配置仍不入库。
+.cursor/*
+!.cursor/rules/
+.cursor/rules/*
+!.cursor/rules/project.mdc
+.claude/*
+!.claude/skills/
+.claude/skills/*
+!.claude/skills/utools-api/
 # .bak-strip/ 是市场文案（.trae/market/）的带版本备份：.trae/ 整体不入库，
 # 这里再放一份防换机器丢失，同样不进仓库
 .bak-strip/

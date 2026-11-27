@@ -34,6 +34,12 @@ log('[whale][floating] preload 已加载', {
   logFile: LOG_FILE || '(仅控制台)',
 })
 
+try {
+  if (typeof utools !== 'undefined' && typeof utools.isDev === 'function' && utools.isDev()) {
+    require('./dev-reload').startDevReload({ scope: 'widget', log, logErr })
+  }
+} catch (err) { logErr('[whale][dev-reload] 启动失败', err && err.message) }
+
 // 关掉 Chromium 自带的缩放通道：挂件尺寸只由宿主 setBounds（scale）控制，
 // 整页视觉缩放会让窗口尺寸与 scale 读数都不变、画面却变大（触控板捏合后还会一直保持），
 // 用户观感就是「拖动之后变大了」。业务滚轮缩放在 floating-page.js 里接管，
@@ -285,7 +291,8 @@ const api = {
   // id/ext/size，图片是抽到才来要的 —— 一次一张，避免整池搬进挂件
   requestRandimg(id) { send('whale:randimg', { id: String(id || '') }) },
   // 菜单里的输入框要打字：窗口是 focusable:false 建的，键盘事件进不到页面，
-  // 打开菜单时让宿主把焦点给挂件，关闭时交还（详见 preload/lib/ipc.js 的 whale:input-focus）
+  // 打开菜单时让宿主把焦点给挂件，关闭时交还（设置页同时显示模式下宿主整条忽略，
+  // 详见 preload/lib/ipc.js 的 whale:input-focus）
   setInputFocus(focus) { send('whale:input-focus', { focus: !!focus }) },
   // 多厂商模型：ids 省略 = 全部；force=false 时宿主按 5 分钟节流跳过（菜单打开时懒加载用）
   refreshModels(ids, force) {

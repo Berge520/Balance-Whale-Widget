@@ -1,0 +1,21 @@
+{
+  // preload 侧只有 JS，用 jsconfig 单独提供 utools API 类型提示与检查，
+  // 不改动 tsconfig.json，避免 src/ 的严格检查被放宽。
+  // checkJs 关闭：preload 大量使用 Proxy 惰性代理（lazyRequire）与 JS 惯用写法，
+  // 开启后会在 Proxy 返回 {} 的位置产生上百条无法通过改类型消除的误报。
+  "compilerOptions": {
+    "target": "ESNext",
+    "module": "CommonJS",
+    "allowJs": true,
+    "checkJs": false,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "types": [
+      "node",
+      "utools-api-types"
+    ]
+  },
+  "include": [
+    "public/preload/**/*.js"
+  ]
+}

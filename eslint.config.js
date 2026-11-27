@@ -18,7 +18,13 @@ import globals from 'globals'
 import tseslint from 'typescript-eslint'
 
 export default defineConfig([
-  { ignores: ['dist/**', 'node_modules/**'] },
+  { ignores: [
+    'dist/**',
+    'node_modules/**',
+    'public/bubble-render.js',
+    'public/offwork-core.js',
+    'public/resources/**',
+  ] },
 
   // 所有文件的基础规则 + 本项目约定
   {
@@ -102,5 +108,13 @@ export default defineConfig([
   {
     files: ['scripts/**/*.mjs', 'test/**/*.mjs', 'vite.config.js'],
     languageOptions: { globals: { ...globals.node } },
+  },
+
+  {
+    files: ['scripts/**/*.cjs'],
+    languageOptions: {
+      sourceType: 'commonjs',
+      globals: { ...globals.node, utools: 'readonly', window: 'readonly' },
+    },
   },
 ])

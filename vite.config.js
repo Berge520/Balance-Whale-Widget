@@ -1,5 +1,10 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
+
+const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)))
 
 // 素材包目录（public/whale-pack/）里只有**大件**不该进插件包：
 //   - skins-pack.whaleassets 是发 Release 的远程附件本身（v1.8.0 起 1 张约 73KB），随包等于白减体积；
@@ -8,7 +13,13 @@ import vue from '@vitejs/plugin-vue'
 // './whale-pack/thumbs/<id>.webp' 显示缩略图，让用户下载前就能看见长什么样。
 // 下面四张清单同时被 scripts/check-public-tracked.mjs 复用（判断「哪些文件进不了 dist、不必入库」），
 // 所以导出 —— 单一来源，避免闸门里再抄一份而漂移。
-export const SKIP_PUBLIC_FILES = new Set(['whale-pack/skins-pack.whaleassets', 'whale-pack/manifest.json'])
+export const SKIP_PUBLIC_FILES = new Set([
+  'whale-pack/skins-pack.whaleassets',
+  'whale-pack/manifest.json',
+  'preload/dev-reload.js',
+  'bubble-render.js',
+  'offwork-core.js',
+])
 
 // public/shared/ 是「共享素材」的单张下载源（scripts/export-shared-assets.mjs 导出，
 // 角色 36 张约 40.6MB + 音效 45 段约 2.7MB），**整个目录都不进插件包**：
@@ -16,7 +27,8 @@ export const SKIP_PUBLIC_FILES = new Set(['whale-pack/skins-pack.whaleassets', '
 // 若随插件包分发，插件体积白涨 43MB，等于把「按需下载」这件事作废。
 // 目录项按**相对 public/ 的完整路径前缀**匹配（与 check-public-tracked.mjs 同构），
 // 加嵌套路径如 'whale-pack/shared' 时两边自动一致；别再写回「只看顶层名字」的特例。
-export const SKIP_PUBLIC_DIRS = new Set(['shared'])
+// public/resources/ 仅供开发态同步共享缩略图，生产包由仓库根 resources/ 单独生成。
+export const SKIP_PUBLIC_DIRS = new Set(['shared', 'resources'])
 
 // resources/ 是仓库里的素材源目录，**大部分不该进插件包**：
 //   - manifest.json 是打包核对用的中间产物；
@@ -28,33 +40,150 @@ export const SKIP_PUBLIC_DIRS = new Set(['shared'])
 export const SKIP_RESOURCES_FILES = new Set(['manifest.json'])
 export const SKIP_RESOURCES_DIRS = new Set(['skins-src'])
 
+export function copyFileIfChanged(from, to) {
+  fs.mkdirSync(path.dirname(to), { recursive: true })
+  const sourceStat = fs.statSync(from)
+  try {
+    const targetStat = fs.statSync(to)
+    if (targetStat.size === sourceStat.size && targetStat.mtimeMs >= sourceStat.mtimeMs) return false
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err
+  }
+  fs.copyFileSync(from, to)
+  return true
+}
+
+export function writeTextIfChanged(file, text) {
+  try {
+    if (fs.readFileSync(file, 'utf8') === text) return false
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err
+  }
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, text)
+  return true
+}
+
+function shouldSkip(relativePath, skipFiles, skipDirs) {
+  if (skipFiles.has(relativePath)) return true
+  for (const dir of skipDirs) {
+    if (relativePath === dir || relativePath.startsWith(dir + '/')) return true
+  }
+  return false
+}
+
+function syncTree(sourceRoot, outDir, destinationRoot, skipFiles, skipDirs) {
+  if (!fs.existsSync(sourceRoot)) return
+  const destinationBase = path.resolve(outDir, destinationRoot)
+  const walk = (dir, relativeDir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const relativePath = relativeDir ? relativeDir + '/' + entry.name : entry.name
+      if (shouldSkip(relativePath, skipFiles, skipDirs)) continue
+      const from = path.join(dir, entry.name)
+      const to = path.join(destinationBase, relativePath)
+      if (entry.isDirectory()) {
+        fs.mkdirSync(to, { recursive: true })
+        walk(from, relativePath)
+      } else {
+        copyFileIfChanged(from, to)
+      }
+    }
+  }
+  walk(sourceRoot, '')
+}
+
+// public/plugin.json 带官方开发期字段 development.main（指向 Vite，见 uTools「运行与调试」文档），
+// 但 syncTree 是整目录原样拷贝，发布包 dist/plugin.json 会原样带上 http://127.0.0.1:5173。
+// 官方 plugin.json 字段参考未收录 development，也没说明生产环境是否忽略它 —— 为免发布包残留
+// 开发地址，同步到 dist 时统一剥离；开发态仍读 public/plugin.json，不受影响。
+// 返回是否真的改写了文件（已无该字段时不落盘，避免无谓刷新 mtime）。
+export function stripDevManifest(outDir) {
+  const file = path.resolve(outDir, 'plugin.json')
+  let text
+  try {
+    text = fs.readFileSync(file, 'utf8')
+  } catch (err) {
+    if (err.code === 'ENOENT') return false
+    throw err
+  }
+  let manifest
+  try {
+    manifest = JSON.parse(text)
+  } catch (err) {
+    throw new Error(`plugin.json 不是合法 JSON：${file}`, { cause: err })
+  }
+  if (!Object.prototype.hasOwnProperty.call(manifest, 'development')) return false
+  delete manifest.development
+  return writeTextIfChanged(file, JSON.stringify(manifest, null, 2) + '\n')
+}
+
+export function syncPublicAssets(outDir, projectRoot = PROJECT_ROOT) {
+  syncTree(
+    path.resolve(projectRoot, 'public'),
+    outDir,
+    '',
+    SKIP_PUBLIC_FILES,
+    SKIP_PUBLIC_DIRS,
+  )
+  stripDevManifest(outDir)
+}
+
+export function syncResourceAssets(outDir, projectRoot = PROJECT_ROOT) {
+  syncTree(
+    path.resolve(projectRoot, 'resources'),
+    outDir,
+    'resources',
+    SKIP_RESOURCES_FILES,
+    SKIP_RESOURCES_DIRS,
+  )
+}
+
+export function syncResourceThumbs(outDir, projectRoot = PROJECT_ROOT) {
+  syncTree(
+    path.resolve(projectRoot, 'resources', 'thumbs'),
+    outDir,
+    'resources/thumbs',
+    SKIP_RESOURCES_FILES,
+    SKIP_RESOURCES_DIRS,
+  )
+}
+
+export async function buildSharedIifeFiles(outDir, projectRoot = PROJECT_ROOT) {
+  const esbuild = await import('esbuild')
+  const jobs = [
+    {
+      entry: path.resolve(projectRoot, 'src', 'bubble', 'bubble-render.js'),
+      outfile: path.resolve(projectRoot, outDir, 'bubble-render.js'),
+      globalName: 'BubbleRender',
+    },
+    {
+      entry: path.resolve(projectRoot, 'public', 'preload', 'lib', 'offwork.js'),
+      outfile: path.resolve(projectRoot, outDir, 'offwork-core.js'),
+      globalName: 'OffworkCore',
+    },
+  ]
+  await Promise.all(jobs.map(async (job) => {
+    const result = await esbuild.build({
+      entryPoints: [job.entry],
+      outfile: job.outfile,
+      bundle: true,
+      format: 'iife',
+      globalName: job.globalName,
+      minify: false,
+      write: false,
+      logLevel: 'silent',
+    })
+    writeTextIfChanged(job.outfile, result.outputFiles[0].text)
+  }))
+}
+
 // 把仓库根的 resources/ 拷进 dist/resources/，按上面清单排除大件
 function copyResourcesExceptSkip(outDir) {
   return {
     name: 'whale-copy-resources-except-pack',
     apply: 'build',
     async writeBundle() {
-      const fs = await import('node:fs')
-      const path = await import('node:path')
-      const src = path.resolve(process.cwd(), 'resources')
-      if (!fs.existsSync(src)) return
-      const walk = (dir, rel) => {
-        for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
-          const childRel = rel ? rel + '/' + ent.name : ent.name
-          if (SKIP_RESOURCES_FILES.has(childRel)) continue
-          if (SKIP_RESOURCES_DIRS.has(childRel)) continue
-          const from = path.join(dir, ent.name)
-          const to = path.join(outDir, 'resources', childRel)
-          if (ent.isDirectory()) {
-            fs.mkdirSync(to, { recursive: true })
-            walk(from, childRel)
-          } else {
-            fs.mkdirSync(path.dirname(to), { recursive: true })
-            fs.copyFileSync(from, to)
-          }
-        }
-      }
-      walk(src, '')
+      syncResourceAssets(outDir)
     },
   }
 }
@@ -65,26 +194,27 @@ function copyPublicExceptSkip(outDir) {
     name: 'whale-copy-public-except-pack',
     apply: 'build',
     async writeBundle() {
-      const fs = await import('node:fs')
-      const path = await import('node:path')
-      const src = path.resolve(process.cwd(), 'public')
-      const walk = (dir, rel) => {
-        for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
-          const childRel = rel ? rel + '/' + ent.name : ent.name
-          if (SKIP_PUBLIC_FILES.has(childRel)) continue
-          if (SKIP_PUBLIC_DIRS.has(childRel)) continue
-          const from = path.join(dir, ent.name)
-          const to = path.join(outDir, childRel)
-          if (ent.isDirectory()) {
-            fs.mkdirSync(to, { recursive: true })
-            walk(from, childRel)
-          } else {
-            fs.mkdirSync(path.dirname(to), { recursive: true })
-            fs.copyFileSync(from, to)
-          }
-        }
-      }
-      walk(src, '')
+      syncPublicAssets(outDir)
+    },
+  }
+}
+
+// 设置页要复用悬浮窗的气泡样式（public/floating-bubble.css，与悬浮窗同一份）。
+// 不能直接写进 index.html 的 <link>：publicDir 已关闭，Vite 构建期会尝试解析它并告警
+// 「./floating-bubble.css doesn't exist at build time…」。改成在 HTML 处理完之后注入 ——
+// 链接原样保留，构建后由 public/ 拷进 dist 根、开发态由 dev server 从 public 提供，运行期解析。
+function injectBubbleCss() {
+  return {
+    name: 'whale-inject-bubble-css',
+    transformIndexHtml: {
+      order: 'post',
+      handler: () => [
+        {
+          tag: 'link',
+          attrs: { rel: 'stylesheet', href: './floating-bubble.css' },
+          injectTo: 'head-prepend',
+        },
+      ],
     },
   }
 }
@@ -103,28 +233,7 @@ function buildSharedIife(outDir) {
     name: 'whale-build-shared-iife',
     apply: 'build',
     async closeBundle() {
-      const esbuild = await import('esbuild')
-      const path = await import('node:path')
-      await Promise.all([
-        esbuild.build({
-          entryPoints: [path.resolve(process.cwd(), 'src/bubble/bubble-render.js')],
-          outfile: path.resolve(process.cwd(), outDir, 'bubble-render.js'),
-          bundle: true,
-          format: 'iife',
-          globalName: 'BubbleRender',
-          minify: false,
-          logLevel: 'silent',
-        }),
-        esbuild.build({
-          entryPoints: [path.resolve(process.cwd(), 'public/preload/lib/offwork.js')],
-          outfile: path.resolve(process.cwd(), outDir, 'offwork-core.js'),
-          bundle: true,
-          format: 'iife',
-          globalName: 'OffworkCore',
-          minify: false,
-          logLevel: 'silent',
-        }),
-      ])
+      await buildSharedIifeFiles(outDir)
     },
   }
 }
@@ -136,6 +245,7 @@ export default defineConfig({
   publicDir: false,
   plugins: [
     vue(),
+    injectBubbleCss(),
     copyPublicExceptSkip('dist'),
     copyResourcesExceptSkip('dist'),
     buildSharedIife('dist'),

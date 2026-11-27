@@ -13,6 +13,7 @@
  */
 const { log, logErr, LOG_FILE } = require('./lib/log')
 const { readConfig, patchConfig, alertFor, alertOneLine, readTimer, writeTimer } = require('./lib/store')
+const { purgeLegacyCaches } = require('./lib/legacy-cache-purge')
 const { notify, notifyTimer } = require('./lib/notify')
 const { checkUpdate } = require('./lib/api')
 const { ensureWidget, toggleWidget, pushConfig, dispose: disposeWidget, winAlive } = require('./lib/widget')
@@ -90,6 +91,16 @@ function stopReminders() {
 
 // 启动横幅：dev 下写入 %TEMP%\whale-debug.log（进程被杀不丢，用于事后排查生命周期问题）
 log('[whale][boot] preload 已加载', { windowType: winType(), logFile: LOG_FILE || '(仅控制台)' })
+
+try {
+  if (typeof utools !== 'undefined' && typeof utools.isDev === 'function' && utools.isDev()) {
+    require('./dev-reload').startDevReload({ scope: 'settings', log, logErr })
+  }
+} catch (err) { logErr('[whale][dev-reload] 启动失败', err && err.message) }
+
+// 旧派生缓存键清理（v1.17.0 一次性）：缓存迁到本地磁盘后，同步库里的旧值成了僵尸数据。
+// 只删派生缓存键，用户数据一律不动；失败也只是留着下次再删，不影响启动
+try { purgeLegacyCaches() } catch (err) { logErr('[whale][boot] 清理旧缓存键失败', err && err.message) }
 
 // ──────────────────────────────────────────────
 // IPC 路由
