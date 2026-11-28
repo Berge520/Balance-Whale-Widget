@@ -12,6 +12,9 @@ const {
 const { appendSession, pruneFocus } = require('./focus')
 const { FOCUS_KEEP_DAYS, TODO_MAX, TODO_TEXT_MAX } = require('./constants')
 const { notifyTimer } = require('./notify')
+// 内置浏览器打开通用网址（whale:open-builtin）。纯叶子、零依赖（除 log），
+// 与 dsh-web.js 那套「取认证 Cookie + polyfill」无关，只做 goto+run+失败回落系统浏览器
+const { openUrlInBuiltin } = require('./open-web')
 // 到点扫描的共用装配（与 services.js 的主窗表共用同一个去抖实例）。
 // 本模块只被它引用，绝不反向 require ipc.js，无环。
 const { runRemindTick } = require('./remind-tick')
@@ -430,6 +433,14 @@ function registerIpc() {
     //    showMainWindow 唤不回主窗，必须 redirect 重新「进入插件」（'余额挂件' 是 whale 的指令别名），
     //    由 onPluginEnter 的 redirect 分支显式 showMainWindow（重定向已让插件重新激活）。
     try { utools.redirect('余额挂件', '') } catch (err) { logErr('[whale][ipc] 跳转设置功能失败', err && err.message) }
+  })
+
+  // 挂件菜单「打开 DeepSeek 对话页」：优先内置浏览器（uTools ubrowser），
+  // 不可用 / 打开失败时回落系统浏览器。只认 http(s) —— file:/javascript: 等一律拒掉
+  ipcRenderer.on('whale:open-builtin', (event, data) => {
+    const url = String(data && data.url || '').trim()
+    if (!/^https?:\/\//i.test(url)) { logErr('[whale][ipc] 拒绝打开非 http(s) 链接', url.slice(0, 80)); return }
+    openUrlInBuiltin(url)
   })
 
   // 台词链接段点击：只认 http(s) —— file:/javascript: 等一律拒掉（shellOpenExternal 可执行任意协议 URL）

@@ -45,8 +45,10 @@ export function useDisplayRules(opts: {
   }
 
   function tabLocked(tab: { key: string; devOnly?: boolean }): boolean {
-    if (tabHasCoreCard(tab.key)) return true
-    return !!tab.devOnly && !opts.getCfg().dshNodeDir
+    // 只锁「含核心卡片的 Tab」：核心卡不可隐藏（见 constants/display.ts 的 CORE_CARDS），
+    // 整个 Tab 连带不可藏。devOnly（开发者）不锁——未装 dsh 时开发者 Tab 恰恰没有可用内容，
+    // 用户应该能整组隐藏掉；dsh 组内八张卡没有任何一张是核心卡，卡级显隐已兜底。
+    return tabHasCoreCard(tab.key)
   }
 
   function getCardWarning(key: string): string {

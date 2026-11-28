@@ -412,7 +412,7 @@
     text-align: left; transition: background .15s ease, color .15s ease;
   }
   .dshwv-group-head:hover { background: rgba(47,87,214,.08); color: #1b2a5e; }
-  .dshwv-group-arrow { width: 11px; font-size: 9px; opacity: .6; }
+  .dshwv-group-arrow { width: 11px; font-size: 9px; font-weight: 400; opacity: .6; }
   /* 折叠态摘要：靠右、弱化、单行省略。面板 275px 基准，组名最长「外观与音效」，
      摘要上限 104px；必须 nowrap + ellipsis —— 换行会把组头撑成两行，七个组一屏就装不下了 */
   .dshwv-group-sum {

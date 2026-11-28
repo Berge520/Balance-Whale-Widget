@@ -65,9 +65,7 @@
                 />
                 <span class="tab-label">{{ tab.label }}</span>
               </label>
-              <span v-if="tabLocked(tab)" class="tab-hint">
-                {{ tabHasCoreCard(tab.key) ? '含核心卡片，不可隐藏' : '需先配置 dsh' }}
-              </span>
+              <span v-if="tabLocked(tab)" class="tab-hint">含核心卡片，不可隐藏</span>
               <span v-else-if="tabOff(tab.key)" class="tab-hint">整组已隐藏</span>
               <!-- 组内有卡被单独藏掉时报出来：不写的话，用户只看到顶部总数多了一张，
                    却不知道该在哪个组里找回来（卡片多、分组折叠感强，靠肉眼比对很难） -->
@@ -266,7 +264,7 @@ const emit = defineEmits<{
 // 整段已沉到 composables/useDisplayRules.ts（DisplayManager 有行数棘轮）；
 // 勾选动作只把动作上抛给父级，规则本身是纯读。
 const {
-  isCoreCard, cardHiddenBy, cardSelfHidden, tabOff, tabHasCoreCard, tabLocked, getCardWarning,
+  isCoreCard, cardHiddenBy, cardSelfHidden, tabOff, tabLocked, getCardWarning,
   sortPinnedFirst, isPinnedCard, pinRank, isPinnedRoot,
   totalCards, hiddenTabCount, hiddenCount, pinnedCount, pinnedHiddenCount,
   hiddenInTab, canShowAllInTab, showAllInTab, onTabToggle, onCardToggle,

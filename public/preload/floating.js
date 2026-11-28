@@ -15,7 +15,7 @@
  *              / whale:randimg（要共享角色池里某一张的本体，答复走 whale:randimg-data）
  *              / whale:open-settings（可带 { target } 直达某张设置卡，无载荷则只唤出主窗）
  *              / whale:models-refresh / whale:set-main-model / whale:hide-widget / whale:open-external
- *              / whale:widget-visibility（页面可见态上报，宿主据此跳过隐藏态的光标采样）
+ *              / whale:open-builtin（内置浏览器打开网址，宿主 openUrlInBuiltin）/ whale:widget-visibility（页面可见态上报，宿主据此跳过隐藏态的光标采样）
  *              / whale:remind-tick（可见时每 30s 向宿主补一拍到点扫描，兜住主窗被节流后的 60s）
  *              / whale:bubble-preview-reject（试播放不出时回原因，避免「已发送却没反应」）
  *
@@ -304,6 +304,8 @@ const api = {
   openSettings(target) { send('whale:open-settings', target ? { target: String(target) } : null) },
   // 台词链接段点击：宿主校验 http(s) 后交给系统浏览器开（utools.shellOpenExternal）
   openExternal(url) { send('whale:open-external', { url: String(url || '') }) },
+  // 用 uTools 内置浏览器打开网址（失败时宿主自动回落系统浏览器；只认 http(s)）
+  openBuiltin(url) { send('whale:open-builtin', { url: String(url || '') }) },
   // 请求宿主隐藏挂件（销毁悬浮窗；下次「显示挂件」重新创建，加载最新页面）
   hideWidget() { send('whale:hide-widget') },
   // 把页面错误转交宿主落盘：页面侧只能打 console，此处让它进 %TEMP%\whale-debug.log

@@ -82,6 +82,7 @@
     probeCursor: function () {}, requestRandimg: function () {},
     openSettings: function () {}, dsh: function () {}, onDsh: function () {},
     refreshModels: function () {}, setMainModel: function () {}, hideWidget: function () {},
+    openBuiltin: function () {},
     reportError: function () {},
   };
   // 是否有真实宿主桥接（没有时 dsh 等需要宿主的操作要给提示，而不是一直转圈）
@@ -756,6 +757,9 @@
     openSettings();
   });
   row9.appendChild(settingsBtn);
+  // 「对话页」：与「打开设置 / 隐藏挂件」同排，放菜单底部。
+  // 建窗细节沉到 floating-ds-menu.js（window.WhaleDsMenu），页面只提供按钮容器与关菜单回调
+  if (window.WhaleDsMenu) { try { window.WhaleDsMenu.create({ host: row9, close: closeMenu, open: function (u) { try { whaleApi.openBuiltin(u); } catch (err) {} } }); } catch (err) {} }
   // 隐藏挂件：与设置页的「隐藏挂件」同一路径（宿主销毁悬浮窗），
   // 之后可用「显示挂件」设置按钮或切换挂件快捷键再次唤出
   var hideBtn = document.createElement('button');
@@ -1157,8 +1161,11 @@
   // models 随后：它是余额类操作，且只在多模型时显示（见下面的 display 切换）
   menuBox.appendChild(groupFocus.el);
   menuBox.appendChild(groupModels.el);
-  menuBox.appendChild(groupLook.el);
+  // usage 排在 look 之前：刷新余额 / 复制 / 改口径 / 峰谷提醒是日常操作，
+  // 外观（大小 / 音效 / 音量 / 透明度…）配一次就不动 —— 与设置页「用量」在「资源」前同一逻辑。
+  // 下方 831 行的建组顺序是另一回事（声明序），实际排列以这里的 appendChild 为准。
   menuBox.appendChild(groupUsage.el);
+  menuBox.appendChild(groupLook.el);
   menuBox.appendChild(groupDsh.el);
   menuBox.appendChild(row9);
 
@@ -1641,16 +1648,12 @@
   }
   // ============ 菜单按钮显隐 ============
   // 规则（唯一判据）：**指针在鲸鱼轮廓内（或按钮本身上）→ 显示；否则隐藏**。
-  //
-  // 设计要点（照搬成熟参考项目的范式，也是本项目此前反复出错的教训）：1) **单一入口 + 声明式**：只由 applyMenuBtn(e) 一个函数决定显隐，内部用
-  //    classList.toggle(cls, want) 一次性把 class 设成「此刻应有」的样子。命令式的
-  //    add/remove 分散在多处时，任何两条路径的结论不一致就会互相翻盘。
-  // 2) **单一坐标源**：判定只读调用方手上的那个事件对象（或显式传入的点），不维护
-  //    lastHoverPt 之类的快照 —— 双坐标源正是历史上「轮廓边界上两条路径给出相反结论」的根源。
-  // 3) **无定时器、无迟滞、无豁免轮次**：这些状态越多，边界上越容易互相抵消。参考项目
-  //    的做法（每次 pointermove 同步 toggle）证明了根本不需要它们。
-  // 4) 隐藏态由 CSS 的 visibility:hidden + pointer-events:none 保证「看不见＝点不到」，
-  //    因此本函数**只**负责按位置决定显隐，不必再为命中测试做任何补偿。
+  // 1) 单一入口 + 声明式：只由 applyMenuBtn(e) 一个函数决定显隐，内部用
+  //    classList.toggle(cls, want) 一次性设成「此刻应有」的样子；2) 单一坐标源：
+  //    判定只读调用方手上的事件对象，不维护 lastHoverPt 之类的快照（双坐标源正是
+  //    历史上「轮廓边界上两条路径给出相反结论」的根源）；3) 无定时器 / 迟滞 / 豁免轮次；
+  // 4) 隐藏态由 CSS visibility:hidden + pointer-events:none 保证「看不见＝点不到」，
+  //    因此本函数只负责按位置决定显隐，不必为命中测试做任何补偿。
   function applyMenuBtn(e) {
     var want;
     if (!menuBtnEnabled) want = false;
@@ -4981,7 +4984,7 @@
       // 菜单展开后才开火，把整窗切成点击穿透 —— 菜单明明画着，点输入框却点到了下层应用。
       // 这里立即取消待恢复的穿透并强制可交互，不等下一次 pointermove 兜底
       passReleaseCancel();
-      sendIgnoreMouse(false);
+      passHoverActive = true; passApplyIndicator(); sendIgnoreMouse(false); // 开菜单即接管穿透：否则穿透分支会把菜单瞬杀（关后打不开）
     }
     menuBox.classList.toggle('dshwv-menu-open', menuOpen);
     // 滚动边影的初值：必须等面板真正可见后再量。关闭态 scrollTop 恒为 0 且 scrollHeight/clientHeight
@@ -5181,11 +5184,8 @@
   }
   // —— 点击穿透 / 光标 ——
   var widgetCursor = '';
-  // 光标走**类切换**而不是每次写 document.body.style.cursor：
-  // cursor 是可继承属性，改它会让渲染引擎失效本窗口文档树的样式；本函数在按下/抬手
-  // 各被调一次，正好压在点击链路上。切 class 只在值变化时动一次 DOM，且让 CSS 持有具体
-  // 光标值（切 grab/grabbing 只需换一个类名）。注意作用域是本悬浮窗自己的文档，
-  // 与宿主页面无关，失效范围有限。
+  // 光标走**类切换**而不写 document.body.style.cursor：cursor 可继承、写它会让渲染
+  // 失效本窗文档树样式；切类只在值变化时动一次 DOM，且让 CSS 持有具体光标值
   function setWidgetCursor(v) {
     if (v === widgetCursor) return;
     widgetCursor = v;
