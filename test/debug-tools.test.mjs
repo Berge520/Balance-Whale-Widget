@@ -6,13 +6,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { hostIpcSource } from './helpers/host-ipc.mjs'
 
 const read = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
 const store = read('public/preload/lib/store.js')
 const settings = read('public/preload/lib/settings.js')
 const windowDomain = read('public/preload/lib/settings/window.js')
 const debug = read('public/preload/lib/debug-tools.js')
-const ipc = read('public/preload/lib/ipc.js')
+const ipc = hostIpcSource() // whale:todo-due-ack 已拆到 ipc-todo
 const media = read('public/preload/lib/media.js')
 const app = read('src/App.vue')
 // P2 第三十四批：applyConfig 整段沉到 composables/useConfigApply.ts，回填断言改读该文件

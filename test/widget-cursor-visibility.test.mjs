@@ -22,6 +22,7 @@ import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
 import { loadLib } from './helpers/lib.mjs'
+import { hostIpcSource } from './helpers/host-ipc.mjs'
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-widget-cursor-vis-'))
 const db = new Map()
@@ -105,7 +106,7 @@ test('页面 preload：初始 + visibilitychange 都上报 document.hidden', () 
 })
 
 test('宿主 IPC：监听 whale:widget-visibility 并落到 setPageHidden', () => {
-  const src = readSrc('public/preload/lib/ipc.js')
+  const src = hostIpcSource() // whale:widget-visibility 已拆到 ipc-window
   assert.match(src, /setPageHidden[,}]/ /* 已从 widget 解构 */)
   assert.match(src, /ipcRenderer\.on\('whale:widget-visibility'/)
   assert.match(src, /setPageHidden\(!!\(data && data\.hidden\)\)/)

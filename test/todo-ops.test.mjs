@@ -13,10 +13,11 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { hostIpcSource } from './helpers/host-ipc.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const read = (rel) => fs.readFileSync(path.join(here, '..', rel), 'utf8')
-const IPC = read('public/preload/lib/ipc.js')
+const IPC = hostIpcSource() // 拆分后通道散在 ipc / ipc-window / ipc-timer / ipc-todo
 
 const todoHandler = /ipcRenderer\.on\('whale:todo'[\s\S]*?\n {2}\}\)/.exec(IPC)
 

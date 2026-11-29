@@ -123,7 +123,15 @@ function floatingSendChannels() {
 }
 
 const SERVICES_SRC = read('src/App.vue')
-const HOST_IPC = read('public/preload/lib/ipc.js')
+// 宿主侧监听端：ipc.js 是装配层，三个域模块各自 register 自己的通道 —— 契约断言必须扫全部，
+// 只扫 ipc.js 会把「搬到域模块里的通道」误判成「宿主没监听」。
+const HOST_IPC_FILES = [
+  'public/preload/lib/ipc.js',
+  'public/preload/lib/ipc-window.js',
+  'public/preload/lib/ipc-timer.js',
+  'public/preload/lib/ipc-todo.js',
+]
+const HOST_IPC = HOST_IPC_FILES.map(read).join('\n')
 const SETTINGS_EXPORTS = settingsExports()
 const FLOAT_API = floatingApiMembers()
 
@@ -206,7 +214,7 @@ test('悬浮窗上报的每个 whale:<x> 通道，主窗 ipc.js 都要监听', (
 
 test('宿主推给悬浮窗的每个 whale:<x> 通道，floating.js 都要接收', () => {
   // 宿主侧推送散落多处（ipc.js / widget.js / settings.js），全部扫一遍
-  const hosts = ['public/preload/lib/ipc.js', 'public/preload/lib/widget.js', 'public/preload/lib/settings.js']
+  const hosts = [...HOST_IPC_FILES, 'public/preload/lib/widget.js', 'public/preload/lib/settings.js']
   const pushed = new Set(hosts.flatMap((f) => [...sentToWidgetChannels(read(f))]))
   const received = channelsOf(read('public/preload/floating.js'), 'on')
   const missing = [...pushed].filter((c) => !received.has(c))

@@ -7,10 +7,11 @@
  * P1 把它们收进会话模型，这里钉住「不许再长回三本账」。
  */
 import { readFileSync } from 'node:fs'
+import { hostIpcSource } from './helpers/host-ipc.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-const IPC = readFileSync(new URL('../public/preload/lib/ipc.js', import.meta.url), 'utf8')
+const IPC = hostIpcSource() // 拆分后 whale:focus / whale:ready 分居 ipc-todo 与 ipc
 const FLOATING = readFileSync(new URL('../public/preload/floating.js', import.meta.url), 'utf8')
 const PAGE = readFileSync(new URL('../public/floating-page.js', import.meta.url), 'utf8')
 

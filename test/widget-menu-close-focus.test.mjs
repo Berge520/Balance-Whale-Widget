@@ -17,11 +17,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { hostIpcSource } from './helpers/host-ipc.mjs'
 
 const read = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
 
 const page = read('public/floating-page.js')
-const ipc = read('public/preload/lib/ipc.js')
+const ipc = hostIpcSource() // whale:input-focus 已拆到 ipc-window
 const widget = read('public/preload/lib/widget.js')
 
 function toggleMenuSource() {

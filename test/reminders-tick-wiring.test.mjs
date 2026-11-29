@@ -2,10 +2,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { hostIpcSource } from './helpers/host-ipc.mjs'
 
 const read = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
 const services = read('public/preload/services.js')
-const ipc = read('public/preload/lib/ipc.js')
+const ipc = hostIpcSource() // whale:remind-tick 已拆到 ipc-window
 const api = read('public/preload/lib/api.js')
 const remindTick = read('public/preload/lib/remind-tick.js')
 const floating = read('public/preload/floating.js')
