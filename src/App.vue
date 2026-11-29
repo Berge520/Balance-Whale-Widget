@@ -46,14 +46,13 @@ import { assetSize, codexDayLabel, fetchAsDataUrl, fmtTokens, sharedSkinThumb } 
 // CORE_TABS / CORE_CARDS / CARD_FOLDS 已随配置回填域搬进 composables/useConfigApply.ts
 import { TABS, SEARCH_INDEX } from './constants/display'
 import { createDefaultConfig } from './constants/config-defaults'
-// uTools 功能指令名的唯一副本（构建期与 plugin.json 的 cmds 交叉校验）
-// CMD_TOGGLE 已随帮助类动作域搬进 composables/useHelpActions.ts，本文件不再引用
-// 卡片「全文」索引：scripts/gen-search-index.mjs 在构建期从模板提取每张卡的可见文本
-// （h2 卡头 + label 字段名），搜索第三档兜底用。模板改了没重新生成会被 prebuild 拦下。
-// P2 第十九批起由 composables/useCardSearch.ts 消费；本文件只在 prebuild 生成期被读，故不再 import
-// GitHub 加速卡（含 hosts 探测 / 源表 / IP 表编辑，逻辑量在本页里数一数二）改按需异步加载：
-// 它只在「帮助」Tab 才渲染，抽成独立 chunk 后 App.vue 首屏包明显变小，其余 Tab 的打开更快。
-// 渲染时机不变（下面模板仍是 v-if="activeTab === 'help'"），首次切到帮助时才去取这段 JS
+// uTools 功能指令名的唯一副本（构建期与 plugin.json 的 cmds 交叉校验）；CMD_TOGGLE 已随帮助类动作域
+// 搬进 composables/useHelpActions.ts，本文件不再引用。
+// 卡片「全文」索引：scripts/gen-search-index.mjs 在构建期从模板提取每张卡的可见文本（h2 卡头 + label
+// 字段名），搜索第三档兜底用；模板改了没重新生成会被 prebuild 拦下。P2 第十九批起由
+// composables/useCardSearch.ts 消费，本文件只在 prebuild 生成期被读，故不再 import。
+// GitHub 加速卡（含 hosts 探测 / 源表 / IP 表编辑，逻辑量在本页里数一数二）改按需异步加载：它只在
+// 「帮助」Tab 才渲染，抽成独立 chunk 后首屏包明显变小；渲染时机不变，首次切到帮助时才去取这段 JS。
 const AccelView = defineAsyncComponent(() => import('./views/AccelView.vue'))
 // 「资源」Tab 整组（4 张卡）。含 4 张可独立命中的卡，故把 cardOn 作为 prop 传入、
 // 由组件内各 section 自行判定显隐，不能在本层包一层 v-if（那样搜索态只能整组显隐）。
@@ -63,6 +62,7 @@ const AssetsView = defineAsyncComponent(() => import('./views/AssetsView.vue'))
 // 「挂件窗口」整卡。widgetFlash / 显隐 / 复位 / 复制指令 / 新增快捷键都会写与「使用帮助」
 // 卡共用的消息槽，故这些函数与状态留在父级，本组件用 emit 触发。
 import WindowView from './views/WindowView.vue'
+import MenuView from './views/MenuView.vue'
 // 「关于与更新」整卡。更新检查状态与 doCheckUpdate 留在父级——onMounted 里有
 // 「开关开启则启动时自动检查一次」，不随卡片是否可见而跑（卡片是 v-if），故这里用 emit 触发。
 import AboutView from './views/AboutView.vue'
@@ -84,19 +84,17 @@ import LookView from './views/LookView.vue'
 // 本卡只补编辑入口 —— 故不需要新 IPC 通道；队列只读概览 + 试播内聚在组件里，
 // 落盘统一 emit('patch', { bubble })；挂件菜单「气泡设置」的导航订阅留在父级
 // （与 onConfigChange 同处 onMounted），组件不重复管生命周期。
-// 按需异步加载：BubbleQueueEditor / BubbleModPanel / BubblePreview 与共享渲染器只被本卡引用，
-// 整族抽成独立 chunk 后首屏包明显变小（本卡只在「外观」Tab 的泡泡卡展开时才渲染）。
+// 按需异步加载：BubbleQueueEditor / BubbleModPanel / BubblePreview 与共享渲染器只被本卡引用，整族抽成独立 chunk 后首屏包明显变小（本卡只在「外观」Tab 的泡泡卡展开时才渲染）
 const BubbleView = defineAsyncComponent(() => import('./views/BubbleView.vue'))
 // 「用量与账本」整卡。账本快照与刷新入口（refreshHistory / refreshTodayModels）留在父级——
 // 窗口聚焦 / 挂载 / 恢复备份 / 清除数据后父级都要主动刷新，故这里用 props 收、emit 触发；
 // 卡片内需要父级同步结果的回填（账本截取所需数据）经 defineExpose 暴露方法，父级用模板 ref 调用。
 import UsageView from './views/UsageView.vue'
-// 「提醒与通知」整卡。提醒开关与阈值 / 通知渠道 / SMTP 配置 / 提醒音音量 / 提醒文案
-// 都内聚在组件内（计时配置已迁到 TimerView）；applyConfig 回填后要落「未保存」基线、备份恢复后
-// 要刷新展示，这两处父级驱动，故组件用 defineExpose 暴露 syncAlertsBaseline，父级用模板 ref 调用。
-// SMTP 凭据由 NotifyView 内的子块 components/MailSettings.vue 自己 onMounted 读回
-// （父级 onMounted 时它的 ref 还没建立，会空转），父级不再调。保存 / 恢复默认提醒文案需父级整份
-// applyConfig，故 emit('save-alerts')。
+// 「提醒与通知」整卡。提醒开关与阈值 / 通知渠道 / SMTP 配置 / 提醒音音量 / 提醒文案都内聚在组件内
+// （计时配置已迁到 TimerView）；applyConfig 回填后要落「未保存」基线、备份恢复后要刷新展示，这两处由
+// 父级驱动，故组件 defineExpose 暴露 syncAlertsBaseline、父级用模板 ref 调用。SMTP 凭据由组件内
+// components/MailSettings.vue 自己 onMounted 读回（父级 onMounted 时它的 ref 还没建立，会空转）；
+// 保存 / 恢复默认提醒文案需父级整份 applyConfig，故 emit('save-alerts')。
 import NotifyView from './views/NotifyView.vue'
 // 「计时」整卡：计时功能的全部配置（默认时长 / 快捷档位 / 到点提醒 / 休息与番茄 / 气泡与状态）。
 // 原先寄居在「提醒与通知」卡的折叠分区里，搜索到也不容易看见；拆成独立卡后挂件菜单的
@@ -124,9 +122,8 @@ import OffworkView from './views/OffworkView.vue'
 // 「复制指令名 / 新增快捷键」与窗口卡共用父级消息槽，「新手引导重开」的浮层在父级模板，故均 emit。
 import HelpView from './views/HelpView.vue'
 // 「Codex 会话统计」整卡：读 ~/.codex/sessions 的 rollout JSONL 做统计，纯本地不联网。
-// fmtTokens / codexWinText / codexDayLabel 与图表档位是跨卡共享的单一来源（模型列表行、
-// dsh 用量卡也在用），按 props 下传；本卡是否有窗口数据经 emit('windows') 上抛，并入父级的
-// 倒计时心跳 codexTickNeed。与其上 7 张 dsh 卡之间的 hr.group-sep 依赖 searchActive / activeTab，留父级。
+// fmtTokens / codexWinText / codexDayLabel 与图表档位是跨卡共享的单一来源（模型列表行、dsh 用量卡也在用），
+// 按 props 下传；本卡是否有窗口数据经 emit('windows') 上抛，并入父级的倒计时心跳 codexTickNeed。
 // 按需异步加载：只在「开发者」Tab 渲染，内含 UsageChart 图表组件，首次切到该 Tab 才取这段 JS。
 const CodexView = defineAsyncComponent(() => import('./views/CodexView.vue'))
 // 「dsh 环境诊断」单卡：P2 第二刀第一张，验证 dsh 卡按 views/ 既有模式下沉的路子。
@@ -1314,6 +1311,9 @@ useAppLifecycle({
       @copy-cmd="copyHotkeyCmd"
       @add-hotkey="addHotkey"
     />
+    <!-- [窗口] 挂件菜单（2026-11-29 从「挂件外观」卡拆出）：菜单按钮 + 「对话页」地址参数；穿透仍在窗口卡、快捷键仍在帮助卡 -->
+    <MenuView v-if="cardOn('window', 'menu')" :class="cardCls('menu')" :cfg="cfg" @patch="patchCfg" />
+
     <!-- [帮助] 使用帮助：使用说明 / 快捷键绑定 / 挂件故障排查 / 挂件创建错误详情。
          模板已迁至 HelpView.vue：卡片折叠态与诊断日志入口内聚在组件内；挂件错误状态与
          checkWidgetError 由父级 onMounted / showWidget 驱动，「复制指令名 / 新增快捷键」
