@@ -21,3 +21,6 @@ export const CMD_TIMER = '计时器'
 // 添加待办（whale-todo）：只绑快捷键 / 搜索点击 → 唤出挂件输入框；
 // 在 uTools 搜索框输入「待办 买牛奶」走同一 feature 的 regex 指令，直接记下不弹窗
 export const CMD_TODO = '添加待办'
+// 搜索选中文字（whale-search）：选中文字后从超级面板点「用 DeepSeek 搜索」，或在搜索框粘贴文本时
+// 从候选里点（同一 feature 的 over 匹配指令）；只绑快捷键的话必须先复制（uTools 不提供读选中文字）
+export const CMD_SEARCH = 'DeepSeek 搜索'

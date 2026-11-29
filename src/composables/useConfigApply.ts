@@ -271,6 +271,9 @@ export function useConfigApply(opts: {
     cfg.dshReinstall = c.dshReinstall === true
     cfg.dshNoOpen = c.dshNoOpen !== false
     cfg.dshOpenIn = c.dshOpenIn === 'builtin' ? 'builtin' : 'external'
+    // 挂件菜单「对话页」的地址与预设问题：缺回填会让设置页重开后输入框变空（用户以为没保存）
+    cfg.dsChatUrl = typeof c.dsChatUrl === 'string' ? c.dsChatUrl : ''
+    cfg.dsChatPrompt = typeof c.dsChatPrompt === 'string' ? c.dsChatPrompt : ''
     cfg.dshMarketUrl = typeof c.dshMarketUrl === 'string' ? c.dshMarketUrl : ''
     cfg.dshMarketMirror = c.dshMarketMirror !== false
     cfg.dshMarketRegistry = typeof c.dshMarketRegistry === 'string' ? c.dshMarketRegistry : ''

@@ -148,6 +148,9 @@ export function createDefaultConfig(c: {
     dshReinstall: false,
     dshNoOpen: true,
     dshOpenIn: 'builtin' as 'builtin' | 'external', // builtin = uTools 内置浏览器（默认）/ external = 系统默认浏览器
+    // DeepSeek 对话页（挂件菜单入口）：地址留空＝内置 chat.deepseek.com；可带参数（社区逆向，非官方）
+    dsChatUrl: '',
+    dsChatPrompt: '',
     // dsh 插件市场目录源（**并发竞速**，见 dsh-market.js 的 loadCatalog）：
     //   · url      —— 自定义目录 URL（自己搭的镜像），空则不加这条
     //   · mirror   —— 是否让镜像源参赛（默认开）

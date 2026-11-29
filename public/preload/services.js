@@ -190,6 +190,32 @@ try {
       sendWidgetCmd('todo-add-focus')
       return
     }
+    // 「搜索选中文字」（whale-search）：任意应用里选中文字 → 超级面板点「用 DeepSeek 搜索」
+    // （或在 uTools 搜索框粘贴文本，候选里出现同一条；也可复制后按全局快捷键）→
+    // 按绑定的全局快捷键，用内置浏览器直接问 DeepSeek。取文本 / 拼 URL / 打开全在 lib/quick-search.js
+    // （地址参数复用挂件菜单「对话页」那份 dsChatUrl，不另开配置）。
+    if (code === 'whale-search') {
+      let res = { ok: false }
+      let qs = null
+      try {
+        qs = require('./lib/quick-search')
+        res = qs.runQuickSearch(action)
+      } catch (err) {
+        logErr('[whale][search] 快速搜索失败', err && err.message)
+      }
+      // 没拿到文本时必须给一句可执行的提示：uTools 没有「读当前选中文字」的 API（只能写剪贴板），
+      // 用户以为「选中就能用」，不说明就变成「按了快捷键没反应」
+      if (!res || !res.ok) {
+        notify('没拿到要搜的文字：选中后从超级面板点「用 DeepSeek 搜索」，或先复制再按快捷键', readConfig())
+      } else if (res.truncated && qs) {
+        // 文本超上限时只发了前一段：不提示的话，用户看到的是「AI 答非所问」而不是「我的话被截断了」。
+        // 完整原文已由 quick-search 写进剪贴板（能从对话页直接粘上剩余部分），文案要说清这一步，
+        // 否则「已复制到剪贴板」这件事用户永远不知道，那份内容就白放了
+        notify('选中的文字较长，只把前 ' + qs.MAX_QUERY_LEN + ' 字发给了 DeepSeek'
+          + (res.copied ? '；完整内容已复制到剪贴板，可直接粘贴' : ''), readConfig())
+      }
+      return
+    }
     // 「专注统计」指令（whale-focus）已随专注统计层一起下线（v1.16）：
     // 指令本身从 plugin.json 移除，这里不再处理
     // 「打开设置」兜底入口：挂件菜单在「显示挂件」模式下用 utools.redirect('余额挂件') 重定向进入。

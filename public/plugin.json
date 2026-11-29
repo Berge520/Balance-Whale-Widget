@@ -71,6 +71,23 @@
         "添加待办",
         "快速待办"
       ]
+    },
+    {
+      "code": "whale-search",
+      "description": "用内置浏览器搜索选中的文字：选中后从超级面板点它，或在搜索框粘贴文本时点它（也可绑全局快捷键，先复制再按）",
+      "mainHide": true,
+      "cmds": [
+        {
+          "type": "over",
+          "label": "用 DeepSeek 搜索",
+          "exclude": "/\\n/",
+          "minLength": 1,
+          "maxLength": 800
+        },
+        "DeepSeek 搜索",
+        "问 DeepSeek",
+        "AI 搜索"
+      ]
     }
   ]
 }

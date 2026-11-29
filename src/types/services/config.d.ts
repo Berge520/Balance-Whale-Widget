@@ -34,7 +34,7 @@ export interface WhaleConfig {
   bubbleOn: boolean
   // 金额遮蔽：开启后挂件上的金额显示为 ***（只影响显示，不改真实余额）
   hideAmounts: boolean
-  menuBtn: boolean; /** 极简模式：只保留余额与形象，宿主强制关掉气泡 / 菜单按钮 / 音效 / 计时 / 待办 / 倒计时与动画 */ liteMode: boolean
+  menuBtn: boolean; /** DeepSeek 对话页地址（留空＝内置 chat.deepseek.com，可带参数；社区逆向用法，非官方） */ dsChatUrl: string; /** 对话页预设问题：非空时拼成 q= 一起打开 */ dsChatPrompt: string; /** 极简模式：只保留余额与形象，宿主强制关掉气泡 / 菜单按钮 / 音效 / 计时 / 待办 / 倒计时与动画 */ liteMode: boolean
   onTop: boolean
   lowAlertOn: boolean
   lowAlertAmount: number

@@ -18,12 +18,19 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import os from 'node:os'
+import fs from 'node:fs'
+import path from 'node:path'
 import { loadLib } from './helpers/lib.mjs'
+
+// ── 日志目录隔离（2026-11-29）：log.js 模块加载时取 getPath('temp') 当落盘位，
+//    旧写法写进用户真实 %TEMP%\whale-debug.log。每文件独占 mkdtemp 目录并清理。──
+const LOG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-log-config-'))
+test.after(() => { try { fs.rmSync(LOG_DIR, { recursive: true, force: true }) } catch (_) {} })
 
 // ── utools 桩：store.js 全程用属性访问 utools.dbStorage，挂全局即可（不需要重载模块）──
 const store = new Map()
 globalThis.utools = {
-  getPath: () => os.tmpdir(), // log.js 取临时目录
+  getPath: () => LOG_DIR, // log.js 取临时目录
   dbStorage: {
     getItem: (k) => (store.has(k) ? store.get(k) : null),
     setItem: (k, v) => { store.set(k, v) },
@@ -191,6 +198,9 @@ const PATCH_FIXTURES = {
   debugTools: { debugTools: true },
   mailFrom: { mailFrom: 'a@b.c' }, mailTo: { mailTo: 'd@e.f' },
   mailFromName: { mailFromName: '改过的发件名' }, mailSubjectPrefix: { mailSubjectPrefix: '[改]' },
+  // DeepSeek 对话页（挂件菜单入口）：默认都是空串（= 内置裸地址），夹具给非空才算「改过」
+  dsChatUrl: { dsChatUrl: 'https://chat.deepseek.com/?search=1' },
+  dsChatPrompt: { dsChatPrompt: '改过的预设问题' },
   // models / mainModelId 必须一起给：mainModelId 指向不存在的 id 会被判失效回默认
   models: {
     models: [{ id: 'zzz', vendor: 'x', name: '测试模型', base: 'https://x.example', key: '' }],
