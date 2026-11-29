@@ -146,7 +146,7 @@
   menuBtn.setAttribute('aria-expanded', 'false');
   menuBtn.setAttribute('aria-label', '菜单');
   menuBtn.innerHTML = '<span></span><span></span><span></span>';
-  menuBtn.addEventListener('click', function (e) { e.stopPropagation(); toggleMenu(); });
+  menuBtn.addEventListener('click', function (e) { e.stopPropagation(); logErr('[whale][page] 菜单按钮点击（诊断）'); toggleMenu(); });
 
   var menuBox = document.createElement('div');
   menuBox.className = 'dshwv-menu';
@@ -4551,8 +4551,8 @@
         applyMenuBtnAtLast(); // applyMenuBtn 的 menuBtnEnabled=false 分支会移除 visible
       }
     }
-    // 菜单分组展开态**不从配置回填**：展开组合不落盘、不记忆，每次开菜单都重置（见 toggleMenu）。
-    // 设置页 / 别的窗口没有该键的入口，无需同步。
+    if (window.WhaleDsMenu && window.WhaleDsMenu.setConfig) { try { window.WhaleDsMenu.setConfig({ url: cfg.dsChatUrl, prompt: cfg.dsChatPrompt }); } catch (err) {} }
+    // 菜单分组展开态**不从配置回填**：展开组合不落盘、不记忆，每次开菜单都重置（见 toggleMenu）；设置页无该键入口。
     if (typeof cfg.lowAlertOn === 'boolean') lowAlertOn = cfg.lowAlertOn;
     if (typeof cfg.lowAlertAmount === 'number' && isFinite(cfg.lowAlertAmount)) lowAlertAmount = Math.max(0, cfg.lowAlertAmount);
     // 阈值/开关变化后同步「已低于阈值」状态，避免下一次刷新把旧状态当越线又弹一次
@@ -5007,10 +5007,10 @@
     if (menuBtnEnabled) { try { menuBtn.focus({ preventScroll: true }); } catch (err) {} }
     // 交还焦点：否则挂件一直占着焦点，设置窗（uTools 主窗）会失焦并自动隐藏
     try { whaleApi.setInputFocus(false); } catch (err) {}
-    // 关闭菜单后统一重算按钮显隐：菜单开着时 applyMenuBtn 恒为「显」（它是锚点），
-    // 而关菜单的各条路径（点菜单链接 / Esc / 再点按钮）都不必各自补一次 —— 漏补的那条
-    // 会让按钮停在打开菜单时的强显态，且窗口此刻仍可交互，没有 pointermove 就永不复位
-    applyMenuBtnAtLast();
+    // 关菜单即解除「菜单接管」：passHoverActive 只由 openMenu 置 true、只被穿透分支的 passRelease 清 ——
+    // 不复位就永久停在 true，而它是穿透死锁看门狗（probeCursorSoon）的早退条件：窗口卡在穿透样式上后页面
+    // 收不到 pointermove、看门狗又不肯探 → 「看得见、点不着」永不自愈。顺带按最后坐标重算按钮与穿透。
+    passHoverActive = false; passApplyIndicator(); if (lastHoverPt) hoverNow(); else applyMenuBtnAtLast();
   }
   // Esc 关菜单：只有 focusable:true 建的窗口（显示挂件模式）收得到；设置页同时显示模式
   // 宿主不借焦点（见 ipc.js 的 whale:input-focus），Esc 收不到，靠点空白 / 再点按钮关闭。
@@ -5346,10 +5346,12 @@
 
   // —— 拖拽 / 按压 / 点击 ——
   function onDocPointerDown(e) {
-    // 菜单按钮优先于气泡：气泡圆开得很满（left:-7.97%、top:-4.67%、width:118%），
-    // 打开后 SVG path 带 pointer-events:visiblePainted，正好盖住右上角按钮那一小块。
-    // 若先按 e.target 分流，点在按钮位置上命中的是气泡 path，会走「气泡自己处理」分支，
-    // 按钮的按下就此丢掉（点得动气泡、点不动菜单）。所以这里先按几何判按钮，命中就交按钮。
+    // 残留拖拽兜底：pointerup 丢在窗口外 / 窗口失焦时 drag 会一直 active，而它是菜单的全局拦门（toggleMenu
+    // 与 contextmenu 见到就 return）。新的一次按下必然意味着上一轮结束，按 pointercancel 语义收尾（不吸附、不落盘）。
+    if (drag && drag.active) { try { onDocPointerCancel(); } catch (err) {} }
+    // 菜单按钮优先于气泡：气泡圆开得很满（left:-7.97%、top:-4.67%、width:118%），打开后 SVG path 带
+    // pointer-events:visiblePainted，正好盖住右上角按钮那一小块。若先按 e.target 分流，点在按钮位置上
+    // 命中的是气泡 path，会走「气泡自己处理」分支，按钮的按下就此丢掉（点得动气泡、点不动菜单）。
     if (isOverMenuBtn(e)) return;
     if (e.target && e.target.closest) {
       if (e.target.closest('.dshwv-bubble') || e.target.closest('.dshwv-menu') || e.target.closest('.dshwv-menu-btn')) return;
@@ -5755,12 +5757,11 @@
     if (data && data.space) menuSpace = data.space;
     if (menuOpen) { menuDirLocked = false; positionMenu(); }
   });
-  // 光标探测回包：窗口平时是 ignoreMouse，指针若本来就停在鲸鱼上（页面刚重建 / 挂件刚被拖到
-  // 光标下），没有 pointermove 就建立不了悬停 —— 用户点一下会被穿透到下层应用，看着像「点了没反应」。
-  // 这里拿宿主给的坐标补一次命中测试，等价于「刚发生过一次 pointermove」
+  // 光标探测回包（窗口平时是 ignoreMouse）：补一次命中测试，等价于一次 pointermove。⚠️ 结论若是「该可交互」
+  // 必须**绕过去重硬发一次 false**：窗口可能卡在穿透样式上而 lastIgnoreSent 已是 false，两边各信自己 → 永远不再发。
   whaleApi.onCursor(function (pt) {
     if (!pt || !isFinite(pt.x) || !isFinite(pt.y)) return;
-    hoverAt({ clientX: Number(pt.x), clientY: Number(pt.y) });
+    hoverAt({ clientX: Number(pt.x), clientY: Number(pt.y) }); if (lastIgnoreSent === false) { try { whaleApi.setIgnoreMouse(false); } catch (err) {} }
   });
   // 宿主强制穿透的告知（宿主 250ms 兜底确认「指针已在窗口矩形外」且已把窗口改成穿透态后才发）：
   // 此时页面很可能因收不到 pointerleave 停在了「可交互」状态。这里按一次真正的离开收尾，
@@ -5838,18 +5839,17 @@
   //  卡死的窗口排除在救援之外（真机症状：设置页「鼠标穿透」没勾、窗口带着 0x20、点鲸鱼没反应）。
   // 窗口此刻已可交互（lastIgnoreSent=false）时没有穿透死锁风险，但按钮可能停在显示态
   //（菜单动作 / Esc 关菜单后没有 pointermove 送达），故按「按钮是否还亮着」再放行一格。
-  // 宿主侧另有一条重申路径（lib/widget.js reassertIgnoreMouse）负责把 forward 钩子重新装回去。
+  // 宿主侧另有重申路径（lib/widget.js reassertIgnoreMouse）负责重装 forward 钩子。⚠️ 下面**不要**再用
+  // passHoverActive 当早退条件：那是页面自认已接管，而这里要救的恰是「自认可交互、实际卡在穿透样式上」。
   function probeCursorSoon() {
-    if (passHoverActive) return;
-    // 两种「该补问一次」的处境：
-    //  ① 自认已穿透（lastIgnoreSent === true）：可能卡在 0x20 上、点不着，靠这次探测把窗口捞回来；
-    //  ② 按钮还亮着但窗口是可交互态（lastIgnoreSent === false）：菜单动作 / Esc 关菜单若不触发
-    //     pointermove，按钮会停在显示态；这里用宿主光标重算一次，2.5s 内自愈（不新增定时器）。
-    //     只判 lastIgnoreSent 时这一格是空的 —— 可交互态恰好就是最需要它的时候。
+    // 三种「该补问一次」的处境：① 自认已穿透（lastIgnoreSent === true）—— 可能卡在 0x20 上点不着；
+    // ② 自认可交互但按钮还亮着 ③ 菜单开着（靠右键开时菜单按钮可能被设置页关掉，btnVisible 恒 false）——
+    // 没有 pointermove 送达时按钮会停在显示态，这几格都要放行，可交互态恰好就是最需要它的时候。
     var btnVisible = false;
     try { btnVisible = lastIgnoreSent === false && menuBtn.classList.contains('dshwv-menu-btn-visible'); } catch (err) {}
-    if (lastIgnoreSent !== true && !btnVisible) return;
-    if (menuOpen || (drag && drag.active)) return;
+    if (lastIgnoreSent !== true && !btnVisible && !menuOpen) return;
+    // ⚠️ 菜单开着也要探（原实现见 menuOpen 直接 return）：打开 dsh Web UI 恰是最危险的时刻 —— 点不动也关不掉菜单
+    if (drag && drag.active) return;
     // 页面隐藏（挂件被收起 / 全屏自动隐藏）时不问：隐藏态既没有可点的鲸鱼，
     // 问了反而可能在不可见时把 ignore=false 接管上，重新显示后先吞一次点击。
     // 重新可见由下面的 visibilitychange 补问，不靠这个低频轮询。

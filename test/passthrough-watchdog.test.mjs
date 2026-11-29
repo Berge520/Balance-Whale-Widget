@@ -23,13 +23,14 @@ test('页面：光标探测不是一次性 —— 有低频看门狗', () => {
 test('页面：看门狗在「窗口该穿透」时都探头，不按穿透开关门槛', () => {
   const at = page.indexOf('function probeCursorSoon()')
   assert.ok(at >= 0, '找不到 probeCursorSoon')
-  const block = page.slice(at, at + 700)
+  const block = page.slice(at, at + 900)
   // 两种模式下窗口的闲置态都是穿透（启动即 sendIgnoreMouse(true)），而 passThrough 默认 false；
   // 旧写法 `!passThroughOn || …` 把默认配置下卡在 0x20 的窗口排除在救援之外
   // （真机症状：『鼠标穿透』没勾、点鲸鱼没反应）
-  assert.match(block, /if \(lastIgnoreSent !== true && !btnVisible\) return;/)
+  assert.match(block, /if \(lastIgnoreSent !== true && !btnVisible && !menuOpen\) return;/)
   assert.doesNotMatch(block, /!passThroughOn/)
-  assert.match(block, /menuOpen/)
+  // ⚠️ 不再按 menuOpen 早退：菜单开着是最需要救的时刻（打开 dsh Web UI 抢焦点后点不动、菜单关不掉）
+  assert.doesNotMatch(block, /if \(menuOpen \|\|/, '菜单开着就早退：打开 dsh Web UI 卡住后再没人救')
   assert.match(block, /drag\.active/)
 })
 
@@ -99,4 +100,60 @@ test('页面：启动 350ms 的一次性探测也必须跳过隐藏态', () => {
   // 重新显示后先吞一次点击；可见时的首次探测与 visibilitychange 补问都不能被破坏
   assert.match(block, /if \(document\.hidden\) return/)
   assert.match(block, /whaleApi\.probeCursor\(\)/)
+})
+
+test('页面：关菜单必须解除「菜单接管」（passHoverActive 不许泄漏成常真）', () => {
+  const at = page.indexOf('function closeMenu()')
+  assert.ok(at >= 0, '找不到 closeMenu')
+  const block = page.slice(at, at + 2400)
+  // ⚠️ 回归线（用户报「挂件菜单 / 按钮 / 卡片点了都没反应」的根因之一）：
+  //   默认配置（穿透关）下 passHoverActive 只由 openMenu 置 true，而清它的 passRelease 只在
+  //   穿透分支里跑 —— 关菜单不复位就永久停在 true，而它曾是看门狗唯一的早退条件，
+  //   于是窗口卡在 WS_EX_TRANSPARENT 后既收不到 pointermove、看门狗又不肯探，永不自愈。
+  assert.match(block, /passHoverActive = false/, '关菜单没复位接管态：看门狗会被永久早退关掉')
+  assert.match(block, /passApplyIndicator\(\)/, '复位后没刷「穿透中」角标')
+  // 有可信坐标才重算穿透：无坐标时不许顺手切回穿透（指针可能正压在鲸鱼上）
+  assert.match(block, /if \(lastHoverPt\) hoverNow\(\); else applyMenuBtnAtLast\(\);/)
+})
+
+test('页面：看门狗不因「自认已接管」早退（唯一救援通道不许关掉）', () => {
+  const at = page.indexOf('function probeCursorSoon()')
+  assert.ok(at >= 0, '找不到 probeCursorSoon')
+  const block = page.slice(at, at + 1200)
+  // 早退条件只看「有没有可信坐标 / 该不该探」，不再看 passHoverActive：
+  // 那是页面自认已接管，而这里要救的恰是「自认可交互、实际卡在穿透样式上」。
+  assert.doesNotMatch(block, /if \(passHoverActive\) return;/, 'passHoverActive 早退会关掉唯一的穿透救援通道')
+})
+
+test('页面：探测回包要绕过去重硬发一次 false（页面与窗口状态不一致时唯一的破局点）', () => {
+  const at = page.indexOf('whaleApi.onCursor(')
+  assert.ok(at >= 0, '找不到 onCursor 回包')
+  const block = page.slice(at, at + 700)
+  // 窗口可能被留在 WS_EX_TRANSPARENT 上，而页面 lastIgnoreSent 已是 false —— sendIgnoreMouse 的去重
+  // 会让它再也不发 false，菜单便「看得见、点不动」。探测回包里必须绕过这道去重硬发一次。
+  assert.match(block, /lastIgnoreSent === false/)
+  assert.match(block, /whaleApi\.setIgnoreMouse\(false\)/, '缺硬发：卡在穿透上时页面永远不再发 false')
+})
+
+test('页面：新一次按下先收尾残留拖拽（drag 卡死会拦掉菜单全部入口）', () => {
+  const at = page.indexOf('function onDocPointerDown(e)')
+  assert.ok(at >= 0, '找不到 onDocPointerDown')
+  const block = page.slice(at, at + 1200)
+  // pointerup 丢在窗口外 / 窗口失焦 → drag.active 永久 true → toggleMenu 与 contextmenu 双双 return，
+  // 用户看到的就是「整个挂件菜单点不开、右键也不出」。
+  assert.match(block, /if \(drag && drag\.active\) \{ try \{ onDocPointerCancel\(\); \}/, '缺残留拖拽兜底')
+  // 兜底必须排在「按菜单按钮就 return」之前，否则点按钮那条路永远修不到
+  assert.ok(block.indexOf('onDocPointerCancel()') < block.indexOf('if (isOverMenuBtn(e)) return;'),
+    '兜底放在按钮 return 之后等于没修：点按钮永远到不了')
+})
+
+test('宿主：打开 dsh Web UI 前后要重申挂件窗口样式（uBrowser 抢焦点会摘掉 forward 钩子）', () => {
+  const ipc = read('public/preload/lib/ipc.js')
+  const at = ipc.indexOf("action === 'open'")
+  assert.ok(at >= 0, '找不到 dsh 的 open 分支')
+  const block = ipc.slice(at, at + 900)
+  // 真机症状：点「打开 Web UI」后 uBrowser 窗口抢走焦点，挂件窗口的样式位留在 WS_EX_TRANSPARENT 上，
+  // 从此点不动、菜单也关不掉。打开这一刻与 uBrowser 真正显示之后各重装一次钩子。
+  assert.match(block, /ensureWindowStyles\(\)/, '缺样式重申：失焦后钩子没人装回来')
+  assert.match(block, /setTimeout\([\s\S]{0,120}ensureWindowStyles\(\)/, '缺延时那次重申：uBrowser 显示后还会再摘一次')
 })
