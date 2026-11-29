@@ -90,6 +90,13 @@ function incompleteUtf8Tail(buf) {
 
 // 严格的「是有限数」判断。刻意不复用上面的 num()：num() 会把 'abc' 收敛成 0，
 // 传进来一个字符串坐标反而会被当成合法值（0,0）→ 误判「在窗口内」→ 该强制穿透时没强制。
+// 数值收敛：非有限值回默认，其余夹到 [lo, hi]。store.js 的配置归一化与 store-bubble.js 的
+// 气泡模型归一化共用它 —— 两边都要「写错不报错、只把值收到合法区间」，口径必须同一份。
+function clampNum(v, lo, hi, dft) {
+  const n = Number(v)
+  if (!isFinite(n)) return dft
+  return Math.min(hi, Math.max(lo, n))
+}
 function isFiniteNum(v) {
   return typeof v === 'number' && isFinite(v)
 }
@@ -504,6 +511,7 @@ function serialQueue(run, merge) {
 // 所以测试替换 `require('util').atomicTmpPath` 会紧接着影响下一次主写。
 module.exports = {
   num,
+  clampNum,
   errMsg,
   sha256,
   stamp,

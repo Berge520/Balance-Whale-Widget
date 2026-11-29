@@ -388,6 +388,9 @@ const FLOATING_BUBBLE_CSS = 'public/floating-bubble.css'
 // 渲染器只 import 再导出，所以取数必须指向本文件，指回渲染器会让三条副本校验全部失效
 const BUBBLE_METRICS = 'src/bubble/bubble-metrics.js'
 const STORE = 'public/preload/lib/store.js'
+// 台词池默认值 / 拖拽台词 / 气泡模型常量随「按压气泡」整块搬到 store-bubble.js（store.js 只是转出），
+// 取数要指向真正声明它们的文件，指回 store.js 会读不到。
+const STORE_BUBBLE = 'public/preload/lib/store-bubble.js'
 const APP_VUE = 'src/App.vue'
 // 吸附区宽度上下限随「挂件窗口」卡一起抽到了 WindowView（默认值仍在 App.vue：被 cfg 默认
 // 值与 applyConfig 回填消费），所以这两项的抠取路径指向子组件
@@ -606,17 +609,17 @@ const CHECKS = process.env.CS_CHECKS
   {
     name: '固定文案池默认值 QUOTE_TEXT_DEFAULT',
     parts: [
-      { file: STORE, pick: jsLiteral('const QUOTE_TEXT_DEFAULT =') },
+      { file: STORE_BUBBLE, pick: jsLiteral('const QUOTE_TEXT_DEFAULT =') },
       { file: FLOATING_PAGE, pick: jsLiteral('var QUOTES =') },
     ],
   },
-  // 拖拽台词内置默认两份：宿主 store.js 的 DRAG_LINES_DEFAULT（清洗回默认用）与挂件页的
+  // 拖拽台词内置默认两份：宿主 store-bubble.js 的 DRAG_LINES_DEFAULT（清洗回默认用）与挂件页的
   // DRAG_LINES（浮动页没有 require，读不到宿主常量）。不一致会让「清空拖拽台词」后两边回默认不同。
   // 新卡自带的 bubbleDragLines 默认（BUBBLE_DRAG_LINES_DFT）同源同值，这里用同一份比对兜住。
   {
     name: '拖拽台词默认值 DRAG_LINES_DEFAULT',
     parts: [
-      { file: STORE, pick: jsLiteral('const DRAG_LINES_DEFAULT =') },
+      { file: STORE_BUBBLE, pick: jsLiteral('const DRAG_LINES_DEFAULT =') },
       { file: FLOATING_PAGE, pick: jsLiteral('var DRAG_LINES =') },
     ],
   },
