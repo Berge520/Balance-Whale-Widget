@@ -31,6 +31,7 @@
 const http = require('http')
 const { log, logErr } = require('./log')
 const { parseSetCookies } = require('./dsh-cookie')
+const { originOf, findOpened, revealOpened, isOpening, beginOpen } = require('./ubrowser-win')
 
 // 取 Cookie 的等待上限：本机 127.0.0.1 正常 10ms 级返回，2s 还没回就是服务端没起来
 const COOKIE_TIMEOUT_MS = 2000
@@ -292,15 +293,18 @@ function logPatch(res) {
   if (jar) log('[whale][dsh] 内置浏览器会话 Cookie', jar.map((c) => c && c.name).join(',') || '(空)')
 }
 
-function launch(ub, url, cookies) {
+// winId 非 0 时把整条链投进**已有**窗口（复用，不新建）：这条链每次都重注入 Cookie 与 polyfill，
+// 两者都幂等，所以复用时照样跑一遍，页面能拿到最新的认证。
+function launch(ub, url, cookies, winId) {
+  const runIt = function (chain) { return winId ? chain.run(winId) : chain.run(WIN_OPTS) }
   if (cookies.length && typeof ub.setCookies === 'function') {
     try {
-      return ub.setCookies(cookies).goto(url).cookies({ url }).evaluate(patchPage).run(WIN_OPTS)
+      return runIt(ub.setCookies(cookies).goto(url).cookies({ url }).evaluate(patchPage))
     } catch (err) {
       logErr('[whale][dsh] 注入 Cookie 失败，改为直接打开', (err && err.message) || String(err))
     }
   }
-  return ub.goto(url).cookies({ url }).evaluate(patchPage).run(WIN_OPTS)
+  return runIt(ub.goto(url).cookies({ url }).evaluate(patchPage))
 }
 
 // 用 uTools 内置浏览器（uBrowser）打开。
@@ -312,40 +316,60 @@ function openInBuiltin(url, done) {
   if (!ub || typeof ub.goto !== 'function') {
     return openExternal(url, done, '当前 uTools 不支持内置浏览器')
   }
+  const origin = originOf(url)
+  // ① 连点保护：同 origin 上一次还没收尾 → 按「已发起」算，别多开一个窗口
+  if (isOpening(origin)) {
+    log('[whale][dsh] 同一地址正在打开，忽略重复点击', url)
+    return true
+  }
+  // ② 已开着同 origin 的窗口：URL 完全相同（同一 token）→ 只顶到前台，保留已认证的页面现场；
+  //    URL 不同（dsh 重启换了 token / 用户把页面导航走了）→ 在**同一窗口**里重新导航并重注入 Cookie，
+  //    既不多开窗口，也不会让人看到过期 token 的页面。
+  const opened = findOpened(url)
+  if (opened && opened.url === url && revealOpened(opened.id, url)) {
+    report(done, { ok: true, mode: 'builtin', url: url })
+    return true
+  }
+  const end = beginOpen(origin)
+  const winId = opened ? opened.id : 0
   // 取 Cookie 也要等一个来回（本机 10ms 级）：整体挪到异步里，保持「立刻返回 true」的契约。
   // 兜底 catch：runBuiltin 内部已有同步 try，这里只防 callback 参数自身抛错把 Promise 变成未处理拒绝
   fetchCookies(url).then(
-    (cookies) => runBuiltin(ub, url, cookies, done),
+    (cookies) => runBuiltin(ub, url, cookies, done, winId, end),
     (err) => {
       logErr('[whale][dsh] 内置浏览器准备阶段异常', (err && err.message) || String(err))
-      runBuiltin(ub, url, [], done)
+      runBuiltin(ub, url, [], done, winId, end)
     }
   )
   return true
 }
 
-function runBuiltin(ub, url, cookies, done) {
+function runBuiltin(ub, url, cookies, done, winId, end) {
   // 回执里报原样地址（带 token 那条就是用户从 dsh 输出里看到的地址，便于对照与复制）
   const opened = url
   let req
   try {
-    req = launch(ub, url, cookies)
+    req = launch(ub, url, cookies, winId)
   } catch (err) {
     // 同步抛通常是链式 API 本身不可用，直接换系统浏览器
+    end()
     logErr('[whale][dsh] 内置浏览器启动失败', err && err.message)
     return openExternal(url, done, err && err.message)
   }
   if (!req || typeof req.then !== 'function') {
     // 老版本 uBrowser 不返 Promise：没法确认结果，按「已发起」算，不额外回退（免得开两遍）
+    end()
     report(done, { ok: true, mode: 'builtin', url: opened })
     return true
   }
   req.then(
     (res) => {
+      end()
       logPatch(res)
       report(done, { ok: true, mode: 'builtin', url: opened })
     },
     (err) => {
+      end()
       // polyfill 注入失败也会走到这里：先留证，再判是不是用户提前关窗
       logPatch(err && err.data)
       // 用户等不及、自己先把窗口关了也会走到这里 —— 此时不该再往系统浏览器弹一次
