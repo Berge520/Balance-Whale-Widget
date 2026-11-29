@@ -4,7 +4,7 @@ import { msgCls, useFlash, type Flash } from '../composables/useFlash'
 import { useFold } from '../composables/useFold'
 import { useHotkey } from '../composables/useHotkey'
 // 指令名唯一副本：全局快捷键绑的是 plugin.json 的 cmds 文本，构建期交叉校验
-import { CMD_TOGGLE, CMD_PASSTHROUGH } from '../constants/commands'
+import { CMD_TOGGLE, CMD_PASSTHROUGH, CMD_SEARCH } from '../constants/commands'
 import type { WhaleServices } from '../types/services'
 
 // 整卡折叠：说明类内容低频，默认收起（收起态摘要提示里面有什么）
@@ -130,6 +130,7 @@ function openLogFile() {
         <p class="guide-use"><strong>挂件操作：</strong>可拖到四边吸附（吸附区见「挂件窗口」卡），鲸鱼始终朝屏幕内侧；点鲸鱼刷新余额，悬停点右上角菜单调设置。</p>
         <p class="guide-use"><strong>设置页导航：</strong>Ctrl+1~7 切分组、Ctrl+K 搜索、Alt+←/→ 切相邻分组；记住上次停留的分组（弹层打开时快捷键让位）。</p>
         <p class="guide-use"><strong>快捷键：</strong>Ctrl+, 打开 uTools 设置 → 全局功能 → 新增 → 指令填「{{ CMD_TOGGLE }}」→ 按组合键。鼠标穿透填「{{ CMD_PASSTHROUGH }}」。</p>
+        <p class="guide-use"><strong>搜索选中文字：</strong>在任意应用选中文字 → 从 <strong>超级面板</strong> 点「用 DeepSeek 搜索」；或在 uTools 搜索框<strong>粘贴一段文本</strong>，候选里会出现同一条（点它即搜）。也可以先复制、再按「{{ CMD_SEARCH }}」绑的快捷键。<em>uTools 没有「读当前选中文字」的接口（只能写剪贴板），所以快捷键那条路必须先复制；漏了这步会收到一条提示。</em>地址与参数（联网搜索 / 深度思考 / 自动发送等）在「外观 → 挂件外观」卡的「对话页」地址里设。</p>
         <p class="guide-use"><strong>常驻：</strong>退出到后台挂件保留。分离设置窗用顶部 ⋮ 的「分离为独立窗口」，分离后最小化收起；点 X 或 Alt+F4 会结束插件、挂件同关，重开即可，配置不丢。</p>
       </div>
     </div>

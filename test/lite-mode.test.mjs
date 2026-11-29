@@ -280,9 +280,14 @@ test('设置页：极简模式下不显示无关 Tab 与卡片', () => {
 test('设置页：极简下隐藏卡内已失效的开关，并跳过气泡 / 音效预读', () => {
   // 这几项都被 widget-config.js 强制关掉了，留着就是「勾了也没用」的无效控件
   assert.match(windowView, /<template v-if="!cfg\.liteMode">\s*<label class="field row">\s*<span class="label">窗口透明度/, '窗口透明度没隐藏')
-  assert.match(lookView, /v-if="!cfg\.liteMode" class="field row check">\s*<span class="label">思考气泡/, '思考气泡没隐藏')
+  // 思考气泡的开关本体已收进 ThinkingBubbleField（与「按压气泡」卡共用），隐藏条件挂在组件上
+  assert.match(lookView, /<ThinkingBubbleField v-if="!cfg\.liteMode"/, '思考气泡没隐藏')
   assert.match(lookView, /v-if="!cfg\.liteMode" class="field row check">\s*<span class="label">小鲸鱼报时/, '报时没隐藏')
-  assert.match(lookView, /v-if="!cfg\.liteMode" class="field row check">\s*<span class="label">挂件右上角菜单按钮/, '菜单按钮没隐藏')
+  // 菜单按钮 + 「对话页」地址 2026-11-29 迁到「挂件菜单」卡（窗口分组）：极简下宿主强制关掉 menuBtn，
+  // 这两块留着就是「勾了也没用」的无效控件，故整块隐藏并给一句说明
+  const menuView = fs.readFileSync(new URL('../src/views/MenuView.vue', import.meta.url), 'utf8')
+  assert.match(menuView, /<template v-if="!cfg\.liteMode">[\s\S]{0,600}挂件右上角菜单按钮/, '菜单按钮没隐藏')
+  assert.match(menuView, /v-else class="hint">[\s\S]{0,120}极简模式/, '极简下菜单卡应给说明而非留空')
   assert.equal((lookView.match(/v-if="!cfg\.liteMode" class="fold"/g) || []).length, 2, '气泡配色 / 音效两个折叠区应整组隐藏')
   // 预读：listSounds / listBubbles 都要读盘 + 传 base64，极简下卡片都不渲染，纯白耗
   // 2026-11-21：启动顺序随生命周期下沉到 useAppLifecycle.ts，断言改读该文件

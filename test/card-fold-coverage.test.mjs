@@ -17,6 +17,7 @@ const foldedViews = [
   ['CodexView', 'codex', false],
   ['HelpView', 'help', false],
   ['LookView', 'look', true],
+  ['MenuView', 'menu', true],
   ['ModelsView', 'models', false],
   ['NotifyView', 'notify', false],
   ['PrivacyView', 'privacy', false],

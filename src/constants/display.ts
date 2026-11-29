@@ -8,16 +8,18 @@ export const TABS: readonly { key: TabKey; label: string; desc: string; devOnly?
   { key: 'usage', label: '用量', desc: '用量与账本 · 模型与余额 · 提醒与通知 · 专注与待办（含计时设置） · 下班倒计时' },
   { key: 'assets', label: '资源', desc: '我的素材：资源概览 · 背景与片头 · 气泡图 ｜ 下载素材：形象 · 音效' },
   { key: 'data', label: '数据', desc: 'DeepSeek 凭据 · 备份与恢复 · 清除数据' },
-  { key: 'window', label: '窗口', desc: '挂件窗口：显隐 · 位置 · 透明度 · 穿透' },
+  { key: 'window', label: '窗口', desc: '挂件窗口：显隐 · 位置 · 透明度 · 穿透 · 菜单' },
   { key: 'help', label: '帮助', desc: '使用帮助 · 关于与更新 · GitHub 加速' },
   { key: 'dev', label: '开发者', desc: 'AI coding assistant（dsh） · dsh 环境诊断 · dsh 配置转储 · dsh 全量导出 · dsh 用量统计 · dsh 插件开关 · dsh 插件市场 ｜ Codex 会话统计', devOnly: true },
 ]
 
 export const SEARCH_INDEX: Record<string, { label: string; tab: TabKey; keys: string }> = {
   credentials: { label: 'DeepSeek 凭据（API Key / 平台 Token）', tab: 'data', keys: 'apikey api key 密钥 token 令牌 凭据 授权 余额 认证' },
-  look: { label: '挂件外观', tab: 'look', keys: '形象 皮肤 音色 音效 音量 大小 缩放 气泡 主题 报时 点按 播放 界面 深浅色 深色 浅色 暗色 亮色 跟随 uTools 未至之境 深海 深蓝 幻想 fantasy 预览 峰谷 文案 随机 节假日 法定节假日表 更新 外圈 进度圈 粗细 圈色' },
+  look: { label: '挂件外观', tab: 'look', keys: '形象 皮肤 音色 音效 音量 大小 缩放 气泡 主题 报时 点按 播放 界面 深浅色 深色 浅色 暗色 亮色 跟随 uTools 未至之境 深海 深蓝 幻想 fantasy 预览 峰谷 文案 随机 节假日 法定节假日表 更新 外圈 进度圈 粗细 圈色 菜单按钮 对话页 聊天 DeepSeek 预设问题 q search thinking autosend 联网搜索 深度思考 专家模型 自动发送 参数' },
   pageVisual: { label: '设置页视觉', tab: 'look', keys: '设置页 背景 氛围 光晕 极光 星海 薄雾 极夜 暖光 画廊 视频 壁纸 鲸鱼娘 下载 片头 启动 开机 动画 纯净播放 纯净 遮罩 模糊 亮度 暗角 适配 焦点 缩放 智能 预览 自定义 媒体 纯 CSS 系统动画' },
-  bubbleCustom: { label: '按压气泡（自定义泡泡）', tab: 'look', keys: '按压气泡 自定义泡泡 泡泡 气泡 编辑 撤销 重做 队列 排序 步骤 模块 行 文本 报时 余额 赠金 充值 今日 峰谷 对话名 随机 超链接 图片 动图 额度 订阅 试播 预览 开关 思考 点我 点击 停留' },
+  // 2026-11-29：「思考」一词随卡内那个「思考气泡」开关一起撤掉（总闸入口只剩外观卡），
+  // 留着会让搜「思考气泡」的人命中本卡却找不到那个开关
+  bubbleCustom: { label: '按压气泡（自定义泡泡）', tab: 'look', keys: '按压气泡 自定义泡泡 泡泡 气泡 编辑 撤销 重做 队列 排序 步骤 模块 行 文本 报时 余额 赠金 充值 今日 峰谷 对话名 随机 超链接 图片 动图 额度 订阅 试播 预览 开关 点我 点击 停留' },
   assetsOverview: { label: '资源概览', tab: 'assets', keys: '素材 形象 音效 气泡图 背景 片头 媒体 占用 体积 清除 未使用 素材包 导出 导入' },
   assetsMedia: { label: '背景与片头', tab: 'assets', keys: '背景 片头 媒体 图片 视频 壁纸 导入 删除 遮罩 模糊 亮度 自定义' },
   assetsSkins: { label: '形象', tab: 'assets', keys: '形象 皮肤 图片 缩略图 置顶 删除 导入 内置 下载源 共享 角色 下载 选用 预览 随机' },
@@ -30,6 +32,7 @@ export const SEARCH_INDEX: Record<string, { label: string; tab: TabKey; keys: st
   timer: { label: '计时设置', tab: 'usage', keys: '计时 计时器 番茄 番茄钟 番茄循环 倒计时 正计时 定时 默认时长 快捷时长 档位 休息 短休 长休 每几轮进长休 自动衔接 下一条待办 待办 自动开始 到点 到点提醒 留言 气泡 常驻 只显计时 记住 邮件 系统通知 计时设置' },
   offwork: { label: '下班倒计时', tab: 'usage', keys: '下班 倒计时 上班 工时 打卡 工作日 周末 发薪日 发薪 工资 时薪 今日已赚 估算 秒 显示 距离下班 距离上班 已下班 休息日 外圈 进度圈 进度环 进度 圈 时间格式 12小时制 24小时制 小时制 上午 下午' },
   window: { label: '挂件窗口', tab: 'window', keys: '窗口 显隐 位置 复位 透明度 穿透 吸附 翻转 避让 任务栏 间距 插件 滚动条 置顶 锁定 贴边 宽度 极简 极简模式 低配 性能 省电 精简' },
+  menu: { label: '挂件菜单', tab: 'window', keys: '菜单 菜单按钮 右键 右上角 对话页 聊天 DeepSeek 预设问题 地址 参数 q search thinking autosend 联网搜索 深度思考 专家模型 自动发送' },
   help: { label: '使用帮助', tab: 'help', keys: '帮助 快捷键 使用说明 故障排查 日志 新手引导 异常 详情 滚动 滚动位置 记住 切分组 切组' },
   backup: { label: '备份与恢复', tab: 'data', keys: '备份 恢复 导出 导入 json 迁移 密码 加密 凭据 气泡 泡泡 素材 待办 专注 记录' },
   privacy: { label: '清除数据', tab: 'data', keys: '清除 数据 隐私 重置 卸载 凭据 挂件 账本 窗口 素材 按压 气泡 泡泡 待办 专注 记录' },
@@ -95,6 +98,7 @@ export const CARD_DEPENDENCIES: Record<string, { warning: string }> = {
   dshIsolate: { warning: '隐藏后无法管理 dsh 插件隔离' },
   dshMarket: { warning: '隐藏后无法浏览/安装 dsh 插件' },
   codex: { warning: '隐藏后无法查看 Codex 用量' },
+  menu: { warning: '隐藏后无法调菜单按钮与「对话页」地址' },
 }
 
 // 按用户自定义顺序排列：order 里出现的项按 order 先后排，其余按传入原序补在后面。
@@ -140,6 +144,7 @@ export const CARD_FOLDS: Record<string, string> = {
   timer: 'focusTimer',
   offwork: 'offwork',
   window: 'window',
+  menu: 'menu',
   help: 'help',
   backup: 'backup',
   privacy: 'privacy',
@@ -180,6 +185,7 @@ export const FOLD_DEFAULTS: Record<string, boolean> = {
   focusTimer: true,
   offwork: true,
   window: true,
+  menu: true,
   dshMain: true,
 }
 

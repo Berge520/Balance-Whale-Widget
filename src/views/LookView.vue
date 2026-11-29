@@ -4,6 +4,8 @@ import { msgCls, type Flash } from '../composables/useFlash'
 import { useFold } from '../composables/useFold'
 import HolidayTableField from '../components/HolidayTableField.vue'
 import PageVisualCard from '../components/PageVisualCard.vue'
+// 「思考气泡」开关 + 三态说明 + 「在挂件上弹一次」：与「按压气泡」卡共用同一份
+import ThinkingBubbleField from '../components/ThinkingBubbleField.vue'
 // 「音效」折叠组（开关 / 音色 / 内置试听 / 音量）：卡内最长的一段，下沉为独立组件
 import LookSoundGroup from './LookSoundGroup.vue'
 import type { SkinGallery, SkinMeta, SoundMeta, SoundRole, WhaleServices } from '../types/services'
@@ -137,6 +139,7 @@ const pageVisualRef = ref<{ cardSummary: string } | null>(null)
 // 搜索态强制展开命中的卡（与资源页 / 计时卡同口径）：否则搜到某个字段，卡片却收着，
 // 只能看到摘要、看不到命中的那一项。搜索期间的临时收起状态不写 localStorage。
 const searchFoldClosed = reactive({ look: false, pageVisual: false })
+
 // 整卡折叠：本卡是「外观」Tab 的第一张、也是最长的一张（大小 / 形象 / 深浅色 + 气泡与文案 +
 // 音效三组），进 Tab 就要滚很久。标题即按钮、默认展开、可收起（沿 dsh 卡的 .card-toggle 范式）。
 // 收起态摘要播报「当前用的形象 + 音效口径」，避免折起来等于把现状藏了。
@@ -266,17 +269,14 @@ const cardSummary = computed(() => {
          外圈样式属「设一次就不再动」的，故下沉到折叠区末尾 -->
     <!-- 极简模式：以下气泡 / 报时 / 菜单按钮 / 气泡配色 / 音效都由宿主 widget-config.js 强制关掉，
          留着只是「勾了也没用」的无效开关，故整组隐藏（关闭极简即回来） -->
-    <label v-if="!cfg.liteMode" class="field row check">
-      <span class="label">思考气泡</span>
-      <input type="checkbox" :checked="cfg.bubbleOn" @change="emit('patch', { bubbleOn: ($event.target as HTMLInputElement).checked })" />
-    </label>
-    <!-- 关掉后不只是「不弹台词」：所有气泡类反馈一起没了，连计时到点的动作条也挂不出来
-         （动作条定位在气泡下缘，见 floating-page.js 的 updateTimerActions）。
-         这句话只在关着时出现 —— 开着的时候说一遍「关掉会怎样」纯属噪音 -->
-    <p v-if="!cfg.liteMode && !cfg.bubbleOn" class="hint">
-      已关闭：不再弹任何气泡 —— 峰谷 / 预算 / 低余额提醒、计时气泡，以及计时到点气泡旁的
-      「休息 / 再来一轮」按钮都跟着消失，只剩系统通知（若开着）。
-    </p>
+    <!-- 思考气泡的开关本体 + 三态说明 + 「在挂件上弹一次」整块收在 ThinkingBubbleField：
+         它是这个总闸的唯一入口（按压气泡卡里那份 2026-11-29 撤掉了，理由见组件文件头） -->
+    <ThinkingBubbleField v-if="!cfg.liteMode"
+                         :value="cfg.bubbleOn"
+                         :model-on="bubbleModelOn"
+                         :theme="cfg.theme"
+                         :services="services"
+                         @change="emit('patch', { bubbleOn: $event })" />
     <label v-if="!cfg.liteMode" class="field row check">
       <span class="label">小鲸鱼报时 <em>（气泡首行显示当前时间）</em></span>
       <input type="checkbox" :checked="cfg.timeBubbleOn" :disabled="bubbleModelOn"
@@ -285,10 +285,7 @@ const cardSummary = computed(() => {
     <!-- 报时与「下班倒计时」可同时开启：倒计时只在最后一张「倒计时页」出现，第一张气泡始终是步骤页 -->
     <p v-if="!cfg.liteMode && bubbleModelOn" class="hint">已启用「按压气泡」，气泡内容由那里的模块决定，本开关失效 —— 报时请在「按压气泡」卡里加一个「报时」模块（如「现在是 {time}」）。</p>
     <p v-else-if="!cfg.liteMode && cfg.offworkOn === true" class="hint">已开启「下班倒计时」，两者可同时生效：倒计时占用最后一张「倒计时页」，第一张气泡仍是步骤页。</p>
-    <label v-if="!cfg.liteMode" class="field row check">
-      <span class="label">挂件右上角菜单按钮 <em>（关掉后悬停不出现；右键点鲸鱼仍可唤出）</em></span>
-      <input type="checkbox" :checked="cfg.menuBtn" @change="emit('patch', { menuBtn: ($event.target as HTMLInputElement).checked })" />
-    </label>
+    <p v-if="!cfg.liteMode" class="hint">挂件菜单按钮、「对话页」地址与预设问题已随菜单整体移到「窗口」分组的「<strong>挂件菜单</strong>」卡（外观卡只留挂件本身长什么样）。</p>
 
     <div v-if="!cfg.liteMode" class="fold">
       <button class="link-btn utils-btn utils-secondary fold-toggle" :aria-expanded="lookFolds.bubble" @click="lookFolds.bubble = !lookFolds.bubble">{{ lookFolds.bubble ? '收起气泡配色与文案' : '气泡配色与文案（主题 · 峰谷 · 节假日表）' }}</button>
