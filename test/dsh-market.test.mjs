@@ -1078,12 +1078,15 @@ function fakeStream(chunks, opts) {
 }
 
 test('readBodyStall：字节一直在来就放行，哪怕总耗时远超停滞阈值', async () => {
-  const res = fakeStream(['ab', 'cd', 'ef', 'gh', 'ij'], { gapMs: 10 })
+  // ⚠️ 余量刻意留够（单次间隔 10ms vs 停滞阈值 30ms，3 倍）：先前用 10ms vs 15ms —— 只差 5ms，
+  //    全量并发跑时一次 CPU 抢占就能让单次 read 迟到 20ms，被误判成「停滞」，于是这条用例时不时红。
+  //    命题没变：总耗时（≈100ms）远超 stallMs，但**每次都有新字节**，仍须放行。
+  const chunks = ['a1', 'b2', 'c3', 'd4', 'e5', 'f6', 'g7', 'h8', 'i9', 'j0']
+  const res = fakeStream(chunks, { gapMs: 10 })
   const buf = await dshMarket._readBodyStall(res, '镜像 tarball', {
-    stallMs: 15, totalMs: 5000, maxBytes: 1024,
+    stallMs: 30, totalMs: 5000, maxBytes: 1024,
   })
-  // 总耗时约 50ms > stallMs 15ms —— 若按「总时长一刀切」这里会失败
-  assert.equal(buf.toString('utf8'), 'abcdefghij')
+  assert.equal(buf.toString('utf8'), chunks.join(''))
 })
 
 test('readBodyStall：中途停住以「连续无新数据」拒绝，并报出已收字节数', async () => {
@@ -1105,9 +1108,10 @@ test('readBodyStall：超体积上限拒绝（异常镜像不能把进程撑死�
 })
 
 test('readBodyStall：整体上限兜底（每 15s 吐一字节的镜像不能永远拖住）', async () => {
+  // 整体上限设得比单次间隔还小：第一个字节到来就已超总时限，判定必然触发（不受调度抖动影响）
   await assert.rejects(
     dshMarket._readBodyStall(fakeStream(['a', 'b', 'c', 'd'], { gapMs: 30 }), '镜像 tarball', {
-      stallMs: 5000, totalMs: 50, maxBytes: 1024,
+      stallMs: 5000, totalMs: 20, maxBytes: 1024,
     }),
     /整体下载超过/,
   )
