@@ -21,6 +21,12 @@ import os from 'node:os'
 import path from 'node:path'
 import { loadLib } from './helpers/lib.mjs'
 
+// ── 日志目录隔离（2026-11-29）：log.js 在模块加载时取 getPath('temp') 当落盘位，
+//    旧写法 `getPath: () => os.tmpdir()` 会把测试日志写进用户真实 %TEMP%\whale-debug.log。
+//    每个测试文件独占一个 mkdtemp 目录，进程结束后清掉。──
+const LOG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-log-backup-'))
+after(() => { try { fs.rmSync(LOG_DIR, { recursive: true, force: true }) } catch (_) {} })
+
 // ── utools 桩 ──
 // store.js 各读函数都有 try/catch 兜底，且写函数都是「先 try 再返回布尔」，
 // 所以桩不需要维护一份真实数据，只要 setItem 的行为可控即可。
@@ -39,7 +45,7 @@ const mem = (m) => ({
 
 globalThis.utools = {
   isDev: () => true,
-  getPath: () => os.tmpdir(),
+  getPath: () => LOG_DIR,
   dbStorage: mem(store),
   dbCryptoStorage: mem(vault),
 }

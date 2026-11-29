@@ -22,13 +22,18 @@ import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { loadLib } from './helpers/lib.mjs'
 
+// ── 日志目录隔离（2026-11-29）：log.js 模块加载时取 getPath('temp') 当落盘位，
+//    旧写法写进用户真实 %TEMP%\whale-debug.log。每文件独占 mkdtemp 目录并清理。──
+const LOG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-log-elevate-'))
+test.after(() => { try { fs.rmSync(LOG_DIR, { recursive: true, force: true }) } catch (_) {} })
+
 // ── utools 桩 ──
 // configure() 的入参是完整配置对象（调用方一律走 syncConfig → readConfig()），
 // 这里挂一个假的 whale:config 存储，让 readConfig() 读出我们想要的开关值，测试路径与线上一致。
 const CONFIG_KEY = 'whale:config'
 let stored = { dshElevated: false }
 globalThis.utools = {
-  getPath: () => os.tmpdir(),
+  getPath: () => LOG_DIR,
   dbStorage: {
     getItem: (k) => (k === CONFIG_KEY ? stored : null),
     setItem: () => {},

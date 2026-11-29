@@ -27,7 +27,9 @@ after(() => {
 process.env.DSH_HOME = tmp
 
 globalThis.utools = {
-  getPath: () => os.tmpdir(),
+  // getPath 指向 tmp：既当 DSH_HOME（process.env 兜底），也让 log.js 把测试日志
+  // 落进本文件独占目录而非用户真实 %TEMP%\whale-debug.log（2026-11-29 修污染）
+  getPath: () => tmp,
   dbStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
   dbCryptoStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
 }

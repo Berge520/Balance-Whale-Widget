@@ -171,6 +171,16 @@ function sanitize(text) {
     .replace(/npm_[A-Za-z0-9]{16,}/g, 'npm_***')
     .replace(/bearer\s+\S+/gi, 'Bearer ***')
     .replace(/(authorization|token|apikey|api-key|password)(["':=\s]+)\S+/gi, '$1$2***')
+    // 键值对形态的凭据键（2026-11-29 审计补漏）：SMTP 授权码 / 通用 secret / authCode 这三类键
+    // 名不在上面的白名单里，却能在错误消息里跟着对象序列化出来（如 notify.js 的 mailPass）。
+    // 沿用「只匹配固定键名 + 分隔符」的保守规则，不揣测无键的裸值。
+    .replace(/(mailpass|authcode|secret)(["':=\s]+)\S+/gi, '$1$2***')
+    // dsh 认证 Cookie：`dsh-auth-<nonce>=v1.<payload>.<sig>` —— 值本身就是会话凭据，
+    // 而且 payload 是 JWT（`.eyJ…` 形态），上面的键值对规则只匹配 `=` 前是固定键名，匹配不到它。
+    // 单独一行按「cookie 名 + = 值」整段吃掉。锚点用值的 `v1.` 前缀（dsh 签名格式，
+    // 见 dsh-cookie.js 注释）而不是 nonce 长度 —— `dsh-auth-` 前缀本身已足够特异，
+    // 不会误伤自然语言；nonce 长短不一，靠长度判断必然漏短的。
+    .replace(/(^|[\s;,])dsh-auth-[A-Za-z0-9_-]+=v1\.[^\s;,]+/gi, '$1dsh-auth-***')
 }
 
 // 重复抑制表：key（level + 归一化后的消息）→ { at: 本窗口起点时间戳, count: 本窗口已折叠条数,

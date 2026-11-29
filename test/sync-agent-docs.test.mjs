@@ -8,12 +8,10 @@ import {
   SKILL_SOURCE,
   buildTargets,
   normalize,
-  renderClaudePointer,
   renderCursorRule,
   renderRuleCopy,
   renderSkillCopy,
   renderTraeRule,
-  renderWindsurfRule,
   runSync,
   readSources,
 } from '../scripts/sync-agent-docs.mjs'
@@ -34,19 +32,6 @@ test('Cursor 规则：frontmatter 在首行且 alwaysApply', () => {
   assert.ok(out.startsWith('---\ndescription: '), 'frontmatter 必须是第一行')
   assert.match(out, /\nalwaysApply: true\n/)
   assert.ok(out.includes('正文一行。'), '必须带上规则正文')
-})
-
-test('Windsurf 规则：trigger 为 always_on', () => {
-  const out = renderWindsurfRule(RULES)
-  assert.ok(out.startsWith('---\ntrigger: always_on\n---\n'))
-  assert.ok(out.includes('正文一行。'))
-})
-
-test('Claude 入口只做 @import，不复制正文', () => {
-  const out = renderClaudePointer()
-  assert.match(out, /^# 项目规则\n/)
-  assert.match(out, /\n@AGENTS\.md\n?$/)
-  assert.ok(!out.includes('正文一行。'))
 })
 
 test('技能副本保留 frontmatter 在首行，注释插在其后', () => {
@@ -70,11 +55,7 @@ test('生成清单覆盖各工具入口，.trae 标记为本地不入库', () =>
   for (const expected of [
     '.trae/rules/project_rules.md',
     '.trae/skills/utools-api/SKILL.md',
-    '.claude/skills/utools-api/SKILL.md',
-    'CLAUDE.md',
     '.cursor/rules/project.mdc',
-    '.windsurf/rules/project.md',
-    'CODEBUDDY.md',
   ]) {
     assert.ok(paths.includes(expected), `清单缺少 ${expected}`)
   }

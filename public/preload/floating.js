@@ -202,7 +202,7 @@ const api = {
   // 光标探测回包（宿主 whale:cursor 推送：{ x, y } 相对窗口左上角，拿不到时为 null）
   onCursor(cb) { on('cursor', cb) },
   // 宿主强制穿透的告知（宿主 whale:force-pass：指针已在窗口矩形外，宿主已把窗口改成穿透态）
-  onForcePass(cb) { on('force-pass', cb) },
+  onForcePass(cb) { on('forcePass', cb) },
   // 复制文本到剪贴板：页面侧没有 utools 全局（它只在 preload 里），统一由这里代劳。
   // 同步返回是否成功，页面据此给出「已复制 / 复制失败」回执
   copyText(text) {

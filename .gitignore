@@ -1,7 +1,6 @@
 # ── 依赖与构建产物 ──
 node_modules
 dist
-dist-ssr
 *.local
 # eslint 加 --cache 时会在根目录落这个缓存（当前 lint 脚本未开）
 .eslintcache
@@ -15,7 +14,6 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
-lerna-debug.log*
 # 插件运行日志：DEV 恒为 true，宿主会往 %TEMP%\whale-debug.log 落盘；
 # 在仓库里复制一份取证的临时文件别提交
 whale-debug*.log
@@ -28,6 +26,7 @@ whale-debug*.log
 !.env.example
 *.pem
 *.key
+*.crt
 *.p12
 *.pfx
 credentials.json
@@ -106,15 +105,11 @@ resources/manifest.json
 .trae/
 # .trae/ 是 Trae 的本地工作区（含市场文案 .trae/market/），整体不入库；
 # 其中的规则 / 技能副本由脚本按需生成，缺了不影响构建。
-# .cursor/ 与 .claude/ 同理：只放行规则 / 技能这两个生成副本，其余本地配置仍不入库。
+# .cursor/ 同理：只放行规则 / 技能这两个生成副本，其余本地配置仍不入库。
 .cursor/*
 !.cursor/rules/
 .cursor/rules/*
 !.cursor/rules/project.mdc
-.claude/*
-!.claude/skills/
-.claude/skills/*
-!.claude/skills/utools-api/
 # .bak-strip/ 是市场文案（.trae/market/）的带版本备份：.trae/ 整体不入库，
 # 这里再放一份防换机器丢失，同样不进仓库
 .bak-strip/

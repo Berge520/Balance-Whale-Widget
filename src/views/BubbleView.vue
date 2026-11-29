@@ -196,7 +196,7 @@ async function doPreview() {
 }
 
 // —— 总开关：与「思考气泡」两回事，各写各的键 ——
-// 「思考气泡」是 cfg 顶层的 bubbleOn（挂件上那些随余额刷新的定点气泡）；
+// 「思考气泡」是 cfg 顶层的 bubbleOn（挂件上那些随余额刷新的定点气泡），入口只在「挂件外观」卡；
 // 本卡是 cfg.bubble.on —— 点小鲸鱼时弹的自定义泡泡队列。两个都开着不会互相覆盖
 function onToggleOn(e: Event) {
   flash.msg = ''
@@ -204,9 +204,6 @@ function onToggleOn(e: Event) {
   resetConfirm.value = false
   const on = (e.target as HTMLInputElement).checked
   emit('patch', { bubble: { on } })
-}
-function onToggleThinking(e: Event) {
-  emit('patch', { bubbleOn: (e.target as HTMLInputElement).checked })
 }
 
 // —— 队列编辑（W1）回抛 ——
@@ -373,10 +370,11 @@ onMounted(() => {
       <span class="label">按压气泡开关</span>
       <input type="checkbox" :checked="bubbleOn" @change="onToggleOn" />
     </label>
-    <label class="field row check">
-      <span class="label">思考气泡 <em>（随余额刷新的定点气泡，与按压气泡互不影响）</em></span>
-      <input type="checkbox" :checked="cfg.bubbleOn" @change="onToggleThinking" />
-    </label>
+    <!-- 这里曾放第二个「思考气泡」开关（2026-10-06 拆卡时复制的一份），2026-11-29 撤掉：
+         按压气泡开着时它被挂件页强制顶开、只能置灰（见 ThinkingBubbleField 文件头），
+         还能用的只剩「按压气泡也关着」这一种，那时主入口就在同一 Tab 上一屏内，没必要留副本。
+         本卡仍要让人知道试播受总闸管着 —— 这条信息交给下面两句提示与试播按钮的 title 承载，
+         不再常驻一个「总闸状态」行（两者都关时才出现，正好是要解释的时候） -->
 
     <p v-if="!bubbleOn" class="hint">
       按压气泡已关闭：挂件按出厂默认队列显示，点气泡逐页翻、末页再点收起；开启后改为播放下面编辑的队列。
@@ -410,7 +408,7 @@ onMounted(() => {
           <button class="utils-btn utils-secondary" type="button" :disabled="!canRedo"
                   title="重做被撤销的编辑（Ctrl+Y）" @click="redo">重做</button>
           <button class="utils-btn utils-secondary" type="button" :disabled="previewing || !widgetVisible || !canPreview || !!timerBlock"
-                  :title="timerBlock || (!canPreview ? '先把上方「思考气泡」或「按压气泡」开关打开，否则挂件不会弹泡' : widgetVisible ? '把当前队列发给挂件真弹一次' : '挂件未显示，先在「窗口」页显示挂件')"
+                  :title="timerBlock || (!canPreview ? '先把「挂件外观」卡的「思考气泡」或本卡的「按压气泡」开关打开，否则挂件不会弹泡' : widgetVisible ? '把当前队列发给挂件真弹一次' : '挂件未显示，先在「窗口」页显示挂件')"
                   @click="doPreview">{{ previewing ? '已试播' : '试播到挂件' }}</button>
           <!-- 恢复默认：两段式确认（首点变「确认恢复默认？」+ 危险色，再点执行；旁边给「取消」），
                范式照 NotifyView 的提醒文案恢复默认。执行前先 pushUndo，仍可 Ctrl+Z 撤回这一次重置 -->
@@ -426,7 +424,8 @@ onMounted(() => {
       挂件未显示，试播发不出去；先去「窗口」页显示挂件。
     </p>
     <p v-if="!canPreview" class="hint">
-      「思考气泡」与「按压气泡」都关着时挂件不弹任何气泡，试播看不到效果；先打开上方任一开关。
+      「思考气泡」与「按压气泡」都关着时挂件不弹任何气泡，试播看不到效果；先打开本卡的「按压气泡」，
+      或去「挂件外观」卡打开「思考气泡」。
     </p>
     <p v-if="timerBlock" class="hint">
       {{ timerBlock }}（挂件页在计时 / 到点气泡期间不接试播）

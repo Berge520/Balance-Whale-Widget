@@ -10,6 +10,8 @@
  *   2. 悬浮窗 preload api.<name>：引用 ⊆ floating.js 暴露的 api 成员
  *   3. 悬浮窗上报通道 whale:<x>：发送 ⊆ ipc.js 的 ipcRenderer.on
  *   4. 悬浮窗接收通道 whale:<x>：host 推送 ⊆ floating.js 的 ipcRenderer.on
+ *   5. floating.js 里 api.onXxx(cb) → on('name', cb) 的 name：必须都是 handlers 里存在的键
+ *      （否则 on() 静默丢弃注册，页面回调永远收不到推送 —— 四关全绿的静默失效）
  * 另有一份显式 ALLOW 清单（三处不同实现、但都确实是「动态、无静态引用」的成员），
  * 且断言清单里**不得有已不存在的条目** —— 否则清单会随代码漂移、慢慢失去意义。
  *
@@ -114,6 +116,23 @@ function floatingApiMembers() {
   const m = src.match(/const api\s*=\s*\{([\s\S]*?)\n\}/)
   assert.ok(m, 'floating.js 里找不到 `const api = { ... }`，解析契约失败')
   return new Set([...m[1].matchAll(/(?:^|[\s,{])([A-Za-z_$][\w$]*)\s*(?:\(|:|,)/gm)].map((x) => x[1]))
+}
+
+// floating.js 的 `const handlers = { init: [], … }` 键集：on(name)/emit(name) 只能往这些键里注册/投递
+function floatingHandlers() {
+  const src = stripComments(read('public/preload/floating.js'))
+  const m = src.match(/const handlers\s*=\s*\{([^}]*)\}/)
+  assert.ok(m, 'floating.js 里找不到 handlers 对象，解析契约失败')
+  return new Set([...m[1].matchAll(/([\w$]+)\s*:\s*\[\]/g)].map((x) => x[1]))
+}
+
+// floating.js 里 on('x') / emit('x') 用到的字面量事件名。
+// 负向后视排除 ipcRenderer.on('whale:…')（成员调用且通道名含冒号，本就不该算事件名）。
+function floatingEventNames() {
+  const src = stripComments(read('public/preload/floating.js'))
+  const set = new Set()
+  for (const m of src.matchAll(/(?<![.\w])(?:on|emit)\(\s*['"]([\w-]+)['"]/g)) set.add(m[1])
+  return set
 }
 
 // 悬浮窗外发通道的**子集**：忽略 `__bridge` / `dev` 这两个非通道数据成员
@@ -222,6 +241,17 @@ test('宿主推给悬浮窗的每个 whale:<x> 通道，floating.js 都要接收
     missing.sort(),
     [],
     '宿主往悬浮窗推了它没接收的通道，推送会被静默丢弃；缺口：\n' + missing.join('\n'),
+  )
+})
+
+test('floating.js 里 on()/emit() 的事件名必须是 handlers 里存在的键', () => {
+  const handlers = floatingHandlers()
+  const names = floatingEventNames()
+  const missing = [...names].filter((n) => !handlers.has(n))
+  assert.deepEqual(
+    missing.sort(),
+    [],
+    '事件名没有对应的 handlers 键，on() 会静默丢弃注册、emit() 找不到订阅者；缺口：\n' + missing.join('\n'),
   )
 })
 

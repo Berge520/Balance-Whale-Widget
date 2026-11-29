@@ -2,13 +2,20 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import os from 'node:os'
+import fs from 'node:fs'
+import path from 'node:path'
 import { loadLib } from './helpers/lib.mjs'
+
+// 日志目录隔离（2026-11-29）：log.js 模块加载时取 getPath('temp') 当落盘位，
+// 旧写法写进用户真实 %TEMP%\whale-debug.log。每文件独占 mkdtemp 目录并清理。
+const LOG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-log-todoremind-'))
+test.after(() => { try { fs.rmSync(LOG_DIR, { recursive: true, force: true }) } catch (_) {} })
 
 const mem = () => { const m = new Map(); return { m, getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, v), removeItem: (k) => m.delete(k) } }
 const storage = mem()
 globalThis.utools = {
   isDev: () => true,
-  getPath: () => os.tmpdir(),
+  getPath: () => LOG_DIR,
   dbStorage: storage,
   dbCryptoStorage: mem(),
 }

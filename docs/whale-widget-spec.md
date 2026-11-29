@@ -60,6 +60,9 @@
 | [11-build-release.md](spec/11-build-release.md) | §十一 续：版本号 / 副本校验 / 自测清单 / CI / 发版 |
 | [12-regressions.md](spec/12-regressions.md) | §十二 已知待修问题（v1.6.2 全量审计留档） |
 | [13-evolution.md](spec/13-evolution.md) | §十三 规模化演进计划（优先级 / 批次 / 每批完成定义） |
+| [display-manager-design.md](display-manager-design.md) | 设计稿：自定义显示功能方案（历史方案，非现行契约） |
+| [guide-dsh-admin.md](guide-dsh-admin.md) | 方案说明：dsh 以管理员身份启动（计划任务免 UAC 备选） |
+| [upstream-reference-report.md](upstream-reference-report.md) | 调研报告：上游 DeepSeek-Balance-Whale-Widget 横向借鉴（一次性交付物） |
 
 ---
 

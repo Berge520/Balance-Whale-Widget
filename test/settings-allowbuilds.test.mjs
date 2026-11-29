@@ -29,9 +29,13 @@ after(() => {
   for (const dir of tmpRoots) fs.rmSync(dir, { recursive: true, force: true })
 })
 
+// 日志目录隔离（2026-11-29）：log.js 模块加载时取 getPath('temp') 当落盘位，
+// 旧写法写进用户真实 %TEMP%\whale-debug.log。这里并入 tmpRoots，随统一清理。
+const LOG_DIR = mkTmp('whale-log-allow-')
+
 // ── utools 桩：settings.js 顶层只需 getPath（log.js 用它定位落盘目录）──
 globalThis.utools = {
-  getPath: () => os.tmpdir(),
+  getPath: () => LOG_DIR,
   dbStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
   dbCryptoStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
 }

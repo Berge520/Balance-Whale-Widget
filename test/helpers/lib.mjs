@@ -28,6 +28,8 @@
  *   const dir = withStub({ utools: utoolsStub({ userData: tmp }) }, baseDir)
  */
 import { createRequire } from 'node:module'
+import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -153,4 +155,44 @@ export function utoolsStub(over = {}) {
     dbCryptoStorage: { getItem: () => null, setItem: () => true, removeItem: () => true },
   }
   return { ...base, ...rest }
+}
+
+/**
+ * 造一个「日志与用户数据落在独占临时目录」的 utools 桩 + 目录清理器。
+ *
+ * 为什么要有它（2026-11-29 修日志污染）：大量测试手写 `getPath: () => os.tmpdir()`，
+ * log.js 在**模块加载时**就取 getPath('temp') 当日志落盘位，直接把测试日志写进
+ * 用户真实的 %TEMP%\whale-debug.log（实测 56 个测试文件共 8 千多行、把真实现场
+ * 挤进轮转 .1）。日志是用户取证材料（log.js 头注释），测试不得污染它。
+ *
+ * 本桩让每个测试文件独占一个 mkdtemp 临时目录，getPath 对**所有键**都返回它
+ * （旧写法 `() => os.tmpdir()` 对所有键返回同一个真实目录，这里只是把目录换成
+ * 独占的，语义不变）；进程结束后由 node:test 的 after 钩子清理。用法：
+ *
+ *   import { utoolsTempStub } from './helpers/lib.mjs'
+ *   const { stub, cleanup } = utoolsTempStub()
+ *   globalThis.utools = {
+ *     ...stub,
+ *     dbStorage: { ... },            // 按需覆盖
+ *   }
+ *   after(() => cleanup())
+ *
+ * @param {object} [over] 覆盖或追加字段（同 utoolsStub；getPath 已固定指向独占目录）
+ * @returns {{ stub: object, cleanup: () => void }}
+ */
+export function utoolsTempStub(over = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-utools-'))
+  const { userData, ...rest } = over || {}
+  const stub = {
+    getPath: () => dir,
+    isDev: () => false,
+    dbStorage: { getItem: () => null, setItem: () => true, removeItem: () => true },
+    dbCryptoStorage: { getItem: () => null, setItem: () => true, removeItem: () => true },
+    ...rest,
+  }
+  if (userData) stub.getPath = (k) => (k === 'userData' ? userData : dir)
+  const cleanup = () => {
+    try { fs.rmSync(dir, { recursive: true, force: true }) } catch { /* 目录已不存在 */ }
+  }
+  return { stub, cleanup }
 }

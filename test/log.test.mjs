@@ -215,6 +215,41 @@ test('sanitize：长度不够的短串不误伤（宁可漏杀不可错杀）', 
   assert.equal(sanitize('npm_abc'), 'npm_abc')
 })
 
+// ⚠️ 为什么这组用例存在（2026-11-29 审计补漏）：
+//    上一组覆盖的是 sk- / gh_ / npm_ / Bearer / 通用键值对五类。审计时用覆盖脚本逐形态
+//    试了 18 种输入，发现 SMTP 授权码键（mailPass）、通用 secret / authCode 键、以及
+//    dsh 认证 Cookie（dsh-auth-<nonce>=v1.<p>.<s>）全都不在掩码白名单里，能原样落盘。
+//    日志是用户会主动贴出来取证的东西（log.js 头注释），这几类一旦随错误消息进日志就是
+//    真泄露 —— SMTP 授权码等同密码、dsh-auth cookie 是会话凭据。
+//    掩码规则走的是与上面完全一致的「固定键名 + 分隔符」白名单思路：
+//      · mailPass / authCode / secret 并入键值对规则；
+//      · dsh-auth-* 单独成行，因为它的值形态是 `v1.<payload>.<sig>`，不是 `key=value`，
+//        键值对规则匹配不到；锚点取 cookie 名 + `=v1.` 前缀（见 log.js 注释），
+//        不靠 nonce 长度 —— nonce 长短不一，靠长度必漏短的。
+test('sanitize：mailPass / authCode / secret 键值对（2026-11-29 审计补漏）', () => {
+  const { sanitize } = loadLog(mkTmp())
+  assert.equal(sanitize('mailPass=myAuthCode123'), 'mailPass=***')
+  assert.equal(sanitize('authCode=1234567890abcdef'), 'authCode=***')
+  assert.equal(sanitize('secret=abcdef1234567890'), 'secret=***')
+  // 无值 / 空串不该被掩成 ***（固定键名 + 值才算数）
+  assert.equal(sanitize('mailPass='), 'mailPass=')
+  assert.equal(sanitize('authCode='), 'authCode=')
+  // 非凭据的 mailHost / 前缀类似的正常词不应误伤
+  assert.equal(sanitize('mailHost=smtp.example.com'), 'mailHost=smtp.example.com')
+})
+
+test('sanitize：dsh 认证 Cookie `dsh-auth-*=v1.*` 被整段掩码（2026-11-29 审计补漏）', () => {
+  const { sanitize } = loadLog(mkTmp())
+  // 短 / 长 nonce 都能掩（锚点是 =v1. 前缀，不靠 nonce 长度）
+  assert.equal(sanitize('dsh-auth-9f8e7d6c=v1.eyJhIjoxfQ.sig'), 'dsh-auth-***')
+  assert.equal(sanitize('dsh-auth-abcdef123456=v1.eyJhbGciOiJIUzI1NiJ9.sig'), 'dsh-auth-***')
+  // 出现在 Set-Cookie / Cookie 头里（前后有 ; 或冒号）同样命中
+  assert.equal(sanitize('Set-Cookie: dsh-auth-abc=v1.x.y; HttpOnly'), 'Set-Cookie: dsh-auth-***; HttpOnly')
+  assert.equal(sanitize('Cookie: dsh-auth-xf3=v1.abc.def; other=1'), 'Cookie: dsh-auth-***; other=1')
+  // 不是 dsh cookie 的普通 cookie 头不被这条规则吃掉（值不是 v1. 开头）
+  assert.equal(sanitize('Set-Cookie: session=abc123; Path=/'), 'Set-Cookie: session=abc123; Path=/')
+})
+
 // ── 12. sanitize：控制字符剔除（防日志注入）──
 //
 // ⚠️ 一条消息里夹 `\n` 会把单条日志伪造成多行 —— 读日志时无法分辨哪行是插件真写的。
