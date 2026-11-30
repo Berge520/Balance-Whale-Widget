@@ -1,13 +1,13 @@
 /*
- * 对话页 URL 拼装的两份实现 + 快速搜索的文本清洗：node --test
+ * 对话页 URL 拼装（单一源）+ 快速搜索的文本清洗：node --test
  *
  * 为什么单测分两层：
  *   ① 行为 —— 「用户设的地址 + 文本 → 真正交给浏览器的 URL」是唯一转换点，错一次就落到错页面
  *      或把字面量 %s 发给服务器；
- *   ② **一致性** —— 页面侧（public/floating-ds-menu.js 的 IIFE，无 require）与宿主侧
- *      （lib/chat-url.js，给「选中文字快速搜索」用）各有一份实现。两份必须逐字一致，
- *      否则「挂件菜单点对话页」和「快捷键搜选中文字」会给出不同的 URL，而没人会发现。
- *      这里把同一批输入喂给两边比对输出，谁改歪了直接红。
+ *   ② **委托一致性** —— 宿主侧（lib/chat-url.js，给「选中文字快速搜索」用）是唯一实现；
+ *      挂件菜单侧（public/floating-ds-menu.js 的 IIFE）经 window.ChatUrlCore 委托同一份。
+ *      早先两边各写一份、靠本测试逐字比对防漂移；现已收敛为单一源，这里改为验证
+ *      「页面侧确实转调了宿主那份」—— 同一批输入喂两边，输出必须逐字相同。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -21,8 +21,10 @@ const require = createRequire(import.meta.url)
 const host = require('../public/preload/lib/chat-url.js')
 const { buildChatUrl: hostBuild } = host
 // ── 页面侧（IIFE：加载期不碰 DOM，只需 window 与 URL）──
+// 线上由 dist/chat-url-core.js 提供 window.ChatUrlCore；这里直接注入单一源模块，
+// 测的是「页面菜单委托给同一实现」，且不依赖 dist 是否构建过。
 const SRC = fs.readFileSync(new URL('../public/floating-ds-menu.js', import.meta.url), 'utf8')
-const sandbox = { window: {}, URL }
+const sandbox = { window: { ChatUrlCore: host }, URL }
 vm.runInNewContext(SRC, sandbox)
 const { buildChatUrl: pageBuild, DEFAULT_URL } = sandbox.window.WhaleDsMenu
 
@@ -63,8 +65,8 @@ test('地址里的参数顺序与 fragment 都保留', () => {
   assert.equal(new URL(out).searchParams.get('q'), 'hi')
 })
 
-// ── 一致性：两份实现必须逐字相同 ──
-test('页面侧与宿主侧拼装结果逐字一致', () => {
+// ── 委托一致性：页面侧必须走单一源，不得再自带一份实现 ──
+test('页面侧转调单一源，与宿主侧拼装结果逐字一致', () => {
   const cases = [
     ['', ''],
     ['', '你好'],
@@ -81,9 +83,16 @@ test('页面侧与宿主侧拼装结果逐字一致', () => {
     assert.equal(
       hostBuild(url, text),
       pageBuild(url, text),
-      `两份实现在 (${JSON.stringify(url)}, ${JSON.stringify(text)}) 上不一致 —— 改了一处别忘了另一处`,
+      `页面侧应委托单一源，(${JSON.stringify(url)}, ${JSON.stringify(text)}) 上却不一致`,
     )
   }
+})
+
+test('页面侧不再自带第二份拼装实现（源码里不得再出现 new URL / searchParams.set）', () => {
+  // 防回归：若有人把 buildChatUrl 实现又抄回 IIFE，委托就名存实亡、漂移会回来。
+  const menuSrc = fs.readFileSync(new URL('../public/floating-ds-menu.js', import.meta.url), 'utf8')
+  assert.equal(menuSrc.includes('searchParams.set'), false, '页面侧不该再自己拼 URL')
+  assert.match(menuSrc, /\.buildChatUrl\(url, prompt\)/, '页面侧应转调 ChatUrlCore（经 CORE 变量）')
 })
 
 // ── 快速搜索的纯函数 ──

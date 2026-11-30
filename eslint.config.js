@@ -23,6 +23,7 @@ export default defineConfig([
     'node_modules/**',
     'public/bubble-render.js',
     'public/offwork-core.js',
+    'public/chat-url-core.js',
     'public/resources/**',
   ] },
 

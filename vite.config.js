@@ -19,6 +19,7 @@ export const SKIP_PUBLIC_FILES = new Set([
   'preload/dev-reload.js',
   'bubble-render.js',
   'offwork-core.js',
+  'chat-url-core.js',
 ])
 
 // public/shared/ 是「共享素材」的单张下载源（scripts/export-shared-assets.mjs 导出，
@@ -161,6 +162,11 @@ export async function buildSharedIifeFiles(outDir, projectRoot = PROJECT_ROOT) {
       outfile: path.resolve(projectRoot, outDir, 'offwork-core.js'),
       globalName: 'OffworkCore',
     },
+    {
+      entry: path.resolve(projectRoot, 'public', 'preload', 'lib', 'chat-url.js'),
+      outfile: path.resolve(projectRoot, outDir, 'chat-url-core.js'),
+      globalName: 'ChatUrlCore',
+    },
   ]
   await Promise.all(jobs.map(async (job) => {
     const result = await esbuild.build({
@@ -219,12 +225,14 @@ function injectBubbleCss() {
   }
 }
 
-// 两份悬浮窗共享的纯逻辑源码，构建期用 esbuild 打成 IIFE（悬浮窗页面是 file:// 下的普通
+// 悬浮窗共享的纯逻辑源码，构建期用 esbuild 打成 IIFE（悬浮窗页面是 file:// 下的普通
 // script，不能用 ES module）：
 //   · src/bubble/bubble-render.js → dist/bubble-render.js（全局 BubbleRender）
 //   · public/preload/lib/offwork.js → dist/offwork-core.js（全局 OffworkCore）
 //     —— 时间算法与宿主共用同一份源码（宿主 require 同一文件做配置归一）。
-// floating.html 在两份正常页面脚本之前加载它们。
+//   · public/preload/lib/chat-url.js → dist/chat-url-core.js（全局 ChatUrlCore）
+//     —— 对话页 URL 拼装单一源，宿主 require 与挂件页共用，消除两份实现漂移。
+// floating.html 在正常页面脚本之前加载它们。
 // esbuild 取 Vite 的传递依赖（node_modules 顶层提升副本），不单独进 package.json。
 // 不压缩：与 dist 里其他原样文件一致，标识符不混淆便于排障（注释会被 esbuild 剥掉，源文件保留）。
 // 放 closeBundle 而非 writeBundle：watch 模式下每次重建都会触发，产物始终跟源文件同步。

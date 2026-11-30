@@ -128,7 +128,7 @@ npm run dev      # 启动 Vite HMR、watch build 与开发态自动重载
 
 等待 `[whale][dev] ready` 后，在 uTools 中打开 **开发者工具** → 新建项目，**插件入口选择本项目的 `public/plugin.json` 完整文件路径**：`E:\Github\AI\Balance-Whale-Widget\public\plugin.json`，然后点击「安装（开发模式）」并「打开」。若项目原来指向 `dist/`，先改为 public 清单并重启一次开发插件。设置页随后由 `http://127.0.0.1:5173` 直接加载。若重启后仍复用旧实例，可在开发者工具项目的应用开发界面点击右上角设置图标，开启「退出到后台立即结束运行」，避免后台进程继续持有旧代码。
 
-改了 `src/` 后 `npm run dev` 会通过 Vite HMR 自动更新设置页；`preload/` 与静态资源直接以 `public/` 为插件根目录使用，同时增量同步到 `dist/`；挂件脚本和资源变化会尝试清理 preload 缓存并重载对应页面，其中 preload 是否在重载后重新执行仍需真机验证。开发态 IIFE（`public/bubble-render.js`、`public/offwork-core.js`）与共享缩略图（`public/resources/thumbs/`）由开发命令生成，其中缩略图源变更或删除会同步到 public 并触发设置页重载。`public/plugin.json` 修改仍需手动重启插件。正常停止开发不会改写清单；发布构建仍输出到 `dist/`，并排除开发桥接、public 生成 IIFE 与 public 开发态缩略图目录，dist 缩略图仍由仓库根 `resources/thumbs/` 生成。
+改了 `src/` 后 `npm run dev` 会通过 Vite HMR 自动更新设置页；`preload/` 与静态资源直接以 `public/` 为插件根目录使用，同时增量同步到 `dist/`；挂件脚本和资源变化会尝试清理 preload 缓存并重载对应页面，其中 preload 是否在重载后重新执行仍需真机验证。开发态 IIFE（`public/bubble-render.js`、`public/offwork-core.js`、`public/chat-url-core.js`）与共享缩略图（`public/resources/thumbs/`）由开发命令生成，其中缩略图源变更或删除会同步到 public 并触发设置页重载。`public/plugin.json` 修改仍需手动重启插件。正常停止开发不会改写清单；发布构建仍输出到 `dist/`，并排除开发桥接、public 生成 IIFE 与 public 开发态缩略图目录，dist 缩略图仍由仓库根 `resources/thumbs/` 生成。
 
 ### 方式三：打包安装
 

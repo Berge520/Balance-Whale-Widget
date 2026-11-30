@@ -3,7 +3,10 @@
 // 有未至之境视频时作为全屏背景（4.2s 后淡出），没有则播轻量 HUD 片头（1.6s）。
 // 点击 / 任意按键 / Esc 跳过；reduce 只关闭转场与 CSS 扫描动画，视频仍播放（片头是用户显式开启的功能）。
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import logoUrl from '../assets/logo.png'
+// logo 与 plugin.json 用的是同一张图（public/logo.png）。早先这里 import src/assets/logo.png，
+// Vite 会把它再收编成 assets/logo--*.png，发行包里躺着两份一模一样的 85KB 图。
+// 改走 BASE_URL 指向包内那一份：base:'./' 下构建期为 './'、dev server 为 '/'，拼出来都对。
+const logoUrl = import.meta.env.BASE_URL + 'logo.png'
 
 const props = defineProps<{
   // 未至之境视频的 blob URL（可无）；有则作为片头背景

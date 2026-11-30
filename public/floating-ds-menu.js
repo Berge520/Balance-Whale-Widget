@@ -29,41 +29,18 @@
  *   就整段丢掉，交给「预设问题」那一栏去填真实文本。
  */
 (function () {
-  // 内置默认地址：与加参数能力之前完全一致
-  var DEFAULT_URL = 'https://chat.deepseek.com/'
+  // 地址拼装走单一源：构建期把 public/preload/lib/chat-url.js 打成 dist/chat-url-core.js
+  // （全局 ChatUrlCore），宿主「选中文字快速搜索」与本页「对话页」按钮共用同一份实现。
+  // 早先这里自带一份几乎逐字相同的 buildChatUrl、靠测试比对防漂移；改成单一源后漂移从根上消失。
+  var CORE = window.ChatUrlCore || null
+  var DEFAULT_URL = CORE ? CORE.DEFAULT_CHAT_URL : 'https://chat.deepseek.com/'
+  function buildChatUrl(url, prompt) {
+    // 理论上 floating.html 先加载 chat-url-core.js，CORE 必在；兜底只为极端加载顺序下不抛错
+    return CORE ? CORE.buildChatUrl(url, prompt) : DEFAULT_URL
+  }
   // 用户设置（由页面 applyConfig 同步进来）
   var cfgUrl = ''
   var cfgPrompt = ''
-
-  /**
-   * 把「用户设的地址 + 预设问题」拼成最终要打开的网址。纯函数，便于单测。
-   *
-   * 规则（按顺序）：
-   *   1. 地址留空 → 用内置默认地址；填了但**不是 http(s)** → 视为无效，回落默认地址
-   *      （宿主也会再校验一次 http(s)，这里先挡是为了不让「填错」变成「点了没反应」）
-   *   2. 预设问题非空 → 覆盖 q 参数（不追加第二个 q：同名参数的服务端取哪个不可控）
-   *   3. 其余参数原样保留、顺序不动 —— 用户怎么填就怎么发，插件不猜他的意图
-   * @param {string} url 用户设的地址（可能为空 / 含参数）
-   * @param {string} prompt 用户设的预设问题（可能为空）
-   * @returns {string} 可交给宿主打开的 http(s) 地址
-   */
-  function buildChatUrl(url, prompt) {
-    var base = String(url || '').trim()
-    if (!/^https?:\/\//i.test(base)) base = DEFAULT_URL
-    var q = String(prompt || '').trim()
-    if (!q) return base
-    // 用 URL 解析而不是字符串拼接：保留 fragment / 已有参数，且编码由浏览器负责
-    var u
-    try {
-      u = new URL(base)
-    } catch (err) {
-      // 连 URL 都构造不出来（地址里混了非法字符）：退成最朴素的拼接，至少别把预设问题丢掉。
-      // 分隔符按「已有 query 就补 &」判，避免出现两个 ?
-      return base + (base.indexOf('?') >= 0 ? '&' : '?') + 'q=' + encodeURIComponent(q)
-    }
-    u.searchParams.set('q', q)
-    return u.toString()
-  }
 
   // 点击要打开的地址：每次都按当前设置现算（设置页改完立刻生效，无需关菜单重开）
   function currentUrl() {

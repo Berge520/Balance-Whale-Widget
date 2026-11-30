@@ -1,12 +1,12 @@
 /**
- * DeepSeek 对话页 URL 拼装（宿主侧纯函数，零依赖）。
+ * DeepSeek 对话页 URL 拼装（纯函数，零依赖，单一源）。
  *
- * 为什么单独成文件：两处要同一套规则 ——
+ * 两处要同一套规则 ——
  *   ① 挂件菜单「对话页」按钮（页面侧 public/floating-ds-menu.js，IIFE 不能 require）；
- *   ② 「选中文字快速搜索」（宿主侧 lib/quick-search.js，要按同样规则把用户文本拼成 q）。
- * 页面那份必须自带一份实现（IIFE 无 require），两份**由 test/chat-url.test.mjs 比对钉住**：
- * 同一批输入喂给两边，输出必须逐字相同，谁改歪了测试直接红（本文件不设额外截断/规整，
- * 否则「一致性」立刻失效 —— 长度上限放在调用方 quick-search.js 的 MAX_QUERY_LEN）。
+ *   ② 「选中文字快速搜索」（宿主侧 lib/quick-search.js，把用户文本拼成 q）。
+ * 本文件是唯一实现：宿主 require 它；挂件页经构建期 esbuild 打成 dist/chat-url-core.js
+ * （全局 window.ChatUrlCore，与 offwork-core.js 同构）复用同一份源码 —— 不再各写一份靠测试比对。
+ * 本文件不设额外截断/规整（长度上限放在调用方 quick-search.js 的 MAX_QUERY_LEN）。
  *
  * ⚠️ 这些参数（q / search / thinking / m / autosend）来自社区逆向与实测总结，**不是官方公开 API**，
  * 网页版改版就可能失效 —— 所以本文件不硬编码任何参数名，只做「把用户给的值塞进 URL」这一件事。

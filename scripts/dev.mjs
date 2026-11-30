@@ -140,13 +140,15 @@ function watchDevAssets({ isClosing, acquireWriter }) {
       enqueue(async () => {
         if (!exists()) removeDistPath(relative)
         else syncPublicAssets(DIST_DIR, ROOT)
-        const touchesOffwork = absolute === OFFWORK_DIR
+        // 共享 IIFE 的源都在 preload/lib/ 下（offwork.js / chat-url.js），任一改动都要重建
+        // 全部产物（buildSharedIifeFiles 一次生成 offwork-core / chat-url-core / bubble-render）。
+        const touchesSharedIife = absolute === OFFWORK_DIR
           || isWithin(absolute, OFFWORK_DIR)
           || isWithin(OFFWORK_DIR, absolute)
         if (!fs.existsSync(OFFWORK_SOURCE)) {
           removeDistPath('offwork-core.js')
           fs.rmSync(path.join(PUBLIC_ROOT, 'offwork-core.js'), { force: true })
-        } else if (touchesOffwork && !['unlink', 'unlinkDir'].includes(event)) {
+        } else if (touchesSharedIife && !['unlink', 'unlinkDir'].includes(event)) {
           await Promise.all([
             buildSharedIifeFiles(DIST_DIR, ROOT),
             buildSharedIifeFiles(PUBLIC_ROOT, ROOT),

@@ -8,15 +8,19 @@
  *
  * 加载方式：该文件是 IIFE，挂 window.WhaleDsMenu；加载期不碰 DOM（只 create() 里用），
  * 所以用 vm + 假 window 就能在 node 里跑，不需要 jsdom。
+ * 地址拼装委托给单一源 window.ChatUrlCore（线上由 dist/chat-url-core.js 提供）——
+ * 这里直接把源模块预置进沙箱，测的就是真实实现，也不依赖 dist 是否构建过。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import vm from 'node:vm'
+import { createRequire } from 'node:module'
 
+const require = createRequire(import.meta.url)
 const SRC = fs.readFileSync(new URL('../public/floating-ds-menu.js', import.meta.url), 'utf8')
 // 沙箱里也放 URL：模块要用它拼参数，而 vm 的新 context 不带 Node 的 WHATWG 全局
-const sandbox = { window: {}, URL }
+const sandbox = { window: { ChatUrlCore: require('../public/preload/lib/chat-url.js') }, URL }
 vm.runInNewContext(SRC, sandbox)
 const menu = sandbox.window.WhaleDsMenu
 const { buildChatUrl, DEFAULT_URL } = menu

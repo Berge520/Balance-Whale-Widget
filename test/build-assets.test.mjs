@@ -22,6 +22,7 @@ test('ESLint 忽略 public 开发态生成文件但不忽略页面源码', async
   const eslint = new ESLint()
   assert.equal(await eslint.isPathIgnored(path.resolve('public/bubble-render.js')), true)
   assert.equal(await eslint.isPathIgnored(path.resolve('public/offwork-core.js')), true)
+  assert.equal(await eslint.isPathIgnored(path.resolve('public/chat-url-core.js')), true)
   assert.equal(await eslint.isPathIgnored(path.resolve('public/resources/thumbs/dev.webp')), true)
   assert.equal(await eslint.isPathIgnored(path.resolve('public/floating.js')), false)
 })
@@ -93,6 +94,7 @@ test('public 同步剥离开发清单的 development 字段，并排除开发桥
   fs.writeFileSync(path.join(root, 'public', 'preload', 'dev-reload.js'), 'development only')
   fs.writeFileSync(path.join(root, 'public', 'bubble-render.js'), 'generated')
   fs.writeFileSync(path.join(root, 'public', 'offwork-core.js'), 'generated')
+  fs.writeFileSync(path.join(root, 'public', 'chat-url-core.js'), 'generated')
   fs.mkdirSync(path.join(root, 'public', 'resources', 'thumbs'), { recursive: true })
   fs.writeFileSync(path.join(root, 'public', 'resources', 'thumbs', 'dev.webp'), 'development only')
 
@@ -105,6 +107,7 @@ test('public 同步剥离开发清单的 development 字段，并排除开发桥
   assert.equal(fs.existsSync(path.join(out, 'preload', 'dev-reload.js')), false)
   assert.equal(fs.existsSync(path.join(out, 'bubble-render.js')), false)
   assert.equal(fs.existsSync(path.join(out, 'offwork-core.js')), false)
+  assert.equal(fs.existsSync(path.join(out, 'chat-url-core.js')), false)
   assert.equal(fs.existsSync(path.join(out, 'resources')), false)
 })
 
