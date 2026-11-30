@@ -162,6 +162,11 @@
 }
 .field.row select {
   flex: 1;
+  /* 长标签（带 <em> 说明，如「打开 Web UI 时用（只影响…）」）按 max-content 占位时，
+     basis=0 的 select 会在窄容器里被压到只剩边框宽度，选项文字完全看不见。
+     给一个可读下限，让超长标签靠 overflow-wrap:anywhere 自己换行收缩，select 守住宽度。
+     外圈粗细的 select.auto 另有 min-width:84px（特异性更高），不受此值影响。 */
+  min-width: 150px;
 }
 .field.check {
   justify-content: flex-start;
