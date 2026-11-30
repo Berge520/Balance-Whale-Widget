@@ -23,7 +23,7 @@ const UPDATE_CHECK_URLS = [UPDATE_CHECK_RAW, UPDATE_CHECK_PROXY]
 const UPDATE_DIRECT_TIMEOUT_MS = 5000
 // 当前插件版本。uTools 未提供读取插件自身版本的 API，此处由 scripts/sync-version.mjs
 // 在构建前从 package.json 的 version 自动写入，无需手动维护
-const PLUGIN_VERSION = '1.17.2'
+const PLUGIN_VERSION = '1.17.3'
 const UPDATE_TTL_MS = 12 * 3600 * 1000
 
 const MIN_SCALE = 0.6
