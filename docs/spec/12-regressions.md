@@ -68,6 +68,14 @@
 | [floating-page.js](file:///e:/Github/AI/Balance-Whale-Widget/public/floating-page.js) `rowTimerHistory` | 「最近计时」**必须在 `rowTimerConfirm` 之前 append**：放弃确认问的是「要不要放弃这一轮」，被别的行隔开就看不出在问谁（`test/focus-todo-hub.test.mjs` 的组顺序断言与相邻断言两处钉住）。数据只来自 `whale:focus-session` 单条回推，**不另建历史存储** —— 计时状态机只有一条，另起一本账会让同一件事有两本；时间格式复用页面已有的 `fmtHm`，别再造一个 |
 | [ipc.js](file:///e:/Github/AI/Balance-Whale-Widget/public/preload/lib/ipc.js) `whale:focus-session` | 回推取**裁剪后的末条**（`normSessions` 已按结束时刻升序排过），发送失败只 `logErr` 不影响记账。`floating.js` 的 `handlers` 表必须有 `focusSession: []` —— 漏了 `on()` 会静默丢弃，页面表现为「最近计时永远空白」且无任何报错 |
 
+### 12.3.2 外部 dsh 识别：管理员启动 + 短命令（2026-11-30）
+
+| 位置 | 结论（不要回退） |
+|---|---|
+| [dsh.js](file:///e:/Github/AI/Balance-Whale-Widget/public/preload/lib/dsh.js) `externalPid` / `portOccupiedByOther`、`probePort` | 挂件/设置页认「别的终端跑的 dsh」原本只靠**进程命令行**（`looksLikeDsh`：命令行里有 `@deepseek-ai/dsh` 路径）。用户报「外部终端**以管理员身份**启动 dsh 后挂件显示未运行、启动按钮还被禁用」，两条洞叠加：① **管理员权限墙** —— 高完整性进程的命令行普通权限插件读不到（wmic / CIM 返回空），`looksLikeDsh` 判 `null` → 认不出；② **短命令漏判** —— 终端里敲的多是 `dsh web` / `dsh.cmd web`，命令行里没有完整路径。修法：`probePort` 并行加第四路**本机 HTTP 指纹**（`dsh-web.js` 的 `probeDshWeb`，GET 配置端口首页认 dsh 认证页的 `dsh-device-pairing` / `Connect to this Host` 字样），不读进程、不受权限墙限制，写进 `probe.webDsh`；`externalPid` 的判据变成「命令行证明 **或** HTTP 指纹证明」，且**仍要求进程名像 node/dsh**（光凭 HTTP 指纹不认，避免把端口上随便一个能吐 HTML 的程序说成 dsh）。`portOccupiedByOther` 同步：HTTP 指纹认出是 dsh 就不再报「非 dsh 占用」。⚠️ `probe.webDsh` 必须在 `resetProbe()` 与 `configure()` 换端口时清零，否则残留 true 会误判。`test/dsh-port-change.test.mjs` / `test/dsh-web-alive.test.mjs` 钉住 |
+| [dsh-web.js](file:///e:/Github/AI/Balance-Whale-Widget/public/preload/lib/dsh-web.js) `looksLikeDshCli` | 管理员终端短命令正则（`dsh web` / `dsh.cmd web` / `dsh.exe` / `node dsh web`）必须**锚定行首且后接空白或结尾**：否则普通程序命令行里带个 dsh 字样（`node my-dsh-tool.js`、`foo --name=dsh`）就会被误认成 dsh —— 这正是旧判据「只看进程名把裸 node 探针说成外部 dsh」的反面。`dsh.js` 的 `looksLikeDsh` 完整路径正则与本函数组合；`test/diagnostics.test.mjs` 的正反例钉住 |
+| [useDshStatus.ts](file:///e:/Github/AI/Balance-Whale-Widget/src/composables/dsh/useDshStatus.ts) `dshStatus(deep)` | 首次进「开发者」Tab 曾显示「未运行」、二次进入才对。根因：宿主 `dshStatus()`（`settings/dsh-core.js`）是「异步触发 `probePort` + **立即回旧快照**」，首帧读到的是空缓存；而探测在管理员场景要 wmic 失败回退 CIM（实测 185ms+137ms）+ netstat/tasklist/父链上溯 + HTTP 指纹，单次 600ms 补读早于探测完成。改成**链式多点补读**（0.5/1.7/3.7s），探到 `external \|\| running \|\| portOther` 即停，全部走 `laterStatus` 登记（卸载时清）。⚠️ 不要退回单点 `setTimeout`：既会在已卸载组件上写状态，又赌不对探测耗时。`test/dsh-status.test.mjs` 钉住 |
+
 ### 12.4 待修（未处理）
 
 | # | 位置 | 问题 | 处置建议 |

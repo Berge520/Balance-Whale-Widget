@@ -10,7 +10,7 @@
 //
 // ⚠️ 不反向 require ../useDsh：所有跨域读值（flash / 横幅 / 日志 / 版本标记 / 动作发起人）一律注入。
 // ⚠️ 快照对象 `dsh` 仍由本域创建并对外交出同一个引用（市场进度子域往里写 log 喂「运行详情」卡）。
-import { onUnmounted, reactive, ref, watch } from 'vue'
+import { onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { type Flash } from '../useFlash'
 import { type ServicesDshView } from '../../types/services-domain'
 import { useDshLog } from './useDshLog'
@@ -170,10 +170,25 @@ export function useDshStatus(opts: {
   function dshStatus(deep = false) {
     try {
       dshApply(services.dsh.status?.())
-      // 宿主是异步探测端口的：顺手再读一次，才能拿到「外部 dsh 在不在」的真实结果。
-      // 走 laterStatus 登记：首次进「开发者」Tab 会调 dshStatus(true)，
-      // 用户若在这 600ms 内关掉设置窗，未登记的定时器会继续在已卸载组件上写状态
-      if (deep) laterStatus(() => { try { dshApply(services.dsh.status?.()) } catch (err) {} }, 600)
+      // 宿主是异步探测端口的（netstat + tasklist + wmic 失败回退 CIM + 本机 HTTP 指纹），
+      // 首帧 status() 读到的是**上一次缓存**（首次为空）→ 卡片显示「未运行」。
+      // 单次 600ms 补读不够：管理员启动的进程 wmic 拿不到命令行必走 CIM，叠加父链上溯，
+      // 探测常超 600ms —— 用户得二次进 Tab 才看到「外部 dsh」（2026-11-30 实测）。
+      // 改为链式补读：每次读后若已探到「外部 dsh / 运行中 / 端口被占」就停，否则按间隔续读。
+      // 全部走 laterStatus 登记：首次进「开发者」Tab 触发，用户中途关掉设置窗时
+      // onUnmounted 会清掉未到点的定时器，不在已卸载组件上写状态。
+      if (deep) {
+        const follow = (delays: number[]) => {
+          if (dsh.external || dsh.running || dsh.portOther) return // 探到结果就停
+          const next = delays[0]
+          if (next === undefined) return
+          laterStatus(() => {
+            try { dshApply(services.dsh.status?.()) } catch (err) {}
+            follow(delays.slice(1))
+          }, next)
+        }
+        follow([500, 1200, 2000]) // 累计 0.5s / 1.7s / 3.7s，衔接 4s 常规轮询
+      }
     } catch (err) {}
     dshSettle()
   }
@@ -255,6 +270,11 @@ export function useDshStatus(opts: {
     dshPolling.start()
   }
   watch(activeTab, dshSyncPolling)
+  // 挂载时若已经在「开发者」Tab（上次记住的 whale:lastTab 就是 dev），watch 不会触发，
+  // 探测链一次都不跑 —— 卡片会一直停在初始「未获取」，直到用户手动刷新 / 切走再切回。
+  // onMounted 补调一次：此刻 setDshStatusDeps 早已在 useDsh 同步构造段注入完（468 行），
+  // 不会踩 dshAutoRefresh / dshQueryVersions 的 TDZ —— 这也是 watch 不能加 immediate 的原因。
+  onMounted(dshSyncPolling)
 
   // 卸载时务必停表：定时器持有组件闭包，不停会一直空跑；顺带清掉未到点的延迟刷新（见 laterStatus），
   // 设置窗关掉后这些回调不该再跑

@@ -368,20 +368,21 @@ function bindOutput(child) {
 // ──────────────────────────────────────────────
 // gen = 探测轮次号：force 允许两轮并存，只让**最新一轮**写结果，
 // 否则先发起（但更旧）的那轮后回来会把新结果覆盖回去。
-const probe = { pid: 0, port: 0, name: '', cmdline: '', cmdlineKnown: false, at: 0, busy: false, waiters: [], selfOwned: false, gen: 0 }
+// webDsh = 配置端口 HTTP 指纹是否认出 dsh（走本机 socket，不受进程权限墙限制）。
+const probe = { pid: 0, port: 0, name: '', cmdline: '', cmdlineKnown: false, webDsh: false, at: 0, busy: false, waiters: [], selfOwned: false, gen: 0 }
 function isDshName(name) { return /^(node|dsh)(\.exe)?$/i.test(String(name || '').trim()) }
 // 命令行里出现这些字样才算「这确实是 dsh」：只看进程名（node.exe）不够，任何 Node 程序都叫 node.exe。
 // 本机实测（2026-09-22）一个裸 `node -e "net.createServer().listen(3080)"` 占住 dsh 端口，进程名同样是
 // node.exe，旧判据把它报成「端口上已有外部 dsh 在运行」，用户按提示去「接管」必然失败。
 // 真 dsh 长这样：`"D:\nodejs\node.exe" ...\@deepseek-ai\dsh\lib\bin.js web --no-open`
 const DSH_CMDLINE_RE = /(@deepseek-ai[\\/]dsh|dsh[\\/](lib[\\/])?bin\.js|[\\/]dsh\.(cmd|exe|js)\b|@deepseek-ai[\\/]dsh-)/i
-// 纯函数，便于单测：命令行能否证明「这是 dsh」。
-// 返回 true / false / null（null = 判不出来，调用方按 D26 报「无法确认」）
+// 纯函数：命令行能否证明「这是 dsh」，三态 true/false/null（null=判不出来，D26 报「无法确认」）。
+// 完整路径在此判；管理员终端的短命令（dsh web / dsh.cmd）在 dsh-web 判。
 function looksLikeDsh(cmdline) {
   if (cmdline == null) return null
   const s = String(cmdline).trim()
   if (!s) return null
-  return DSH_CMDLINE_RE.test(s)
+  return DSH_CMDLINE_RE.test(s) || dshWeb.looksLikeDshCli(s)
 }
 // netstat -ano（Windows）/ lsof（POSIX）输出 → 监听 state.port 的 pid
 // ⚠️ 本地地址必须按最后一个冒号切出纯端口号再比：旧写法用 indexOf(':' + port) 做子串匹配，
@@ -759,11 +760,8 @@ function resetProbe() {
   probe.gen++ // 在飞的那一轮回来时 stale() 判真，不会把结果写回已复位的状态
   probe.pid = 0
   probe.port = state.port
-  probe.name = ''
-  probe.cmdline = ''
-  probe.cmdlineKnown = false
-  probe.at = 0
-  probe.selfOwned = false
+  probe.name = ''; probe.cmdline = ''; probe.cmdlineKnown = false; probe.webDsh = false
+  probe.at = 0; probe.selfOwned = false
 }
 // 让本轮结束：最新的轮次清空队列并发通知；旧轮只回调自己那个 cb（给旧值也比永不回调好）。
 // ⚠️ 回放前必须 probe.busy = false：否则闸门还关着，被回放的调用方（watchReady 每 1.2s 一轮）若在
@@ -800,15 +798,14 @@ function probePort(cb, force) {
     const pid = err ? 0 : parsePortPid(stdout)
     if (!pid) {
       if (!stale()) {
-        probe.pid = 0; probe.port = state.port; probe.name = ''; probe.cmdline = ''; probe.cmdlineKnown = false; probe.at = Date.now(); probe.selfOwned = false
+        probe.pid = 0; probe.port = state.port; probe.name = ''; probe.cmdline = ''; probe.cmdlineKnown = false; probe.webDsh = false; probe.at = Date.now(); probe.selfOwned = false
         probe.busy = false
       }
       flushProbe(cb, myGen)
       return
     }
-    // 名字 / 命令行 / 父链归属各跑一次 execFile（串行会叠加多次进程创建开销，各约 100–300ms），
-    // 这里并行发起、都回来才算探测完成。父链只在监听 pid 不等于插件 pid 时才需要真查。
-    let left = 3
+    // 名字/命令行/父链各一次 execFile + 第四路本机 HTTP 指纹（不受管理员权限墙限制），并行发起
+    let left = 4
     const done = () => {
       if (--left > 0) return
       if (!stale()) { probe.busy = false; probe.pid = pid; probe.port = state.port; probe.at = Date.now() }
@@ -826,6 +823,9 @@ function probePort(cb, force) {
       if (!stale()) probe.selfOwned = self
       done()
     })
+    dshWeb.probeDshWeb(DSH_HOST, state.port, 1200).then(
+      (yes) => { if (!stale()) probe.webDsh = yes; done() },
+      () => { if (!stale()) probe.webDsh = false; done() })
   })
 }
 // 结束外部 dsh：命令返回码 + 复查，如实反馈；
@@ -988,7 +988,9 @@ function externalPid() {
   // 已由 probe.selfOwned 异步算好；这里同步读结果，未算好时保守当「不是自己的」
   if (probe.selfOwned) return 0
   if (!isDshName(probe.name)) return 0
-  return looksLikeDsh(probe.cmdline) === true ? probe.pid : 0
+  // 命令行（常规终端）或 HTTP 指纹（管理员终端，命令行受权限墙读不到）任一证明是 dsh 即可。
+  // 名字仍须像 node/dsh，避免把端口上随便一个能吐 HTML 的程序说成 dsh。
+  return looksLikeDsh(probe.cmdline) === true || probe.webDsh === true ? probe.pid : 0
 }
 // 非 dsh 进程占着 dsh 端口时不允许结束（避免误杀别的程序）。
 // 分两种「非 dsh」：
@@ -1000,6 +1002,7 @@ function portOccupiedByOther() {
   // 与 externalPid 同理：本插件启动的那份监听着 dsh 端口时，不能算「别人占用」
   if (probe.selfOwned) return ''
   if (!isDshName(probe.name)) return probe.name || '未知进程'
+  if (probe.webDsh === true) return '' // HTTP 指纹认出是 dsh → 不是「别人占用」
   return looksLikeDsh(probe.cmdline) === false ? (probe.name || 'node') : ''
 }
 // ── 插件自己那份 dsh：装在插件数据目录，不依赖全局安装，也不受 npx 缓存影响 ──
@@ -1272,9 +1275,7 @@ function configure(cfg) {
     state.extPid = 0
     state.extName = ''
     probe.pid = 0
-    probe.name = ''
-    probe.cmdline = ''
-    probe.cmdlineKnown = false
+    probe.name = ''; probe.cmdline = ''; probe.cmdlineKnown = false; probe.webDsh = false
     probe.selfOwned = false
     // probe.port 记「这份结果属于哪个端口」：不清就会残留旧端口，按它比对的判定换端口后恒假
     probe.port = port

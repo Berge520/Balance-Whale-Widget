@@ -50,6 +50,18 @@ test('后置注入：靠前的域不许把靠后声明的状态当实参传（TD
   assert.ok(parent.indexOf('setDshStatusDeps({') > i, '注入点必须在构造点之后')
 })
 
+// 挂载时若已在「开发者」Tab（记住的 whale:lastTab=dev），watch 不触发 → 探测链一次都不跑，
+// 卡片停在「未获取」。必须在 onMounted 补调一次 dshSyncPolling（2026-11-12 修、第八批拆分漏搬、
+// 2026-11-30 补回）。watch 不能加 immediate（回调引用后置注入的 dshAutoRefresh/dshQueryVersions 会踩 TDZ）。
+test('挂载时已在 dev：onMounted 补调 dshSyncPolling，且 watch 不加 immediate', () => {
+  const status = strip(read('src/composables/dsh/useDshStatus.ts'))
+  assert.match(status, /onMounted\(dshSyncPolling\)/, '挂载时必须补调一次，覆盖记忆停在 dev 的场景')
+  assert.match(status, /watch\(activeTab, dshSyncPolling\)/, 'Tab 切换仍要启停')
+  assert.doesNotMatch(status, /watch\(activeTab,\s*dshSyncPolling,\s*\{\s*immediate/, 'watch 不能 immediate（后置注入 TDZ）')
+  // 补调必须放在注入点之后的函数体内（挂载晚于 setup 同步段即可，这里只确认 import 了 onMounted）
+  assert.match(status, /import \{[^}]*onMounted[^}]*\} from 'vue'/)
+})
+
 test('返回对象：已解构的名字不再平铺（TS2783 防重复）', () => {
   const parent = strip(read('src/composables/useDsh.ts'))
   assert.match(parent, /\.\.\.dshStatusDomain/)
@@ -58,4 +70,18 @@ test('返回对象：已解构的名字不再平铺（TS2783 防重复）', () =
   for (const key of ['dsh', 'dshStatus', 'dshApply', 'dshAsync', 'dshNow', 'laterStatus', 'setDshStatusDeps']) {
     assert.doesNotMatch(ret, new RegExp(`(^|[\\s,{])${key}\\s*[,}]`), '重复平铺会被 spread 覆盖：' + key)
   }
+})
+
+// 首次进「开发者」Tab 必须能等到异步端口探测的结果（2026-11-30 用户实测）：
+// 宿主 dshStatus() 是「异步 probe + 立即回旧快照」，单次 600ms 补读早于探测完成 →
+// 首次显示「未运行」、二次进入才对。改成链式多点补读，探到即停。
+test('deep 补读：链式多点 + 探到即停 + 走 laterStatus（生命周期安全）', () => {
+  const status = strip(read('src/composables/dsh/useDshStatus.ts'))
+  const i = status.indexOf('function dshStatus(')
+  const fn = status.slice(i, status.indexOf('// 异步动作的终态判定', i))
+  // 补读必须多点（不是一个写死的 600），且间隔递进
+  assert.match(fn, /follow\(\[/, 'deep 补读应是链式多点，不是单次定时')
+  assert.match(fn, /dsh\.external\s*\|\|\s*dsh\.running\s*\|\|\s*dsh\.portOther/, '探到外部 dsh / 运行中 / 端口被占就停')
+  assert.match(fn, /laterStatus\(\(\) =>/, '补读必须走 laterStatus，卸载时才会被清掉')
+  assert.doesNotMatch(fn, /setTimeout\(/, '不许绕过 laterStatus 直接 setTimeout（会在已卸载组件上写状态）')
 })

@@ -28,7 +28,7 @@ globalThis.utools = {
 }
 
 const dshWeb = loadLib('dsh-web')
-const { alive } = dshWeb
+const { alive, looksLikeDshWeb, probeDshWeb } = dshWeb
 
 // 起一个只回 401 的最小服务：401 是 dsh 未带 token 时的真实响应，也证明「任意状态码都算活」
 function listen(handler) {
@@ -117,5 +117,101 @@ test('注入的 Cookie 取自页面地址（/?token=…），不是 /connect', a
   } finally {
     delete globalThis.utools.ubrowser
     srv.close()
+  }
+})
+
+// ──────────────────────────────────────────────
+// dsh 认证页指纹：认「管理员启动、命令行读不到」的外部 dsh（2026-11-30）
+//   挂件识别外部 dsh 靠进程命令行，而管理员进程命令行有权限墙 → 读不到 → 漏判。
+//   本机 HTTP 指纹不碰进程权限，是这条洞的兜底证据。
+// ──────────────────────────────────────────────
+test('looksLikeDshWeb：dsh 认证页指纹认出（中英界面）；别的页面/空 → false', () => {
+  // 取自本机实测的 dsh 认证页 HTML 片段
+  assert.equal(looksLikeDshWeb('Connect to this HostUse one of the methods below to sign in.<dsh-device-pairing>'), true)
+  assert.equal(looksLikeDshWeb('连接到此 Host，请用以下任意方式验证登录'), true)
+  assert.equal(looksLikeDshWeb('Enter a login token or link'), true)
+  // 反例：别的登录页 / 普通 Web 服务 / 空
+  assert.equal(looksLikeDshWeb('nginx welcome page'), false)
+  assert.equal(looksLikeDshWeb('{"error":"not found"}'), false)
+  assert.equal(looksLikeDshWeb(''), false)
+  assert.equal(looksLikeDshWeb(undefined), false)
+})
+
+test('probeDshWeb：真 dsh 认证页 → true；别的页面 / 空端口 → false', async () => {
+  const { srv, port } = await listen((req, res) => {
+    res.setHeader('Content-Type', 'text/html')
+    res.end('<!doctype html><body>Connect to this Host <dsh-device-pairing></dsh-device-pairing></body>')
+  })
+  try {
+    assert.equal(await probeDshWeb('127.0.0.1', port, 800), true)
+  } finally {
+    srv.close()
+  }
+  // 空端口：没人监听，不能误报
+  assert.equal(await probeDshWeb('127.0.0.1', port, 300), false)
+})
+
+test('probeDshWeb：返回普通页面（非 dsh）→ false', async () => {
+  const { srv, port } = await listen((req, res) => {
+    res.setHeader('Content-Type', 'text/html')
+    res.end('<html><body>Welcome to nginx</body></html>')
+  })
+  try {
+    assert.equal(await probeDshWeb('127.0.0.1', port, 800), false)
+  } finally {
+    srv.close()
+  }
+})
+
+// ──────────────────────────────────────────────
+// 用户关掉内置浏览器窗口后不许回退外部浏览器重复打开（2026-11-30）
+//   链尾 evaluate(patchPage) 要等 10s 回读连接状态，用户常在这段时间看完就关窗 →
+//   链的 evaluate 因「窗口已关闭」reject。窗口能被关说明它成功开过，不是加载失败。
+// ──────────────────────────────────────────────
+function stubUbrowserRun(rejectErr) {
+  const chain = {
+    cookies() { return chain },
+    evaluate() { return chain },
+    run() { return Promise.reject(rejectErr) },
+  }
+  globalThis.utools.getIdleUBrowsers = () => []
+  globalThis.utools.ubrowser = {
+    goto() { return chain },
+    release() { return false }, // 用户直接点关窗不触发 release
+  }
+}
+
+test('内置浏览器链 reject「窗口已关闭」→ 判成功，不回退外部浏览器', async () => {
+  let externalOpened = 0
+  globalThis.utools.shellOpenExternal = () => { externalOpened++; return true }
+  stubUbrowserRun(new Error('ubrowser 窗口已关闭'))
+  try {
+    const result = await new Promise((resolve) => {
+      dshWeb.openWebIn('http://127.0.0.1:1/', 'builtin', resolve)
+    })
+    assert.equal(result.ok, true, '关窗应算打开成功')
+    assert.equal(result.mode, 'builtin', '回执仍应是内置浏览器')
+    assert.equal(externalOpened, 0, '绝不能回退外部浏览器重复打开')
+  } finally {
+    delete globalThis.utools.ubrowser
+    delete globalThis.utools.getIdleUBrowsers
+    delete globalThis.utools.shellOpenExternal
+  }
+})
+
+test('内置浏览器链 reject 真加载错误 → 仍回退外部浏览器', async () => {
+  let externalOpened = 0
+  globalThis.utools.shellOpenExternal = () => { externalOpened++; return true }
+  stubUbrowserRun(new Error('导航失败：ERR_CONNECTION_REFUSED'))
+  try {
+    const result = await new Promise((resolve) => {
+      dshWeb.openWebIn('http://127.0.0.1:1/', 'builtin', resolve)
+    })
+    assert.equal(externalOpened, 1, '真正的加载失败必须回退外部浏览器')
+    assert.equal(result.mode, 'external')
+  } finally {
+    delete globalThis.utools.ubrowser
+    delete globalThis.utools.getIdleUBrowsers
+    delete globalThis.utools.shellOpenExternal
   }
 })

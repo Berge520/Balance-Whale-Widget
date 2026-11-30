@@ -324,6 +324,24 @@ test('looksLikeDsh：真 dsh 命令行 → true；别的 node 程序 → false�
   assert.equal(dsh.looksLikeDsh(null), null)
 })
 
+// 管理员终端里常见的「短命令」形态（2026-11-30 用户实测以管理员身份启动后漏判）：
+// 命令行开头就是 dsh，没有 @deepseek-ai/dsh 全路径。必须认；但不能误伤带 dsh 字样的普通程序。
+test('looksLikeDsh：管理员终端的短命令 dsh web / dsh.cmd / dsh.exe → true', () => {
+  const dsh = loadLib('dsh')
+  assert.equal(dsh.looksLikeDsh('dsh web'), true)
+  assert.equal(dsh.looksLikeDsh('dsh web --port 3080'), true)
+  assert.equal(dsh.looksLikeDsh('dsh'), true)
+  assert.equal(dsh.looksLikeDsh('dsh.cmd web'), true)
+  assert.equal(dsh.looksLikeDsh('dsh.exe web'), true)
+  assert.equal(dsh.looksLikeDsh('"dsh.cmd" web'), true)
+  assert.equal(dsh.looksLikeDsh('C:\\Users\\x\\dsh.cmd web'), true)
+  assert.equal(dsh.looksLikeDsh('node dsh web'), true)
+  // 反例：命令行里带 dsh 字样但命令本身不是 dsh —— 不能漏报真占用
+  assert.equal(dsh.looksLikeDsh('node my-dsh-tool.js'), false)
+  assert.equal(dsh.looksLikeDsh('foo --name=dsh'), false)
+  assert.equal(dsh.looksLikeDsh('"D:\\nodejs\\node.exe" D:\\nodejs\\npm-cli.js run dsh-dev'), false)
+})
+
 // ── isDescendantOf：进程父链上溯（C5 判「3080 是不是本插件启的那份」的底座）──
 // 修的是本机实测（2026-09-22）的自相矛盾：插件 spawn 的是 cmd.exe(28260)，
 // 真正监听 3080 的是它的子进程 node.exe(12488)，单比 pid 会把自己的 dsh 误报成「外部」。

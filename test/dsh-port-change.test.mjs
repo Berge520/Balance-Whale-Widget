@@ -192,6 +192,7 @@ function resetProbe() {
   probe.name = ''
   probe.cmdline = ''
   probe.cmdlineKnown = false
+  probe.webDsh = false
   probe.selfOwned = false
 }
 
@@ -226,4 +227,37 @@ test('外部 dsh 进程已退出：留档按 pid 校验后清掉，不再误报 
   const s = snapshot()
   assert.equal(s.external, false, '进程确证已死，应停止报「外部 dsh 在跑」')
   assert.equal(s.externalRunPort, 0, '留档应被同步清掉')
+})
+
+// ── 管理员启动的外部 dsh：命令行读不到，靠 HTTP 指纹认出（2026-11-30）──
+// 根因：管理员进程命令行有权限墙，普通权限插件读到空 → looksLikeDsh 返回 null →
+//       externalPid() 判 0 → 挂件显示「未运行」，启动按钮还被禁用（端口明明被占）。
+// 兜底：probePort 并行探的本机 HTTP 指纹命中（probe.webDsh=true），一样算外部 dsh。
+test('管理员启动的外部 dsh：命令行拿不到但 HTTP 指纹认出 → 仍报 external', () => {
+  setPort(3080)
+  resetProbe()
+  probe.pid = EXT_PID
+  probe.name = 'node.exe'          // 名字像 dsh
+  probe.cmdline = ''               // 管理员权限墙：命令行读不到
+  probe.cmdlineKnown = false
+  probe.webDsh = true              // 但本机 HTTP 认证页认出是 dsh
+  probe.selfOwned = false
+
+  const s = snapshot()
+  assert.equal(s.external, true, 'HTTP 指纹认出 dsh 就应报外部进程，不能因命令行读不到而漏判')
+  assert.equal(s.externalPid, EXT_PID, '仍应报出进程 pid')
+  assert.equal(s.portOther, '', '认出是 dsh 后不能再报「非 dsh 占用」')
+})
+
+test('HTTP 指纹为假 + 命令行也判不出 → 不认外部 dsh（宁可报无法确认也不瞎猜）', () => {
+  setPort(3080)
+  resetProbe()
+  probe.pid = EXT_PID
+  probe.name = 'node.exe'
+  probe.cmdline = ''
+  probe.cmdlineKnown = false
+  probe.webDsh = false             // HTTP 也不是 dsh 认证页
+
+  const s = snapshot()
+  assert.equal(s.external, false, '两条证据都没有，不能凭名字是 node.exe 就认成 dsh')
 })

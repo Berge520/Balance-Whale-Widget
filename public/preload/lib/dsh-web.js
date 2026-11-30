@@ -92,6 +92,53 @@ function alive(host, port, timeoutMs) {
   return getWithHeaders(host, port, '/', timeoutMs).then((res) => !!res, () => false)
 }
 
+// dsh Web UI 未登录时吐的认证页指纹。这段 HTML 由 dsh 的 authorizeIndex() 直出，
+// 普通 Web 服务不会有 —— 用它认「端口上那个进程是不是 dsh」。
+// ⚠️ 为什么需要它（2026-11-30，用户报「外部终端以管理员方式启动 dsh 后挂件认不出」）：
+//   挂件识别外部 dsh 原本靠读进程命令行（wmic / powershell CIM），而 Windows 对
+//   高完整性（管理员）进程的命令行有权限墙 —— 普通权限的插件读不到，命令行返回空，
+//   于是 looksLikeDsh 判不出来、挂件显示「未运行」。HTTP 指纹完全走本机 socket，
+//   不碰进程权限，管理员启动的 dsh 一样能认出来。
+// 取两个同时出现过的稳定字样，降低误判（单个词可能撞上别的登录页）：
+//   · `dsh-device-pairing` 自定义元素（dsh 认证页独有）
+//   · `Connect to this Host` / `连接到此 Host` 标题（中英界面）
+const DSH_AUTH_MARKS = /dsh-device-pairing|Connect to this Host|连接到此 Host|Enter a login token|输入登录令牌/i
+// 纯函数，便于单测：dsh 认证页正文 → true；别的页面 / 空 → false。
+function looksLikeDshWeb(body) {
+  return DSH_AUTH_MARKS.test(String(body == null ? '' : body))
+}
+
+// 管理员终端里常见的「短命令」形态：命令行开头就是 dsh（可带 .cmd/.exe 后缀、可带引号），
+// 后面跟 web 等子命令。用户实测在「以管理员身份运行」的终端里敲 `dsh web` / `dsh.cmd web`，
+// 命令行里没有 @deepseek-ai/dsh 全路径，dsh.js 的完整路径正则认不出 → 外部 dsh 漏判。
+// ⚠️ 必须锚定行首且要求后接空白/结尾：否则一个普通程序命令行里随便带个 dsh 字样
+//   （比如 `node my-dsh-tool.js`、`foo --name=dsh`）就会被误认成 dsh（漏报真占用的反面）。
+//   只匹配「命令本身是 dsh」：`dsh web`、`"dsh.cmd" web`、`dsh.exe --port 3080`、`dsh`。
+const DSH_CLI_SHORT_RE = /(?:^|\s)["']?(?:[A-Za-z]:\\[^\s"']*[\\/])?dsh(?:\.(?:cmd|exe|js))?["']?(?:\s|$)/i
+// 纯函数，便于单测：命令行里的「短命令 dsh」能否证明这是 dsh。
+function looksLikeDshCli(cmdline) {
+  return DSH_CLI_SHORT_RE.test(String(cmdline == null ? '' : cmdline))
+}
+
+// GET 配置端口首页，读回正文判 dsh 指纹。命中 true，其余（连不上 / 超时 / 别的页面）false。
+// 与 alive 同源（都是本机 HTTP），但要读 body：getWithHeaders 只回头和 status，这里单独走。
+// 只取前 64KB：认证页够判，避免恶意服务用超大响应拖住。
+function probeDshWeb(host, port, timeoutMs) {
+  return new Promise((resolve) => {
+    let body = ''
+    const req = http.request({ host, port, path: '/', method: 'GET' }, (res) => {
+      res.on('data', (c) => {
+        if (body.length < 65536) body += c.toString('utf8')
+      })
+      res.on('end', () => resolve(looksLikeDshWeb(body)))
+      res.on('error', () => resolve(false))
+    })
+    req.setTimeout(timeoutMs || 1200, () => req.destroy())
+    req.on('error', () => resolve(false))
+    req.end()
+  })
+}
+
 /**
  * 取 dsh 的认证 Cookie（可能有多条），解析成 uBrowser 的 CookieDetails 数组。
  * 失败一律返回 []（不抛）：注入不了就按老路子直接打开，让用户至少能看到页面。
@@ -375,6 +422,13 @@ function runBuiltin(ub, url, cookies, done, winId, end) {
       // 用户等不及、自己先把窗口关了也会走到这里 —— 此时不该再往系统浏览器弹一次
       if (releaseDone()) return report(done, { ok: true, mode: 'builtin', url: opened })
       const msg = (err && err.message) || String(err)
+      // 用户关窗后 reject（2026-11-30 实测）：链尾 evaluate(patchPage) 要等 10s 回读连接状态，
+      // 用户常在这段时间看完就关窗 → 链的 evaluate 因「窗口已关闭」reject。窗口能被关说明它
+      // **成功打开过**，这不是加载失败，绝不回退系统浏览器（否则关一个窗口又弹出一个外部页）。
+      // releaseDone() 挡不住：直接点窗口关闭不触发 ubrowser.release()（那是显式释放会话才调）。
+      if (/窗口已关闭|窗口关闭|已关闭|window.*clos|closed|destroyed/i.test(msg)) {
+        return report(done, { ok: true, mode: 'builtin', url: opened })
+      }
       logErr('[whale][dsh] 内置浏览器加载页面失败', msg)
       openExternal(url, done, '内置浏览器打开失败')
     }
@@ -406,4 +460,4 @@ function openWebIn(url, mode, done) {
   return openExternal(url, done) ? url : ''
 }
 
-module.exports = { openWebIn, alive }
+module.exports = { openWebIn, alive, looksLikeDshWeb, probeDshWeb, looksLikeDshCli }
