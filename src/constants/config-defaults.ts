@@ -137,6 +137,8 @@ export function createDefaultConfig(c: {
     enterMode: 'both',
     dshNodeDir: '',
     dshKeepAlive: false,
+    // dsh 异常崩溃自动重启（默认关）；最多 3 次 + 指数退避，用户主动结束 / 插件退出 / 更新不触发
+    dshAutoRestart: false,
     // 以管理员身份启动 dsh（默认关；仅 Windows 显示这个开关）。
     // 开启后每次启动都会弹 UAC —— 运行中的进程无法就地提权，只能 runas 拉新实例（见 dsh.js startMode）
     dshElevated: false,

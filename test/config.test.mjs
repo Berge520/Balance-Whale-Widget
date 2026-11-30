@@ -159,6 +159,8 @@ const PATCH_FIXTURES = {
   offworkHourlyWage: { offworkHourlyWage: 50 },
   guideDone: { guideDone: true },
   dshNodeDir: { dshNodeDir: 'C:\\node' }, dshKeepAlive: { dshKeepAlive: true },
+  // 崩溃自动重启（默认 false，夹具取 true 才算「改过」）
+  dshAutoRestart: { dshAutoRestart: true },
   // 以管理员身份启动（默认 false，夹具取 true 才算「改过」）
   dshElevated: { dshElevated: true },
   dshPort: { dshPort: 4080 },

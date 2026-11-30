@@ -11,6 +11,8 @@
 // ⚠️ 计时器归本文件：`stop()` 与 `start()` 必须成对使用，父域在 onUnmounted 里调 stop。
 import { nextTick, ref, watch } from 'vue'
 import { type ServicesDshView } from '../../types/services-domain'
+import { tailOf, elapsedText, phaseOf, changed, type PhaseRule } from './dsh-progress-core'
+import { isPageVisible } from '../../utils/page-visibility'
 
 export function useDshMarketProgress(opts: {
   services: { dsh: ServicesDshView }
@@ -46,32 +48,41 @@ export function useDshMarketProgress(opts: {
   // ⚠️ 只取尾部：npm 装一个带构建的包能打上千行，全量塞 DOM 又慢又没人看；
   //    要看全量有「日志」卡，这里只需让人确认「它在动」。
   function dshMarketTailOf(text: string): string {
-    const all = String(text || '').replace(/\r/g, '').split('\n')
-    // 去掉尾部连续空行（npm 用 \r 刷进度条，清完 \r 会剩一堆空行）
-    while (all.length && !all[all.length - 1].trim()) all.pop()
-    return all.slice(-DSH_MARKET_TAIL_LINES).join('\n')
+    return tailOf(text, DSH_MARKET_TAIL_LINES)
   }
 
   // 拉一次进度（耗时由本地时钟算，日志由宿主快照取）
   function dshMarketTick() {
-    if (dshMarketStartedAt) dshMarketElapsed.value = Math.floor((Date.now() - dshMarketStartedAt) / 1000)
+    // 已耗时用本地时钟算，不依赖宿主快照：隐藏期间跳过读取也不影响总时长
+    if (dshMarketStartedAt) {
+      const t = Math.floor((Date.now() - dshMarketStartedAt) / 1000)
+      if (changed(dshMarketElapsed.value, t)) dshMarketElapsed.value = t
+    }
+    // ⚠️ 页面隐藏时跳过本轮：与 usePolling 同款闸门（用户看不到的刷新没意义）。
+    //    只跳过「读宿主 + 重算」，计时照常推进，切回来立刻显示真实已耗。
+    if (!isPageVisible()) return
     try {
       // ⚠️ 用 dshProgress() 而不是 dshStatus()：后者每次都探一次端口（起 netstat 子进程），
       //    1Hz 刷新几分钟等于白起几百次；进度回显并不需要端口信息
       const s = services.dsh.progress?.()
       if (s) {
-        dshMarketLogTail.value = dshMarketTailOf(s.log)
+        // 变更检测：内容没变就不赋值，避免每秒触发 watch 与重渲染
+        const tail = dshMarketTailOf(s.log)
+        if (changed(dshMarketLogTail.value, tail)) dshMarketLogTail.value = tail
         // lastCmd 在 npm 跑起来后才有值；没值时保留上一次，避免闪空
-        if (s.lastCmd) dshMarketLastCmd.value = String(s.lastCmd)
-        // ⚠️ 同步喂给「运行详情」卡（2026-09-25 修，用户实测报的）：
-        //    那张卡的「最近命令 / dsh 日志」读的是 dshStatus() 快照，而 dshStatus 只在
-        //    打开 Tab、点「刷新状态」、以及 4s 轮询时才会被调用 —— 装插件的这几分钟里，
-        //    用户盯着「运行详情」看到的是**装之前**的旧快照（「最近命令：还没执行过」、
-        //    「这里没有日志」），而 npm 明明已经在跑了。用户的原话就是「不知道执行了什么
-        //    命令，日志，进度」。dshProgress() 回的是同一份 state（lastCmd / log），
-        //    这里把它并进 dsh 快照即可，不必再起一条 IPC。
-        if (s.lastCmd) dsh.lastCmd = String(s.lastCmd)
-        if (typeof s.log === 'string' && s.log) dsh.log = s.log
+        if (s.lastCmd) {
+          const cmd = String(s.lastCmd)
+          if (changed(dshMarketLastCmd.value, cmd)) dshMarketLastCmd.value = cmd
+          // ⚠️ 同步喂给「运行详情」卡（2026-09-25 修，用户实测报的）：
+          //    那张卡的「最近命令 / dsh 日志」读的是 dshStatus() 快照，而 dshStatus 只在
+          //    打开 Tab、点「刷新状态」、以及 4s 轮询时才会被调用 —— 装插件的这几分钟里，
+          //    用户盯着「运行详情」看到的是**装之前**的旧快照（「最近命令：还没执行过」、
+          //    「这里没有日志」），而 npm 明明已经在跑了。用户的原话就是「不知道执行了什么
+          //    命令，日志，进度」。dshProgress() 回的是同一份 state（lastCmd / log），
+          //    这里把它并进 dsh 快照即可，不必再起一条 IPC。
+          if (changed(dsh.lastCmd, cmd)) dsh.lastCmd = cmd
+        }
+        if (typeof s.log === 'string' && s.log && changed(dsh.log, s.log)) dsh.log = s.log
       }
     } catch (err) { /* 预期分支：宿主快照读不到就只走计时，不影响写入本身 */ }
   }
@@ -106,9 +117,7 @@ export function useDshMarketProgress(opts: {
   // 耗时文案：不到 1 分钟给秒，之后给「x 分 y 秒」—— 装带构建的包常等几分钟，
   // 只报秒数（如 187 秒）不直观
   function dshMarketElapsedText(): string {
-    const s = dshMarketElapsed.value
-    if (s < 60) return s + ' 秒'
-    return Math.floor(s / 60) + ' 分 ' + (s % 60) + ' 秒'
+    return elapsedText(dshMarketElapsed.value)
   }
 
   // 阶段的粗粒度提示：拿 lastCmd 结尾的 pnpm 子命令 + 有无输出，猜当前在哪一步。
@@ -125,18 +134,19 @@ export function useDshMarketProgress(opts: {
         ? '即将开始（该来源要 clone 后构建，首次较慢）…'
         : '即将开始…'
     }
-    // 宿主播的阶段旁白：照读，最准
-    if (/快照已建|开始起 pnpm/i.test(tail)) return '快照已建，pnpm 正在跑…'
-    if (/建 profile 快照|建快照/i.test(tail)) return '正在建 profile 快照（还没起 pnpm）…'
-    // ⚠️ 尾部还是「结束 dsh」那几行（taskkill / 已结束外部启动的 dsh）时，说明安装链路
-    //    连旁白都还没插进来 —— 这时兜底说「pnpm 正在执行…」是**在骗人**：日志里根本没有 pnpm。
-    //    实测 2026-09-25：日志尾部只有 taskkill，阶段提示却说「pnpm 正在执行」，用户越看越糊涂。
-    //    遇到这种「只有结束动作、没有安装动作」的尾巴，如实说还在准备（或提示可能没走到）。
-    if (/taskkill|已结束外部启动的 dsh|kill -TERM/i.test(tail)) return '正在准备安装（日志尾部还是上一次「结束 dsh」的输出，即将进入建快照 / 起 pnpm）…'
-    if (/clone|Cloning|git/i.test(tail)) return '正在拉取源码…'
-    if (/prepare|build|Building|gyp|tsc|compile/i.test(tail)) return '正在构建（prepare 脚本）…'
-    if (/progress|reify|resolving|Fetch|download/i.test(tail)) return '正在下载依赖…'
-    return 'pnpm 正在执行…'
+    // 宿主播的阶段旁白优先照读（最准），其后按输出关键词粗判。规则顺序即优先级，
+    // 命中第一条即返回，都不中落兜底 —— 判定逻辑见 dsh-progress-core.phaseOf。
+    // ⚠️ taskkill 那条必须在「pnpm 正在执行」兜底之前：尾部还是上一次「结束 dsh」的输出时，
+    //    日志里根本没有 pnpm，兜底说它在跑是骗人（2026-09-25 用户实测打回）。
+    const rules: PhaseRule[] = [
+      [/快照已建|开始起 pnpm/i, '快照已建，pnpm 正在跑…'],
+      [/建 profile 快照|建快照/i, '正在建 profile 快照（还没起 pnpm）…'],
+      [/taskkill|已结束外部启动的 dsh|kill -TERM/i, '正在准备安装（日志尾部还是上一次「结束 dsh」的输出，即将进入建快照 / 起 pnpm）…'],
+      [/clone|Cloning|git/i, '正在拉取源码…'],
+      [/prepare|build|Building|gyp|tsc|compile/i, '正在构建（prepare 脚本）…'],
+      [/progress|reify|resolving|Fetch|download/i, '正在下载依赖…'],
+    ]
+    return phaseOf(tail, rules, 'pnpm 正在执行…')
   }
 
   return {

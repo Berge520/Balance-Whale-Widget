@@ -8,7 +8,7 @@
  *   1) 卡头自身的开合（dshMainFold）—— useDsh 里没人读；
  *   2) 日志面板的 DOM —— 由本组件经 setDshLogEl 回传给 useDsh 的自动滚底 watch。
  */
-import { ref, watch } from 'vue'
+import { nextTick, ref, watch } from 'vue'
 import { useFold } from '../composables/useFold'
 import { msgCls, type Flash } from '../composables/useFlash'
 
@@ -90,6 +90,12 @@ const mainFold = useFold('dshMain', true)
 // <pre> 是 v-if 的，收起 / 展开会换节点，所以用 watch 而不是 onMounted 一次性回传。
 const logEl = ref<HTMLElement | null>(null)
 watch(logEl, (el) => props.setDshLogEl(el), { immediate: true })
+// 实时进度区的日志 <pre>：输出追加式，用户关心尾部，有新输出就滚到底。
+// DOM 与滚底都收在卡片内（进度子域只管算 core* 字段写进快照，不碰 DOM）。
+const coreLogEl = ref<HTMLElement | null>(null)
+watch(() => props.dsh.coreLogTail, () => {
+  nextTick(() => { const el = coreLogEl.value; if (el) el.scrollTop = el.scrollHeight })
+})
 
 // 高级选项里的下拉 / 勾选框：原来直接 v-model 在父级 cfg 上，搬进组件后就是改 props
 // （vue/no-mutating-props 是 error 级）。改成组件内草稿 + watch 回填：改动先落草稿，
@@ -101,6 +107,7 @@ const openInDraft = ref(props.cfg.dshOpenIn || 'builtin')
 const noOpenDraft = ref(!!props.cfg.dshNoOpen)
 const reinstallDraft = ref(!!props.cfg.dshReinstall)
 const keepAliveDraft = ref(!!props.cfg.dshKeepAlive)
+const autoRestartDraft = ref(!!props.cfg.dshAutoRestart)
 const elevatedDraft = ref(!!props.cfg.dshElevated)
 watch(() => props.cfg.dshVersion, (v) => { verDraft.value = v || '' })
 watch(() => props.cfg.dshRegistry, (v) => { registryDraft.value = v || '' })
@@ -108,6 +115,7 @@ watch(() => props.cfg.dshOpenIn, (v) => { openInDraft.value = v || 'builtin' })
 watch(() => props.cfg.dshNoOpen, (v) => { noOpenDraft.value = !!v })
 watch(() => props.cfg.dshReinstall, (v) => { reinstallDraft.value = !!v })
 watch(() => props.cfg.dshKeepAlive, (v) => { keepAliveDraft.value = !!v })
+watch(() => props.cfg.dshAutoRestart, (v) => { autoRestartDraft.value = !!v })
 watch(() => props.cfg.dshElevated, (v) => { elevatedDraft.value = !!v })
 </script>
 
@@ -151,6 +159,25 @@ watch(() => props.cfg.dshElevated, (v) => { elevatedDraft.value = !!v })
       <button class="secondary utils-btn utils-secondary" :disabled="dshBusy" @click="dshDo('update')">
         {{ dsh.resolved || dsh.globalVersion ? '更新' : '安装' }}
       </button>
+    </div>
+    <!-- 启动/重启/更新的实时进度区：放卡头（不在「运行详情」折叠里）——早先日志 <pre> 只在
+         运行详情内，用户没展开就点更新时日志根本不在视野里。这里 1Hz 刷命令/阶段/日志尾，
+         让等待可见。命令与输出始终占位，不整块 v-if 掉（元素时有时无会让人怀疑没在跑）。 -->
+    <div v-if="dsh.coreTicking" class="dsh-core-progress" role="status" aria-live="polite">
+      <p class="dsh-core-progress-head">
+        <span class="mkt-spin" aria-hidden="true"></span>
+        正在{{ dsh.coreAction || '执行' }}…已等 {{ dsh.coreElapsed }}
+      </p>
+      <p class="hint dsh-core-progress-phase">{{ dsh.corePhase }}</p>
+      <p class="dsh-core-progress-cmd">
+        <span class="dsh-core-progress-k">执行的命令</span>
+        <code v-if="dsh.coreLastCmd">{{ dsh.coreLastCmd }}</code>
+        <span v-else class="hint">尚未产生：宿主还没到起 npm 那一步（见下方「实时输出」）</span>
+      </p>
+      <p class="dsh-core-progress-k">实时输出</p>
+      <pre v-if="dsh.coreLogTail" ref="coreLogEl" class="dsh-core-progress-log">{{ dsh.coreLogTail }}</pre>
+      <pre v-else class="dsh-core-progress-log dsh-core-progress-log-empty">（暂无输出，稍等片刻）</pre>
+      <p class="hint">完整日志见下方「运行详情」→「查看 dsh 日志」（此处只显示最后 12 行）。关页不会中断安装（由宿主托管），但会看不到结果。</p>
     </div>
     <label class="field row check">
       <span class="label">进入开发者页自动刷新版本 <em>（每次切到本 Tab 重查 npm，约 1–3 秒；不勾用缓存）</em></span>
@@ -381,6 +408,10 @@ watch(() => props.cfg.dshElevated, (v) => { elevatedDraft.value = !!v })
         <label class="field row check">
           <span class="label">uTools 退出后保留 dsh <em>（不勾选＝退出时自动结束，避免占端口）</em></span>
           <input type="checkbox" v-model="keepAliveDraft" @change="patchCfg({ dshKeepAlive: keepAliveDraft })" />
+        </label>
+        <label class="field row check">
+          <span class="label">dsh 崩溃后自动重启 <em>（最多 3 次，1/2/4 秒退避；手动结束 / 重启 / 更新不触发）</em></span>
+          <input type="checkbox" v-model="autoRestartDraft" @change="patchCfg({ dshAutoRestart: autoRestartDraft })" />
         </label>
         <!-- 以管理员身份启动：只在 Windows 出现（非 Windows 没有 UAC，也没有 runas 这条路） -->
         <label v-if="isWin" class="field row check">

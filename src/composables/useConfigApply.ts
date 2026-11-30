@@ -263,6 +263,7 @@ export function useConfigApply(opts: {
     cfg.enterMode = c.enterMode === 'widget' || c.enterMode === 'settings' ? c.enterMode : 'both'
     cfg.dshNodeDir = typeof c.dshNodeDir === 'string' ? c.dshNodeDir : ''
     cfg.dshKeepAlive = c.dshKeepAlive === true
+    cfg.dshAutoRestart = c.dshAutoRestart === true
     cfg.dshElevated = c.dshElevated === true
     // 端口：宿主 store 的 normDshPort 已保证是 1–65535，这里的兜底只为「宿主没给这个键」的旧配置
     cfg.dshPort = typeof c.dshPort === 'number' && c.dshPort >= 1 && c.dshPort <= 65535 ? Math.round(c.dshPort) : DEFAULT_DSH_PORT

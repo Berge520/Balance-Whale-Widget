@@ -99,23 +99,15 @@ resources/manifest.json
 *.code-workspace
 
 # ── AI 助手工作区配置（项目规则 / 技能）──
-# 真源**入库**，其余工具入口由脚本生成：
-#   真源：AGENTS.md（项目规则）、.agents/skills/**（技能）
-#   副本：scripts/sync-agent-docs.mjs 生成，prebuild 用 --check 校验，不一致直接构建失败
-# 换机器时只需拉仓库 + 跑 `npm run agent-docs`，不再靠手工拷贝 .trae/。
-.trae/
-# .trae/ 是 Trae 的本地工作区（含市场文案 .trae/market/），整体不入库；
-# 其中的规则 / 技能副本由脚本按需生成，缺了不影响构建。
-# .cursor/ 同理：只放行规则 / 技能这两个生成副本，其余本地配置仍不入库。
-.cursor/*
-!.cursor/rules/
-.cursor/rules/*
-!.cursor/rules/project.mdc
-# .bak-strip/ 是市场文案（.trae/market/）的带版本备份：.trae/ 整体不入库，
+# 真源**入库**：AGENTS.md（项目规则）、.agents/skills/**（技能）。
+# 都不生成副本，换机器拉仓库即可，无需手工拷贝。
+# .agents/market/ 存 uTools 市场文案（唯一本地文件，换机器需单独拷贝），不入库；
+# .agents/skills/ 是技能真源，入库。
+.agents/market/
+# .bak-strip/ 是市场文案（.agents/market/）的带版本备份：market/ 不入库，
 # 这里再放一份防换机器丢失，同样不进仓库
 .bak-strip/
 # Trae 导出的 HTML 分享包（内含一个 43.7MB 的 zip）。属本地产物，不进仓库。
-# 注意与上面的 .trae/ 是两个目录名 —— `.trae/` 的规则盖不住它，
 # 一旦 git add -A 就会把 43.7MB 的 blob 永久写进历史。
 .trae-html-share-packages/
 # 技能工作流（superpowers / 计划与规格草稿）的本地工作区产物，不进仓库

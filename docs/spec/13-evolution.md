@@ -933,6 +933,13 @@
 - 四道闸门 + 仓库闸门全绿（lint / typecheck / test 1860 条 1857 pass / 3 skipped / 0 fail / build `✓ built` / `check-file-size` 310 文件 / 白名单 9 条 / `check-public-tracked` / `check-doc-refs` / `check-dead-settings` / `check-orphan-css` 0 条）。
 - **下一刀候选（已评估、未开工）**：`market-compat.js` 剩余 522 行，最大一块是「更新检测」（`marketCheckUpdates` / `blockedByPolicy` / `downgradedBy` / `mismatchResolved`，约 160 行）；其次「宿主兼容」`enforceHostCompat` 一族（约 120 行）。白名单存量（`floating-page.js` / `dsh.js` / `store.js`）属大件专项，不在这条线上顺手做。
 
+- **跨链路共享纯逻辑抽离（2026-11-30，对标 DSHL 1.0.4 补主控进度时顺带做）**：新增 [dsh-progress-core.ts](file:///e:/Github/AI/Balance-Whale-Widget/src/composables/dsh/dsh-progress-core.ts)（`tailOf` / `elapsedText` / `phaseOf` / `phaseOfLatest`，零依赖纯函数）。背景：插件市场进度回显（[useDshMarketProgress.ts](file:///e:/Github/AI/Balance-Whale-Widget/src/composables/dsh/useDshMarketProgress.ts)）与本次新增的主控进度（[useDshCoreProgress.ts](file:///e:/Github/AI/Balance-Whale-Widget/src/composables/dsh/useDshCoreProgress.ts)）都要做同一组纯变换（日志取尾去 `\r` 空行、耗时分秒文案、按正则规则猜阶段），照抄会两处漂移。
+  - **抽「怎么算」，不抽「算什么」**：只把纯函数抽走；阶段规则数组各域自带。市场域保留 `dshMarketTailOf` / `dshMarketElapsedText` / `dshMarketPhaseText` 三个函数名（`test/dsh-market-progress.test.mjs` 逐字钉死它们在本文件里），改为薄封装调公共纯逻辑 —— **测试约束优先于「抽得更彻底」**。
+  - **两个阶段函数语义必须分清**：`phaseOf` = 规则优先级（市场用：稳定粗粒度阶段，进入后不该被后续输出刷走）；`phaseOfLatest` = 最近事件、从日志尾反向逐行扫（主控用：阶段是离散先后的，而日志累积）。**踩坑记录**：主控最初误用 `phaseOf`，「更新：先结束…」一直在尾部前段、规则先命中，导致 npm 已在下载仍显示「正在结束旧的 dsh」（三个阶段实测全误判）；改反向扫描后全部正确。两个语义各有测试钉住，别互换。
+  - 主控进度域 `useDshCoreProgress` 复用同一套纯逻辑，进度值挂 dsh 快照的 `corePhase` / `coreElapsed` / `coreLogTail` / `coreLastCmd` / `coreTicking` / `coreAction`（App.vue 在白名单只缩不涨，进度值走快照、卡片读 `dsh.core*`，App.vue 一行不改）。
+  - 注册 `test/dsh-core-progress.test.mjs`（11 条）：公共纯函数行为（含 `phaseOfLatest` 反向扫描）、主控域必须用 `phaseOfLatest`、市场薄壳保留被钉死的函数名、起表/收表/停表/异常兜底停表、卡片进度区位置。四道闸门全绿。
+  - **不抽公共「进度状态机」**：两个域的 tick 循环形似但起收表时机不同（市场在确认落笔 / `.then` 收尾，主控在 `dshDo` / `dshSettle`），强行共用一个带 timer 的壳只会把两套时机塞进一个参数堆里；共享纯函数已消除真正会漂移的部分（取尾 / 文案 / 阶段判定）。
+
 ### 13.6 P3 · 模块纪律与文档
 
 - 新增 `test/helpers/lib.mjs`：统一从 lib 取模块（按路径导出 + 可选桩），把「拆 lib 文件要改一百余处测试」压成改一处。**先从新增测试用起，存量测试按改动顺路迁**，不做一次性全量改写。

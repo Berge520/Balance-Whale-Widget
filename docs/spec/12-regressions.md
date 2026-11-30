@@ -76,6 +76,12 @@
 | [dsh-web.js](file:///e:/Github/AI/Balance-Whale-Widget/public/preload/lib/dsh-web.js) `looksLikeDshCli` | 管理员终端短命令正则（`dsh web` / `dsh.cmd web` / `dsh.exe` / `node dsh web`）必须**锚定行首且后接空白或结尾**：否则普通程序命令行里带个 dsh 字样（`node my-dsh-tool.js`、`foo --name=dsh`）就会被误认成 dsh —— 这正是旧判据「只看进程名把裸 node 探针说成外部 dsh」的反面。`dsh.js` 的 `looksLikeDsh` 完整路径正则与本函数组合；`test/diagnostics.test.mjs` 的正反例钉住 |
 | [useDshStatus.ts](file:///e:/Github/AI/Balance-Whale-Widget/src/composables/dsh/useDshStatus.ts) `dshStatus(deep)` | 首次进「开发者」Tab 曾显示「未运行」、二次进入才对。根因：宿主 `dshStatus()`（`settings/dsh-core.js`）是「异步触发 `probePort` + **立即回旧快照**」，首帧读到的是空缓存；而探测在管理员场景要 wmic 失败回退 CIM（实测 185ms+137ms）+ netstat/tasklist/父链上溯 + HTTP 指纹，单次 600ms 补读早于探测完成。改成**链式多点补读**（0.5/1.7/3.7s），探到 `external \|\| running \|\| portOther` 即停，全部走 `laterStatus` 登记（卸载时清）。⚠️ 不要退回单点 `setTimeout`：既会在已卸载组件上写状态，又赌不对探测耗时。`test/dsh-status.test.mjs` 钉住 |
 
+### 12.3.3 dsh 崩溃自动重启的仲裁（2026-11-30）
+
+| 位置 | 结论（不要回退） |
+|---|---|
+| [dsh.js](file:///e:/Github/AI/Balance-Whale-Widget/public/preload/lib/dsh.js) `shouldAutoRestart` / `adoptChild` 的 `exit` 处理 | 参考外部 dsh 壳插件加了「崩溃自动重启」，但本项目 dsh 退出已有四条路径（exit 清理 / `watchChildGone` 重启补启 / `stop()` 用户结束 / `stopOnQuit` 插件退出），自动重启必须逐条仲裁，否则「关不掉」或「重复拉起」。判据全在纯函数 `shouldAutoRestart`：开关 `dshAutoRestart`（默认关）、`stopping`（用户结束）/`quitting`（插件退出）/`busy`（更新）/`restartWatching`（重启等待中）/ 正常码 / 端口占用错误 任一命中都不重启，连续达 3 次也不再试。⚠️ 三个易错点：① 退出瞬间的 `stopping` 要在清状态**前**捕获（`wasStopping`），否则读到复位后的 false 会把「用户结束」误判成崩溃；② 自启动走 `start({fromCrash:true})` **不清** `crashRetries`，否则每次重启清零、3 次上限失效；手动 `start()` 才清零；③ 稳定运行超 `CRASH_RESET_MS`(60s) 的崩溃先清零计数再判，让偶发崩溃重新获得 3 次机会。退避定时器 `unref()`、开关关闭 / 用户结束 / 插件退出时 `cancelCrashRestart()`。`test/dsh-crash-restart.test.mjs` 钉住每个仲裁点 |
+
 ### 12.4 待修（未处理）
 
 | # | 位置 | 问题 | 处置建议 |

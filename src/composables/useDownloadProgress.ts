@@ -10,6 +10,7 @@
 import { computed, onUnmounted, ref } from 'vue'
 import type { DownloadProgress, WhaleServices } from '../types/services'
 import { fmtBytes } from '../utils/format'
+import { isPageVisible } from '../utils/page-visibility'
 
 export function useDownloadProgress(opts: {
   getServices: () => Partial<WhaleServices>
@@ -32,6 +33,12 @@ export function useDownloadProgress(opts: {
     }, DL_DONE_KEEP_MS)
   }
   function dlTick() {
+    // ⚠️ 页面隐藏时跳过本轮读宿主：下载进度 250ms 一跳，比 dsh 的 1Hz 还密 4 倍，
+    //    下载大素材包几分钟 = 隐藏期间几百次 IPC 全白跑（用户根本看不到进度盒）。
+    //    只跳过「读宿主 + 写响应式」，**不停表**：下载完成与否要等下次真读到终态才知道，
+    //    擅自停表会让进度盒永久挂在页面上（这里原本就有「谁负责停表」的历史坑，见文件头）。
+    //    切回可见后下一拍立刻恢复正常读取，隐藏期间的空转只是一次立即 return。
+    if (!isPageVisible()) return
     let s: DownloadProgress | null = null
     try {
       s = opts.getServices().downloadProgress?.() || null

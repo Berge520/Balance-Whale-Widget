@@ -143,6 +143,8 @@ export interface WhaleConfig {
   // DeepSeek Harness（dsh，开发者）：自定义 Node.js 目录（''=自动探测）/ 退出后是否保留进程
   dshNodeDir: string
   dshKeepAlive: boolean
+  // dsh 意外崩溃时自动重启（最多 3 次，指数退避），用户主动结束 / 重启 / 插件退出不触发
+  dshAutoRestart: boolean
   // 以管理员身份启动 dsh（仅 Windows 生效）。开启后每次启动都会弹 UAC：
   // 运行中的进程无法就地提权，只能 runas 拉起新实例再结束旧实例（见 dsh.js 的 startMode）
   dshElevated: boolean

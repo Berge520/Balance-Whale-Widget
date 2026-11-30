@@ -3,7 +3,7 @@
  * 那个符号必须真的还在 public/preload/lib/<模块>.js 里导出或声明。
  *
  * 为什么需要：专注账本从「倒计时走完记一轮」改成会话模型（v2）时，`focus.recordRound` 已经删掉，
- * 但 README、docs/spec/*、.trae/rules 里还留着它和 `whale:focus {minutes}` 的旧契约 ——
+ * 但 README、docs/spec/*、规则副本里还留着它和 `whale:focus {minutes}` 的旧契约 ——
  * 照着文档改代码的人会去找一个不存在的函数。这类漂移没有报错，只能靠门禁拦住。
  *
  * 判据只认「声明」：module.exports 的键、`exports.X =`、顶层 `function X(` / `const X` / `let X`。
@@ -24,8 +24,8 @@ const root = path.resolve(process.env.DR_ROOT || path.join(path.dirname(fileURLT
 const LIB_DIR = path.join('public', 'preload', 'lib')
 const DOC_FILES = [
   'README.md',
-  '.trae/rules/project_rules.md',
-  '.trae/market/utools-market.md',
+  'AGENTS.md',
+  '.agents/market/utools-market.md',
 ]
 
 function docMdFiles(dir) {

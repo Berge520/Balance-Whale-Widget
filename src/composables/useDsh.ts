@@ -21,6 +21,7 @@ import { useDshStatus } from './dsh/useDshStatus'
 import { useDshVersion } from './dsh/useDshVersion'
 // 动作发起 + 结果回执（第十批）
 import { useDshActions } from './dsh/useDshActions'
+import { useDshCoreProgress } from './dsh/useDshCoreProgress'
 // 「查询可用版本」的四枚状态 + 发起与收尾（第十五批）：不依赖兄弟域，故建在链路最前
 import { useDshVersionQuery } from './dsh/useDshVersionQuery'
 // 主控卡界面态（第十四批）：状态一句话 / Node 一行 / 忙态 / 折叠动作 / 自动刷新开关
@@ -57,6 +58,11 @@ const dshStatusDomain = useDshStatus({
 const {
   dsh, dshApply, dshAsync, dshNow, dshStatus, laterStatus, setDshStatusDeps,
 } = dshStatusDomain
+// 主控卡实时进度子域（1Hz 读 dshProgress 刷日志尾/命令/阶段）：建在 dsh 快照之后。
+// 起表回调注入动作域、收表回调后置注入快照域（快照域在本文件更靠前构造，直接传会 TDZ）。
+// services 的窄化口径与上面快照域一致（只取 dsh 这一域），不写 `as any` 逃类型检查
+const dshCoreProgress = useDshCoreProgress({ services: services as { dsh: ServicesDshView }, dsh })
+const { dshCoreTickStart, dshCoreTickStop } = dshCoreProgress
 // 日志面板：开合 / DOM 节点回传 / 自动滚底整块搬到 ./dsh/useDshLog.ts（第七批）。
 // 展开统一走 dshLogShow()（出错、异步收尾、用户点按钮三处同一入口），见该文件头
 const dshLogDomain = useDshLog({ dsh })
@@ -86,6 +92,8 @@ const dshActionsDomain = useDshActions({
   dshStatus,
   laterStatus,
   dshLogShow,
+  dshCoreTickStart,
+  dshCoreTickStop,
 })
 // 本文件体内还要直接用的只有 dshWebHint（「起了就亮」的上升沿 watch 在下方）
 const { dshWebHint } = dshActionsDomain
@@ -465,7 +473,9 @@ const { dshTargetVersion, dshVerNewer } = dshVersionDomain
   // 版本查询四枚状态回填给快照域（它里面的轮询 / dshApply 快照回流要用）。
   // ⚠️ 必须在本行之前：dshSyncPolling 里的自动刷新与 dshApply 的 versionsCode 回流都读它们，
   //    而 dshStatusDomain 的首次 deep 探测是下面 dshSyncPolling 才会触发的，那时早已注入完毕
-  setDshStatusDeps({ dshVersionsCode, dshVersionsQueried, dshAutoRefresh, dshQueryFailed, dshQueryVersions })
+  // ⚠️ setDshStatusDeps 是全量赋值（逐字段覆盖），必须一次传齐：分两次会让后一次把版本态四枚
+  //    重置成默认空值。主控进度表的起表（切回 dev Tab 时恢复）与收表回调同在这一行注入。
+  setDshStatusDeps({ dshVersionsCode, dshVersionsQueried, dshAutoRefresh, dshQueryFailed, dshQueryVersions, dshCoreTickStop, dshCoreTickStart })
   // 版本域的 getter 后置注入：dshQueryFailed 在查询链路子域里建，到这里才拿得到。
   // 传 getter 而非传值：ref 的 .value 要实时可读
   setDshVersionDeps({
@@ -474,11 +484,13 @@ const { dshTargetVersion, dshVerNewer } = dshVersionDomain
     dshQueryFailedOf: () => dshQueryFailed.value,
   })
   // 主控卡界面态子域（第十四批）的三枚后置注入：都到这里才齐（dshQueryVersions 来自查询链路子域）。
-  // 传 getter 而非传值：ref 的 .value 要实时可读，且本行之后还有轮询回流会改它们
+  // 传 getter 而非传值：ref 的 .value 要实时可读，且本行之后还有轮询回流会改它们。
+  // dshMarketBusyOf 一并注入：市场卡装/卸/更新期间主控动作按钮要置灰（两条链路抢同一份 profile）。
   setDshPanelDeps({
     dshVersionsQueriedOf: () => dshVersionsQueried.value,
     dshQueryFailedOf: () => dshQueryFailed.value,
     dshQueryVersionsRun: dshQueryVersions,
+    dshMarketBusyOf: () => dshMarketDomain.dshMarketBusy.value,
   })
 
   // 轮询停表 / 秒表复位 / 未到点延迟刷新清理，已随快照域搬进 ./dsh/useDshStatus.ts 的 onUnmounted
@@ -531,6 +543,9 @@ const { dshTargetVersion, dshVerNewer } = dshVersionDomain
     fmtDshBalanceAmount, fmtDshBalanceAt, fmtDshCost,
     // 日志面板子域里本文件体内不引用的 dshLogEl 由整体展开带上
     ...dshLogDomain,
+    // 主控进度子域：进度值挂在 dsh 快照的 core* 字段上（卡片直接读 dsh.core*），
+    // 这里只带出起/收表回调供其它域注入，故无独立状态要解构
+    ...dshCoreProgress,
     // 快照域里本文件体内不引用的 dshPolling 由整体展开带上（其余已在上面点名平铺）
     ...dshStatusDomain,
     // 版本域同理：dshTargetVersion / dshLatestLabel / dshLatestText / dshVerMismatch /

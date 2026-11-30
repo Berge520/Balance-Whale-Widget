@@ -43,10 +43,14 @@ export function useDshActions(opts: {
   dshStatus: () => void
   laterStatus: (fn: () => void, ms: number) => void
   dshLogShow: () => void
+  // 主控进度表的起表回调（由 useDshCoreProgress 持有，异步动作发起时起表）
+  dshCoreTickStart: (action: string) => void
+  // 起表失败时的兜底停表（catch 分支用；幂等，表不在也安全）
+  dshCoreTickStop: () => void
 }) {
   const {
     services, cfg, patchCfg, DEFAULT_DSH_PORT, dshFlash, dshResult,
-    dsh, dshConfirm, dshApply, dshAsync, dshStatus, laterStatus, dshLogShow,
+    dsh, dshConfirm, dshApply, dshAsync, dshStatus, laterStatus, dshLogShow, dshCoreTickStart, dshCoreTickStop,
   } = opts
 
   // 「打开 Web UI」的招揽态：dsh 起来后这个按钮才是真正可用的下一步，但它和「重启 / 结束」
@@ -76,6 +80,8 @@ export function useDshActions(opts: {
             : '正在更新 dsh（结束旧进程 → 重新安装 → 用新版启动）…'
       // 异步动作挂上终态收尾（stop 是同步语义、结果由下一次快照直接给出，不参与）
       if (action !== 'stop') {
+        // 1Hz 实时进度表：读 dshProgress() 刷日志尾/命令/阶段（收表在 dshSettle）
+        dshCoreTickStart(action)
         dshAsync.active = true
         dshAsync.token++
         dshAsync.wasBusy = false
@@ -93,10 +99,17 @@ export function useDshActions(opts: {
         //    clone + 构建），固定点位到点时它往往还没结束。真正的收尾交给 4s 常规轮询，
         //    所以这里不再试图用点位覆盖到结束（早先最远只到 90s，超时就等于又把结果弄丢了）。
         const delays = action === 'restart' ? [2500, 6000] : action === 'update' ? [5000, 20000, 45000] : [800]
-        for (const ms of delays) window.setTimeout(() => { if (token === dshAsync.token) dshStatus() }, ms)
+        // ⚠️ 必须走 laterStatus（登记表），不能裸 setTimeout：这些回调持有组件作用域闭包，
+        //    用户点完更新随手关掉设置页时，未到点的定时器照样会执行 —— 等于在已卸载的组件上
+        //    写 dshApply / dshSettle 的响应式状态（白跑一次 IPC，且不会被任何渲染消费）。
+        //    token 只挡「被新动作取代」，挡不住卸载；laterStatus 在 onUnmounted 统一 clear。
+        for (const ms of delays) laterStatus(() => { if (token === dshAsync.token) dshStatus() }, ms)
       }
     } catch (err: any) {
       dshAsync.active = false
+      // ⚠️ 起表在 try 内、dshApply 之后：走到这里说明起表可能已经执行过（dshApply 之后才抛），
+      //    必须停表，否则 1Hz 定时器会一直空跑、进度区挂着不消失。stop 是幂等的（表不在也安全）。
+      dshCoreTickStop()
       dshFlash.err = true
       dshFlash.msg = '操作失败：' + String(err?.message || err)
       dshResult.value = { msg: '操作失败：' + String(err?.message || err), err: true }

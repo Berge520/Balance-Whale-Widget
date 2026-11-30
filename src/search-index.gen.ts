@@ -22,7 +22,7 @@ export const CARD_TEXT: Record<string, string> = {
   help: "使用帮助切分组时记住滚动位置",
   backup: "备份与恢复包含凭据包含气泡图素材备份密码",
   privacy: "清除数据凭据挂件设置账本用量记录窗口位置与更新缓存按压气泡导入的素材待办与专注记录",
-  dshMain: "aicodingassistant状态更新版本进入开发者页自动刷新版本实际使用全局安装插件目录npmlatest版本说明最近命令页面地址webui端口npm注册源node.js目录打开webui时用启动时不自动打开浏览器更新前重新下载utools退出后保留dsh以管理员身份启动",
+  dshMain: "aicodingassistant状态更新版本进入开发者页自动刷新版本实际使用全局安装插件目录npmlatest版本说明最近命令页面地址webui端口npm注册源node.js目录打开webui时用启动时不自动打开浏览器更新前重新下载utools退出后保留dshdsh崩溃后自动重启以管理员身份启动",
   dshDiagnose: "dsh环境诊断点击展开诊断环境",
   dshDump: "dsh配置转储点击展开读取概览",
   dshExport: "dsh全量导出点击展开查看来源目录预计导出包含凭据跳过依赖",

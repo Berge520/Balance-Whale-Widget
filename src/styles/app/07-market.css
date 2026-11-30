@@ -262,6 +262,62 @@
   border-radius: 4px;
   background: rgba(127, 127, 127, 0.4);
 }
+/* dsh 主控卡「启动/重启/更新」的实时进度区：复用 .mkt-spin 转圈，字段挂在 dsh 快照上。
+   放卡头不折叠（早先日志只在「运行详情」内，没展开就点更新时根本看不见）。 */
+.dsh-core-progress {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--card-border);
+  background: rgba(127, 127, 127, 0.06);
+}
+.dsh-core-progress-head {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.dsh-core-progress-phase {
+  margin: 6px 0 0;
+}
+.dsh-core-progress-cmd {
+  margin: 4px 0 0;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.dsh-core-progress-k {
+  display: block;
+  margin: 8px 0 0;
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0.65;
+}
+.dsh-core-progress-log {
+  margin: 6px 0 0;
+  max-height: 160px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.18);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.dsh-core-progress-log-empty {
+  font-family: inherit;
+  background: transparent;
+  border: 1px dashed rgba(127, 127, 127, 0.35);
+}
+.dsh-core-progress-log::-webkit-scrollbar { width: 8px; }
+.dsh-core-progress-log::-webkit-scrollbar-thumb {
+  border-radius: 4px;
+  background: rgba(127, 127, 127, 0.4);
+}
 .mkt-item {
   display: flex;
   flex-direction: column;

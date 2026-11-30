@@ -1,6 +1,6 @@
 # 小鲸鱼余额挂件 · 项目规则
 
-> **唯一真源 = 本文件**。`.trae/rules/project_rules.md`、`.cursor/rules/project.mdc` 由 `scripts/sync-agent-docs.mjs` 生成：只改本文件，再跑 `npm run agent-docs`，不要手改副本。
+> **唯一真源 = 本文件**。技能真源在 `.agents/skills/**`。项目规则与技能均无生成副本，改完直接生效。
 > 改 `public/preload/**`、`public/floating-*`、`public/plugin.json` 前**先读 skill `utools-api`**（uTools API 用法、plugin.json / preload 规范、Windows 踩坑都在那）。查 API 权威签名时把官方 skill `utools-plugin-dev` 的 `references/` 当字典用（仅此用途），与项目实测冲突时以 `utools-api` + `docs/spec/` 为准。
 
 ## 开工前：先探测 shell，再选命令方言（强制，防「命令不被识别」）
@@ -103,14 +103,13 @@ lib 层纪律（只记约束，不枚举模块名）：
 
 - `npm run dev`：Vite dev（127.0.0.1:5173，设置页 HMR）+ 独立 `vite build --watch` 重建 `dist/`；uTools 开发者工具入口选 `public/plugin.json`。
 - **改完必跑四关**：`npm run lint` → `npm run typecheck` → `npm test` → `npm run build`（前三与 `.github/workflows/ci.yml` 一致，PR 会卡）。
-- `npm run build` 的 prebuild 先跑闸门（sync-version / check-shared / check-doc-refs / check-z-layers / gen-search-index / check-orphan-css / check-public-tracked / check-file-size / **sync-agent-docs --check**），不一致直接失败。
-- `npm run agent-docs`：改完 `AGENTS.md` 或 `.agents/skills/**` 后重新生成副本（Trae / Cursor）。
+- `npm run build` 的 prebuild 先跑闸门（sync-version / check-shared / check-doc-refs / check-z-layers / gen-search-index / check-orphan-css / check-public-tracked / check-file-size），不一致直接失败。
 - 涉及 `preload/` 或 `floating-*`：完成后提示「在 uTools 里重新加载插件」才生效。
 - **发版走 `npm run release`**（比手打 tag 可靠）：前置检查（版本递增/工作区状态/README 已有 `### <版本>` 章节/tag 未占/`gh` 已登录/在 main）→ 写版本号 → 本地跑四关 → 以 README 该章节为正文建 release commit → push → 等 CI 绿 → 打附注 tag → 核对 zip。`--dry-run` 只检查不提交。**版本号单一来源 = `package.json`**。release commit 可跳过（暂存区空则跳过）；push 前比 `origin/main..HEAD`，无领先则跳过。
 
 ## uTools 市场发布（每次发版推送后必做）
 
-- 文案单一文件 `.trae/market/utools-market.md`（**不入库**，换机器需拷贝）。三段结构：**(1)** 列表页一句话简介、**(2)** 详情页正文、**(3)** 版本说明（**倒序，最新在上**）。
+- 文案单一文件 `.agents/market/utools-market.md`（**不入库**，换机器需拷贝）。三段结构：**(1)** 列表页一句话简介、**(2)** 详情页正文、**(3)** 版本说明（**倒序，最新在上**）。
 - **触发**：每次「提交推送版本后」主动执行这套，无需用户再要：
   1. 取 (1)(2) 原文，逐条对照本次功能核对「数量/形态/能力」类描述（例：内置形象张数、音效槽位形态），失真当场修正（改文件+输出修正版），无失真原样带出；
   2. 读 README `### <本次版本>` 章节，精炼成面向普通用户的措辞——去文件名/内部术语/测试细节，保留用户可感知的变化，`·` 列表；

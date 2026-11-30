@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { msgCls, type Flash } from '../composables/useFlash'
 import DownloadBox from '../components/DownloadBox.vue'
 import type { DownloadProgress, MediaItem, WhaleServices } from '../types/services'
+import { isPageVisible } from '../utils/page-visibility'
 
 // 「设置页视觉」卡：背景氛围（纯 CSS / 视频壁纸 / 自定义媒体）/ 视频与自定义媒体的构图微调 /
 // 智能遮罩 / 启动片头。从 LookView.vue 拆出：那张卡已顶到体积棘轮基线，而这块自成闭环
@@ -88,9 +89,9 @@ const bgDlAmount = computed(() => {
     : props.assetSize({ size: got })
 })
 function bgDlTick() {
+  if (!isPageVisible()) return // 250ms 一跳：隐藏时跳读宿主（不停表），见 utils/page-visibility
   let s: DownloadProgress | null = null
-  try { s = props.services.downloadProgress?.() || null } catch (err) {}
-  if (s && s.pack !== 'bg-video') s = null
+  try { s = props.services.downloadProgress?.() || null; if (s && s.pack !== 'bg-video') s = null } catch (err) {}
   bgDl.value = s
   if (!s || s.phase === 'done' || s.phase === 'failed' || s.phase === 'cancelled') {
     stopBgPoll()

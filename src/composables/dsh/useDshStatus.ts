@@ -36,18 +36,25 @@ export function useDshStatus(opts: {
   let dshAutoRefresh: { value: boolean } = { value: false }
   let dshQueryFailed: { value: boolean } = { value: false }
   let dshQueryVersions: () => void = () => {}
+  let dshCoreTickStop: () => void = () => {}
+  // 起表回调：切回 dev Tab 时若动作仍在跑，要能恢复进度表（见 dshSyncPolling）
+  let dshCoreTickStart: (action: string, resume?: boolean) => void = () => {}
   function setDshStatusDeps(deps: {
     dshVersionsCode: { value: string }
     dshVersionsQueried: { value: boolean }
     dshAutoRefresh: { value: boolean }
     dshQueryFailed: { value: boolean }
     dshQueryVersions: () => void
+    dshCoreTickStop?: () => void
+    dshCoreTickStart?: (action: string, resume?: boolean) => void
   }) {
     dshVersionsCode = deps.dshVersionsCode
     dshVersionsQueried = deps.dshVersionsQueried
     dshAutoRefresh = deps.dshAutoRefresh
     dshQueryFailed = deps.dshQueryFailed
     dshQueryVersions = deps.dshQueryVersions
+    if (deps.dshCoreTickStop) dshCoreTickStop = deps.dshCoreTickStop
+    if (deps.dshCoreTickStart) dshCoreTickStart = deps.dshCoreTickStart
   }
 
   const dsh = reactive({
@@ -63,6 +70,8 @@ export function useDshStatus(opts: {
     notes: null as any,
     notesBusy: false,
     external: false, externalPid: 0, externalName: '', externalRunPort: 0, portOther: '', webUrl: '', installed: '',
+    // 主控动作的实时进度（由 useDshCoreProgress 1Hz 写入，卡片直接读）
+    coreElapsed: '', coreLogTail: '', coreLastCmd: '', corePhase: '', coreTicking: false, coreAction: '',
   })
 
   // 日志面板（开合 / 滚底）自带一份；这里只借它的「展开并滚底」
@@ -226,6 +235,8 @@ export function useDshStatus(opts: {
     dshAsync.active = false
     const act = dshAsync.action
     dshAsync.action = ''
+    // 异步动作收尾：停掉 1Hz 进度表（停在终态上，日志尾/命令保留最后一帧）
+    dshCoreTickStop()
     // 终态一律撤掉「正在更新…」这类进度占位：结果已由 dshResult 横幅独立承担，
     // 留着会让卡底细字与横幅说同一件事（一上一下两处重复）
     dshFlash.msg = ''
@@ -262,7 +273,17 @@ export function useDshStatus(opts: {
   // （首次进入补一次 deep 探测，识别外部终端里跑的 dsh；启停操作另有 deep 补读，见 dshDo/dshQueryVersions）
   let dshDeepOnce = false
   function dshSyncPolling() {
-    if (activeTab.value !== 'dev') { dshPolling.stop(); return }
+    if (activeTab.value !== 'dev') {
+      dshPolling.stop()
+      // ⚠️ 切走 Tab 必须同时停 1Hz 进度表（不是只让 tick 内部跳过）。
+      //    收表靠 dshSettle，而 dshSettle 只由 dshStatus 驱动、dshStatus 只由上面这条轮询驱动 ——
+      //    轮询一停，收表就永远等不到，进度表会一直空转到关设置页（更新途中切走 Tab 即可复现）。
+      //    这里只停表、**不清 dshAsync.active**：动作还在跑，切回来要能接着显示。
+      dshCoreTickStop()
+      return
+    }
+    // 切回来且动作仍在进行 → 恢复进度表（resume=true：保留已耗时与日志尾，不重置）
+    if (dshAsync.active) dshCoreTickStart(dshAsync.action || '', true)
     if (!dshDeepOnce) { dshDeepOnce = true; dshStatus(true) }
     // 勾了「自动刷新版本」就每次进 Tab 重查一次：与手动点「重新查询」同一入口（dshQueryVersions），
     // busy 由宿主快照带回、按钮自身禁用，查询期间重复进 Tab 会被 dshDo 的 busy 拦截，不会叠发 npm view
@@ -280,6 +301,7 @@ export function useDshStatus(opts: {
   // 设置窗关掉后这些回调不该再跑
   onUnmounted(() => {
     dshPolling.stop()
+    dshCoreTickStop()
     dshTickSync(false, true)
     for (const id of pendingStatusTimers) window.clearTimeout(id)
     pendingStatusTimers.clear()

@@ -21,6 +21,7 @@ const { NEWEST_VERSION, DSH_PORT_DEFAULT } = require('./constants')
 const { homeDir, writeFileAtomicSync, errMsg, decodeOutput, incompleteUtf8Tail } = require('./util')
 const diskCache = require('./disk-cache') // 版本缓存落本地磁盘（uTools 审核 1.16.0：派生数据不进同步库）
 const { getNotes } = require('./dsh-notes')
+const { quoteCmdArg } = require('./dsh-cmd')
 // 「打开 Web UI」建窗 / 回退细节拆在叶子模块（见其文件头：为何用 ubrowser 而非 createBrowserWindow）
 const dshWeb = require('./dsh-web')
 const DSH_TAIL = 'web' // dsh 的 Web UI 子命令
@@ -100,6 +101,10 @@ const state = {
   resolveCache: { key: '\u0000', value: null },
   pnpmCache: { key: '\u0000', value: '' }, // pnpm 可执行文件路径缓存（探测要扫多个目录）
 }
+
+const crashGuard = require('./dsh-crash').createCrashGuard({
+  getState: () => state, start, pushLog, logErr, isRestarting: () => !!restartWatch,
+})
 
 // 记一条「要执行的命令」：既进日志，也作为状态暴露给界面
 function setCmd(text) {
@@ -305,21 +310,8 @@ function nodeVersion(node) {
 }
 
 // ──────────────────────────────────────────────
-// 子进程
+// 子进程（cmd 参数引号规则在 dsh-cmd.js 叶子模块）
 // ──────────────────────────────────────────────
-// ⚠️ cmd.exe 的引号规则与 POSIX 完全不同，**不能**沿用 POSIX 式引号：
-//    （2026-09-24 实测）`cmd /s /c` 会先把整条命令串**再包一层引号**，再按 /s 语义剥掉最外层那对。
-//    若我们自己已经在内层用 `"` 包了每个参数，外层补的那对会和它们错配 —— 实测命令名被吃成
-//    `dejs\npm.cmd\"`，报「不是内部或外部命令」（日志里那行 `'\"D:\nodejs\npm.cmd\"'` 就是这个）。
-//    另一种写法（内层改用 cmd 的 `""` 转义）实测同样失败，因为 /s 的剥离发生在转义解析之前。
-//    结论：这条线上**只对真正含空格的参数**加引号，且参数内的引号用 cmd 的 `""` 转义。
-//    纯裸参数（install / --prefix / dshmarket…）一律不加，让 cmd 原样吞下。
-function quoteCmdArg(s) {
-  const v = String(s)
-  // 不含空格与特殊字符就不包引号：包了反而会被 /s 的外层引号错配掉
-  if (!/[\s"&|<>^()]/.test(v)) return v
-  return '"' + v.replace(/"/g, '""') + '"'
-}
 function childEnv(node) {
   const extra = []
   if (node) {
@@ -1238,6 +1230,7 @@ function configure(cfg) {
   if (nodeDir !== state.nodeDir) log('[whale][dsh] 配置变更', { nodeDir: nodeDir || '(自动)' })
   state.nodeDir = nodeDir
   state.keepAlive = c.dshKeepAlive === true
+  crashGuard.configure(c.dshAutoRestart === true)
   state.registry = registry
   state.version = version
   state.noOpen = c.dshNoOpen !== false
@@ -1400,7 +1393,7 @@ function pageUrl() {
   } catch (err) { pushLog('没捕获到带 token 的地址：打开裸地址，接口会全失败') }
   return webUrl()
 }
-function start() {
+function start(opts) {
   syncConfig()
   if (state.child) { state.error = ''; return snapshot() }
   // state.port 已被别的进程占着时不重复启动（外部 dsh 可先用「结束」处理）
@@ -1445,6 +1438,7 @@ function start() {
   const args = [act.entry].concat(webArgs())
   state.error = ''
   state.exitCode = null
+  crashGuard.onStart(!!(opts && opts.fromCrash))
   // 以管理员身份启动（仅 Windows）：判定口径见 startMode。
   // 「开关刚打开、实例还在跑」时这里不会自动重启 —— 与其它启动参数一样，改完要用户点「重启」才生效。
   const mode = startMode({ win: WIN, admin: isAdmin(), want: state.elevated })
@@ -1511,6 +1505,8 @@ function adoptChild(child, node, pid) {
     broadcast()
   })
   child.on('exit', (code, signal) => {
+    const wasStopping = state.stopping // 退出瞬间的意图：下面会清 stopping，判定要用退出前的值
+    const ranMs = Date.now() - (state.startedAt || Date.now())
     pushLog('dsh 已退出（code=' + code + (signal ? '，signal=' + signal : '') + '）')
     clearReady()
     // 端口被别的 dsh 占着时给个明确的处置提示（本插件只能结束自己启动的进程）
@@ -1530,6 +1526,7 @@ function adoptChild(child, node, pid) {
     }
     state.exitCode = code
     state.exitAt = Date.now()
+    crashGuard.onExit({ code, wasStopping, ranMs, logTail: state.log.slice(-6).join('\n') })
     // 关键推送：taskkill 完成后进程真正退出在这里发生，不广播挂件会一直显示「正在结束…」。
     // Windows 下 shell 包了一层 cmd，probe 缓存的监听 pid 与 state.pid 不同，
     // 先重新探测再推，避免把刚结束的进程短暂误报成「外部 dsh」（端口此刻若被真·外部 dsh
@@ -1586,6 +1583,7 @@ function stop(done) {
     ? 'runas: taskkill /pid ' + pid + ' /T /F'
     : (WIN ? 'taskkill /pid ' + pid + ' /T /F' : 'kill -TERM -' + pid + '（进程组）'))
   state.stopping = true
+  crashGuard.cancel() // 用户主动结束：取消在飞的崩溃重启
   clearReady()
   const onKillErr = (err) => {
     if (!err) return
@@ -1708,6 +1706,7 @@ function restart(done) {
   })
 }
 
+// ⚠️ 本函数 / installDsh / start 的 pushLog 文案被设置页进度阶段判定当判据读（DSH_CORE_PHASE_RULES 按关键词匹配），改措辞要同步改两侧。
 function update() {
   syncConfig()
   if (state.busy) { state.error = '正在' + (state.busy === 'versions' ? '查询版本' : state.busy === 'install' ? '安装' : '更新') + '中，请稍候'; return snapshot() }
@@ -2551,6 +2550,7 @@ function cleanNpxCaches() {
 // uTools 退出（isKill=true）且用户没勾「保留」时结束 dsh，避免留下孤进程占着端口
 function stopOnQuit() {
   syncConfig()
+  crashGuard.onQuit() // 退出流程：exit 事件随后到达也不触发崩溃重启
   if (state.keepAlive || !state.child) return
   // 提权实例得再弹一次 UAC 才结束得掉；退出流程里弹窗会卡住 uTools 的退出，不如留着并说明
   if (WIN && state.runElevated && !isAdmin()) {

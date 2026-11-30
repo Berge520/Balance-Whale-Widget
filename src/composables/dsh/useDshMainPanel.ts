@@ -40,14 +40,18 @@ export function useDshMainPanel(deps: {
   let dshVersionsQueriedOf: () => boolean = () => false
   let dshQueryFailedOf: () => boolean = () => false
   let dshQueryVersionsRun: () => void = () => {}
+  // 市场卡是否正在装/卸/更新（跨域读值，走 getter 注入不反向 require）
+  let dshMarketBusyOf: () => boolean = () => false
   function setDshPanelDeps(d: {
     dshVersionsQueriedOf: () => boolean
     dshQueryFailedOf: () => boolean
     dshQueryVersionsRun: () => void
+    dshMarketBusyOf?: () => boolean
   }) {
     dshVersionsQueriedOf = d.dshVersionsQueriedOf
     dshQueryFailedOf = d.dshQueryFailedOf
     dshQueryVersionsRun = d.dshQueryVersionsRun
+    if (d.dshMarketBusyOf) dshMarketBusyOf = d.dshMarketBusyOf
   }
 
   // ── 状态一句话 ──
@@ -94,8 +98,11 @@ export function useDshMainPanel(deps: {
   // 没法再跟生效目录比较判「无效」，故只念实际生效的目录名
   const dshNodeText = computed(() => dsh.nodeAuto ? (dsh.nodeDir ? '自动：' + dsh.nodeDir : '未找到 Node.js') : (dsh.nodeDir ? '自定义：' + dsh.nodeDir : '自定义目录无效（该目录里没有 node），请重新选择或改为自动探测'))
 
-  // 忙态：这三态期间启动 / 重启 / 结束 / 打开 Web UI / 维护三段的按钮一律置灰
-  const dshBusy = computed(() => dsh.busy === 'update' || dsh.busy === 'versions' || dsh.busy === 'install')
+  // 忙态：这三态期间启动 / 重启 / 结束 / 打开 Web UI / 维护三段的按钮一律置灰。
+  // ⚠️ 并入市场忙碌（dshMarketBusyOf）：两条链路操作同一个 profile / 同一个 dsh 安装，
+  //    市场正在装插件时点主控「更新」会让两个 pnpm 抢 profile 写锁、两个 1Hz 进度表并发跑。
+  //    市场忙碌时禁用主控动作，是业务上本来就该串行的事。
+  const dshBusy = computed(() => dsh.busy === 'update' || dsh.busy === 'versions' || dsh.busy === 'install' || dshMarketBusyOf())
 
   // dsh 从「没在跑」变成「跑起来了」的那一刻，点亮「打开 Web UI」的招揽脉动。
   // 只在上升沿置位：挂件菜单里启动 dsh 也会走到这里，此时设置页可能正开着，

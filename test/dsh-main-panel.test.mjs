@@ -66,7 +66,12 @@ test('后置注入：靠后声明的查询状态走 setDshPanelDeps，且在说�
   assert.ok(deps > parent.indexOf('const { dshQueryVersions, ...dshQueryState } = queryDomain'),
     '注入点必须在 dshQueryVersions 取出之后（第十五批起来自查询链路子域）')
   const body = parent.slice(deps, parent.indexOf('})', deps))
-  assert.equal((body.match(/Of: \(\) => /g) || []).length, 2, '两枚状态一律传 getter')
+  // 每枚靠后声明的状态都必须传 getter（ref 的 .value 要实时可读）。
+  // 不是硬编码个数：新增注入项（如 dshMarketBusyOf）只要走 getter 就算合规 ——
+  // 断言的是「注入项一律 getter」这条纪律，不是「恰好两枚」这个当时的数字。
+  assert.ok((body.match(/Of: \(\) => /g) || []).length >= 2, '靠后声明的状态一律传 getter')
+  // 反向兜底：不允许出现直接把 ref 传进去的写法（.value 会冻在构造那一刻）
+  assert.doesNotMatch(body, /\bOf:(?! \(\) => )/, '注入项必须是 getter，不能传值')
   assert.match(body, /dshQueryVersionsRun: dshQueryVersions/)
 })
 
