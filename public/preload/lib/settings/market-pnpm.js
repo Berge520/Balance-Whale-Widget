@@ -12,6 +12,7 @@ const path = require('path')
 const pnpmCompat = require('../pnpm-compat')
 const pnpmStore = require('../pnpm-store')
 const { log } = require('../log')
+const { validProfile } = require('../util')
 
 module.exports = ({ dshBackup }) => {
   // ── pnpm 失败分类 + 窄口径一次性重试（P2，见 lib/pnpm-compat.js）──
@@ -35,7 +36,8 @@ module.exports = ({ dshBackup }) => {
   function profileDirOf(profile) {
     try {
       const home = dshBackup.dshHome()
-      return home ? path.join(home, 'profiles', String(profile || 'web')) : ''
+      const pf = validProfile(profile)
+      return home && pf ? path.join(home, 'profiles', pf) : ''
     } catch (err) {
       return ''
     }

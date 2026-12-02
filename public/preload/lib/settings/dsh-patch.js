@@ -11,7 +11,7 @@
 const fs = require('fs')
 const path = require('path')
 const { log, logErr } = require('../log')
-const { readTextSafe, writeFileAtomicSync, errMsg } = require('../util')
+const { readTextSafe, writeFileAtomicSync, errMsg, validProfile } = require('../util')
 
 // 同 id 多段时**实际生效**的 disabled 值（后出现的段覆盖先出现的段）——
 // 回读校验必须按它判，不能拿「第一条」当结果（见 toggleDshPatchItem 的注释）
@@ -35,7 +35,12 @@ function createDshPatchDomain({ dshPatch, dshBackup }) {
   function dshPatchPath(profile) {
     const home = dshBackup.dshHome()
     if (!home) return ''
-    return path.join(home, 'profiles', String(profile || 'web'), 'cordis.patch.yml')
+    // ⚠️ profile 来自页面（window.services），既是路径片段又是命令行参数。
+    // 必须过白名单，否则 `profile:'../../evil'` 会让宿主在 $DSH_HOME 之外建目录并写 patch
+    // （uTools 审核 1.16.0「渲染层传路径给 preload 直接读写」同款）。非法一律拒绝。
+    const pf = validProfile(profile)
+    if (!pf) return ''
+    return path.join(home, 'profiles', pf, 'cordis.patch.yml')
   }
 
   // 列出用户层 patch 里的条目（含「文件不存在」这一正常空态）

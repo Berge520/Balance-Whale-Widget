@@ -18,7 +18,7 @@ const os = require('os')
 const { log, logErr } = require('./log')
 const { readConfig } = require('./store')
 const { NEWEST_VERSION, DSH_PORT_DEFAULT } = require('./constants')
-const { homeDir, writeFileAtomicSync, errMsg, decodeOutput, incompleteUtf8Tail } = require('./util')
+const { homeDir, writeFileAtomicSync, errMsg, decodeOutput, incompleteUtf8Tail, validProfile } = require('./util')
 const diskCache = require('./disk-cache') // 版本缓存落本地磁盘（uTools 审核 1.16.0：派生数据不进同步库）
 const { getNotes } = require('./dsh-notes')
 const { quoteCmdArg } = require('./dsh-cmd')
@@ -1963,12 +1963,9 @@ function validPkgSpec(spec) {
   if (!s || s.length > 214) return ''
   return PKG_SPEC_RE.test(s) ? s : ''
 }
-// profile 与包名一样会进命令行，用同一条白名单（profile 名不允许 @ 与 /）
-const PROFILE_RE = /^[a-z0-9][a-z0-9._-]*$/i
-function validProfile(p) {
-  const n = String(p == null ? '' : p).trim()
-  return PROFILE_RE.test(n) ? n : ''
-}
+// profile 校验已收敛到 util.validProfile（零依赖叶子），dsh / dsh-backup / 各 settings 域
+// 共用同一条白名单。留在 dsh.js 的这份本地定义已删除 —— 两处同口径的正则迟早漂移，
+// 而它同时是路径片段与命令行参数，漂移的代价是路径穿越（见 util.validProfile 注释）。
 // profile 里的 package.json：npm 装进 profile 的结果就落在这里
 // ⚠️ $DSH_HOME 的定位口径必须与 dsh-backup / diagnostics / dsh-dump 一致
 // （env 优先 + 回退 ~/.dsh，且都要求目录实际存在）—— 不一致会出现

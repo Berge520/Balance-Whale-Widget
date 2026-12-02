@@ -47,6 +47,18 @@ test('合并的「专注与计时」卡也能折叠，默认展开', () => {
   assert.match(app, /focusTimerFold\.open \? '▾' : '▸'/, '合并卡缺展开箭头')
 })
 
+// 凭据卡单列一条（2026-12-01）：折叠键必须挂在父级 useFold 上，组件只做受控渲染。
+// 不进上面那张清单是因为结构不同 —— 它是「轻量卡」（.fold + fold-toggle 按钮），没有 card-toggle
+// 标题与 card-sum 摘要。早先正因这份清单漏了它，这张卡把折叠态自持在组件里（reactive）也没人发现，
+// 显示管理里那排「默认展开 / 收起」点了完全没反应（配置改了，组件不注册进 live 表，收不到推送）。
+test('凭据卡的折叠态归父级 useFold，组件只受控渲染', () => {
+  const cred = read('src/views/CredentialsView.vue')
+  assert.match(app, /useFold\('credentials', false\)/, 'App.vue 缺 useFold(\'credentials\')：显示管理推不进这张卡')
+  assert.match(app, /:open="credentialsFold\.open"/, '凭据卡没把展开态作为受控 prop 传下去')
+  assert.match(cred, /class="[^"]*fold-toggle/, '凭据卡缺折叠开关按钮')
+  assert.match(cred, /emit\('toggle-open'/, '凭据卡的折叠切换必须上抛父级')
+})
+
 // 「设置页视觉」与「挂件外观」同属 LookView，但必须是两张各自命中 / 置顶的卡：
 // 第一张常展开（高频），第二张默认收起（低频长卡）。
 test('LookView 里的「设置页视觉」是独立卡，可单独显隐并默认收起', () => {

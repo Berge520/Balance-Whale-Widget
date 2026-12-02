@@ -9,7 +9,7 @@ const {
   TIMER_LONG_EVERY_DEFAULT, TIMER_LONG_BREAK_DEFAULT, TIMER_PRESETS_DEFAULT, FOCUS_GOAL_MAX,
 } = require('./constants')
 const { log, logErr } = require('./log')
-const { errMsg, isIpv4, clampNum } = require('./util')
+const { isIpv4, clampNum } = require('./util')
 // 模型运行时状态是纯展示缓存（丢了下次刷新重拉），落本地磁盘而不是同步库（uTools 审核 1.16.0）。
 // disk-cache 只依赖 log / util / data-dir，不会与 store 成环
 const diskCache = require('./disk-cache')
@@ -373,7 +373,7 @@ function normRingWidth(v) {
   return v === 'thin' || v === 'thick' ? v : 'normal'
 }
 function defaultConfig() {
-  return { scale: 1.3, vol: 0.9, soundOn: true, soundSet: 'duck', usageMode: 'ledger', peakMode: 'default', peakRemindOn: true, bubbleOn: true, menuBtn: true, liteMode: false, onTop: true, hideAmounts: false, lowAlertOn: true, lowAlertAmount: LOW_ALERT_BY_CURRENCY.CNY, budgetOn: false, budgetAmount: 0, dropAlertOn: false, dropAlertAmount: 5, remindSec: 8, quietOn: false, quietFrom: '23:00', quietTo: '07:00', timeBubbleOn: true, updateCheckOn: false, dragLock: false, bubbleDwell: 5, dragLines: null, tapAdvance: false, enterMode: 'both', timerNotifyOn: true, timerMailOn: true, timerPersistOn: true, timerMode: 'off', timerSec: 1500, timerAt: '07:30', timerNote: '', timerBreakMin: 5, timerRemindSec: 8, timerBubblePin: true, timerBubbleOnly: true, timerPomoOn: false, timerLongBreakMin: TIMER_LONG_BREAK_DEFAULT, timerLongEvery: TIMER_LONG_EVERY_DEFAULT, todoAutoNext: false, tabScrollKeep: false, timerPresets: TIMER_PRESETS_DEFAULT.slice(), todoOn: false, focusGoal: 0, offworkOn: false, offworkStart: offwork.DEFAULTS.start, offworkEnd: offwork.DEFAULTS.end, offworkDays: offwork.DEFAULTS.days.slice(), offworkShowSec: true, offworkRing: true, offworkBeforeRing: false, offworkClock12: false, ringWidth: 'normal', ringFollowTheme: true, offworkWeekendOn: false, offworkPaydayOn: false, offworkPaydayDay: offwork.DEFAULTS.paydayDay, offworkHourlyWage: 0, debugTools: false, guideDone: false, dshNodeDir: '', dshKeepAlive: false, dshAutoRestart: false, dshElevated: false, dshPort: DSH_PORT_DEFAULT, dshRegistry: '', dshVersion: '', dshReinstall: false, dshNoOpen: true, dshOpenIn: 'builtin', dshMarketUrl: '', dshMarketMirror: true, dshMarketRegistry: '', dshMarketOfficial: false, dshExportCred: false, dshExportNoMod: true, dsChatUrl: '', dsChatPrompt: '', avoidTaskbar: true, edgeTop: 0, edgeRight: 0, edgeBottom: 0, edgeLeft: 0, scrollGapOn: false, scrollGapPx: SCROLL_GAP_DEFAULT, snapMode: 'ratio', snapRatio: SNAP_RATIO_DEFAULT, opacity: 100, passThrough: false, skin: 'DSniang1', theme: 'default', uiMode: 'auto', bgMode: 'off', bgMediaId: '', bgScrim: 45, bgBlur: 0, bgBrightness: 100, bgVignette: 100, bgFit: 'cover', bgFocusX: 50, bgFocusY: 50, bgZoom: 100, bootIntroOn: false, bootIntroClean: false, bootIntroSource: 'auto', bootIntroMediaId: '', bubble: normBubble(null, null, null), alerts: normAlerts(null), alertVols: normAlertVols(null), quotaTotal: 0, quotaReset: 'monthly', tokenPrice: normTokenPrice(null), historyKeepDays: HISTORY_KEEP_DEFAULT, models: [], mainModelId: DEFAULT_MAIN_MODEL, dshBackupKeep: DSB_KEEP_DEFAULT, ghAccelOn: false, ghAccelIps: normIps(null), ghAccelRefreshedAt: 0, ghAccelSrc: normGhAccelSrc(null), skinPackSrc: '', randomIncludeBuiltin: true, notifySystemOn: true, notifyMailOn: false, mailFrom: '', mailTo: '', mailFromName: '小鲸鱼余额挂件', mailSubjectPrefix: '[小鲸鱼余额挂件]', hiddenTabs: [], hiddenCards: [], tabOrder: [], pinnedCards: [], cardOrder: {}, foldDefaults: {}, foldRemember: true }
+  return { scale: 1.3, vol: 0.9, soundOn: true, soundSet: 'duck', usageMode: 'ledger', peakMode: 'default', peakRemindOn: true, bubbleOn: true, menuBtn: true, liteMode: false, onTop: true, hideAmounts: false, lowAlertOn: true, lowAlertAmount: LOW_ALERT_BY_CURRENCY.CNY, budgetOn: false, budgetAmount: 0, dropAlertOn: false, dropAlertAmount: 5, remindSec: 8, quietOn: false, quietFrom: '23:00', quietTo: '07:00', timeBubbleOn: true, updateCheckOn: false, dragLock: false, bubbleDwell: 5, dragLines: null, tapAdvance: false, enterMode: 'both', timerNotifyOn: true, timerMailOn: true, timerPersistOn: true, timerMode: 'off', timerSec: 1500, timerAt: '07:30', timerNote: '', timerBreakMin: 5, timerRemindSec: 8, timerBubblePin: true, timerBubbleOnly: true, timerPomoOn: false, timerLongBreakMin: TIMER_LONG_BREAK_DEFAULT, timerLongEvery: TIMER_LONG_EVERY_DEFAULT, todoAutoNext: false, tabScrollKeep: false, timerPresets: TIMER_PRESETS_DEFAULT.slice(), todoOn: false, focusGoal: 0, offworkOn: false, offworkStart: offwork.DEFAULTS.start, offworkEnd: offwork.DEFAULTS.end, offworkDays: offwork.DEFAULTS.days.slice(), offworkShowSec: true, offworkRing: true, offworkBeforeRing: false, offworkClock12: false, ringWidth: 'normal', ringFollowTheme: true, offworkWeekendOn: false, offworkPaydayOn: false, offworkPaydayDay: offwork.DEFAULTS.paydayDay, offworkHourlyWage: 0, debugTools: false, guideDone: false, dshNodeDir: '', dshKeepAlive: false, dshAutoRestart: false, dshElevated: false, dshPort: DSH_PORT_DEFAULT, dshRegistry: '', dshVersion: '', dshReinstall: false, dshNoOpen: true, dshOpenIn: 'builtin', dshMarketUrl: '', dshMarketMirror: true, dshMarketRegistry: '', dshMarketOfficial: false, dshExportCred: false, dshExportNoMod: true, dsChatUrl: '', dsChatPrompt: '', avoidTaskbar: true, edgeTop: 0, edgeRight: 0, edgeBottom: 0, edgeLeft: 0, scrollGapOn: false, scrollGapPx: SCROLL_GAP_DEFAULT, snapMode: 'ratio', snapRatio: SNAP_RATIO_DEFAULT, opacity: 100, passThrough: false, skin: 'DSniang1', theme: 'default', uiMode: 'auto', bgMode: 'off', bgMediaId: '', bgScrim: 45, bgBlur: 0, bgBrightness: 100, bgVignette: 100, bgFit: 'cover', bgFocusX: 50, bgFocusY: 50, bgZoom: 100, bootIntroOn: false, bootIntroClean: false, bootIntroSource: 'auto', bootIntroMediaId: '', bubble: normBubble(null, null, null), alerts: normAlerts(null), alertVols: normAlertVols(null), quotaTotal: 0, quotaReset: 'monthly', tokenPrice: normTokenPrice(null), historyKeepDays: HISTORY_KEEP_DEFAULT, models: [], mainModelId: DEFAULT_MAIN_MODEL, dshBackupKeep: DSB_KEEP_DEFAULT, ghAccelOn: false, ghAccelIps: normIps(null), ghAccelRefreshedAt: 0, ghAccelSrc: normGhAccelSrc(null), skinPackSrc: '', randomIncludeBuiltin: true, notifySystemOn: true, notifyMailOn: false, notifyFeedbackMailOn: false, mailFrom: '', mailTo: '', mailFromName: '小鲸鱼余额挂件', mailSubjectPrefix: '[小鲸鱼余额挂件]', debugLogOn: false, hiddenTabs: [], hiddenCards: [], tabOrder: [], pinnedCards: [], cardOrder: {}, foldDefaults: {}, foldRemember: true }
 }
 // dsh Web UI 监听端口（默认 3080）。
 // ⚠️ 为什么必须能配：3080 属于 Windows/Hyper-V 的「动态端口保留段」，被系统预留时
@@ -810,9 +810,15 @@ function readConfig() {
     // 邮件凭据（服务器/端口/账号/授权码）不在配置里，见 readSecretMail —— 只这里存「非敏感」的收发件人与信头
     notifySystemOn: p.notifySystemOn !== false,
     notifyMailOn: p.notifyMailOn === true,
+    // 即时操作反馈（峰谷/穿透切换、待办回执、搜索提示、更新提示）也发邮件？默认关：
+    // 邮件总开关是给余额预警 / 待办到点这类重要提醒用的，别让一次点按发出一封 SMTP
+    notifyFeedbackMailOn: p.notifyFeedbackMailOn === true,
     // 调试工具总开关（默认关，只在设置页「开发者」Tab 里可见）：开启后才出现「立即触发提醒」
     // 与「注入旧数据」两个回归入口，且入口内部还会再校验一次，生产 UI 不出现
     debugTools: p.debugTools === true,
+    // 诊断日志落盘开关（正式版默认关：日志带绝对路径与命令输出，不该在所有用户机器上长期留存）。
+    // 开发版恒开，见 lib/log.js
+    debugLogOn: p.debugLogOn === true,
     mailFrom: typeof p.mailFrom === 'string' ? p.mailFrom.trim().slice(0, 200) : dft.mailFrom,
     mailTo: typeof p.mailTo === 'string' ? p.mailTo.trim().slice(0, 200) : dft.mailTo,
     mailFromName: typeof p.mailFromName === 'string' ? p.mailFromName.trim().slice(0, 60) : dft.mailFromName,
@@ -981,7 +987,9 @@ function writeConfig(cfg) {
       randomIncludeBuiltin: cfg.randomIncludeBuiltin !== false,
       notifySystemOn: cfg.notifySystemOn !== false,
       notifyMailOn: cfg.notifyMailOn === true,
+      notifyFeedbackMailOn: cfg.notifyFeedbackMailOn === true,
       debugTools: cfg.debugTools === true,
+      debugLogOn: cfg.debugLogOn === true,
       mailFrom: String(cfg.mailFrom || '').trim().slice(0, 200),
       mailTo: String(cfg.mailTo || '').trim().slice(0, 200),
       mailFromName: String(cfg.mailFromName || '').trim().slice(0, 60),
@@ -1204,7 +1212,9 @@ function patchConfig(patch) {
   // 通知渠道开关 + 邮件的非敏感字段（SMTP 服务器/授权码走 saveMailSecrets，不经这里）
   if (p.notifySystemOn !== undefined) cfg.notifySystemOn = !!p.notifySystemOn
   if (p.notifyMailOn !== undefined) cfg.notifyMailOn = !!p.notifyMailOn
+  if (p.notifyFeedbackMailOn !== undefined) cfg.notifyFeedbackMailOn = p.notifyFeedbackMailOn === true
   if (p.debugTools !== undefined) cfg.debugTools = p.debugTools === true
+  if (p.debugLogOn !== undefined) cfg.debugLogOn = p.debugLogOn === true
   if (p.mailFrom !== undefined) cfg.mailFrom = String(p.mailFrom || '').trim().slice(0, 200)
   if (p.mailTo !== undefined) cfg.mailTo = String(p.mailTo || '').trim().slice(0, 200)
   if (p.mailFromName !== undefined) cfg.mailFromName = String(p.mailFromName || '').trim().slice(0, 60)
@@ -1226,6 +1236,9 @@ function patchConfig(patch) {
   // 保留份数…）都拿不到「没落盘」这件事 —— writeConfig 里辛苦加的 logErr 只落到了日志里，
   // 用户侧依然看到「保存成功」、重启后又变回去。这里抛出去，交给各调用点的 try/catch 统一处理。
   if (!writeConfig(cfg)) throw new Error('写配置失败（存储可能已满或被拒绝）')
+  // 诊断日志开关立即生效：log.js 的落盘判断是模块级变量（高频路径不读存储），
+  // 这里把最新值推进去，用户点开开关后不必重启插件就能拿到日志
+  try { require('./log').setPersist(cfg.debugLogOn === true) } catch (err) {}
   return cfg
 }
 
@@ -1288,11 +1301,7 @@ function keyFingerprint(key) {
 }
 function freshLedger() {
   return {
-    date: todayKey(), lastBalance: null, lastCurrency: '', todayUsage: 0, history: {},
-    // 赠送/充值分项余额与上次采样时间：识别赠送额度整块到期用
-    lastGranted: null, lastToppedUp: null, lastSampleAt: '',
-    // 当前账本绑定的 Key 指纹：换 Key 只重置基准，不把两边差额记成用量
-    lastKeyId: '',
+    date: todayKey(), todayUsage: 0, history: {},
     // 判定为「非消费」的余额变动：今日合计 + 明细（at/amount/why）；calibrateLog = 手动校准记录
     todayAdjust: 0, adjustLog: [], lastAdjustWhy: '', lastAdjustAt: '', calibrateLog: [],
     // 今日预算 / 低余额 / 专注目标达成三类提醒各自「已发过通知的日期」（YYYY-MM-DD；空 = 今天还没提醒）
@@ -1312,17 +1321,13 @@ function readLedger() {
     logErr('[whale][ledger] 读账本失败，按空账本处理', err && err.message)
   }
   if (!raw) return freshLedger()
+  // 老账本里还留着采样游标字段：搬到本地磁盘并从同步库里抹掉（一次性迁移，见 migrateCursorsFromLedger）
+  migrateCursorsFromLedger(raw)
   const numOr = (v, d) => (typeof v === 'number' && isFinite(v) ? v : d)
   return {
     date: String(raw.date),
-    lastBalance: typeof raw.lastBalance === 'number' ? raw.lastBalance : null,
-    lastCurrency: typeof raw.lastCurrency === 'string' ? raw.lastCurrency : '',
     todayUsage: numOr(raw.todayUsage, 0),
     history: raw.history && typeof raw.history === 'object' ? raw.history : {},
-    lastGranted: typeof raw.lastGranted === 'number' ? raw.lastGranted : null,
-    lastToppedUp: typeof raw.lastToppedUp === 'number' ? raw.lastToppedUp : null,
-    lastSampleAt: typeof raw.lastSampleAt === 'string' ? raw.lastSampleAt : '',
-    lastKeyId: typeof raw.lastKeyId === 'string' ? raw.lastKeyId : '',
     todayAdjust: numOr(raw.todayAdjust, 0),
     adjustLog: pruneDetailLog(raw.adjustLog),
     lastAdjustWhy: typeof raw.lastAdjustWhy === 'string' ? raw.lastAdjustWhy : '',
@@ -1352,8 +1357,105 @@ function balanceDropReason(led, delta, granted, gapSec) {
   if (delta > limit) return '余额下降超过可信上限'
   return ''
 }
+// 账本里属于「采样游标」的字段名。它们已迁到 disk-cache 'ledger-cursor'，
+// 同步库里不该再出现；老账本读到就当迁移信号（见 migrateCursorsFromLedger）。
+const CURSOR_FIELDS = ['lastBalance', 'lastCurrency', 'lastGranted', 'lastToppedUp', 'lastKeyId', 'lastSampleAt']
+
+// 采样游标（cursors）：上一次采样到的余额 / 分项 / Key 指纹 / 采样时刻。
+// 它们每秒可能被刷新一次，却**不是用户数据**：丢了最多让下一轮少算一次差值，
+// 随时可重建。所以落本地磁盘缓存，不进同步库。
+let cursorsMemo = null
+
+function readCursors() {
+  if (cursorsMemo) return cursorsMemo
+  const dft = { balance: null, currency: '', granted: null, toppedUp: null, keyId: '', at: '', date: '' }
+  let s = null
+  try { s = diskCache.readCache('ledger-cursor') } catch (err) { s = null }
+  cursorsMemo = s && typeof s === 'object' ? Object.assign(dft, {
+    balance: typeof s.balance === 'number' && isFinite(s.balance) ? s.balance : null,
+    currency: typeof s.currency === 'string' ? s.currency : '',
+    granted: typeof s.granted === 'number' && isFinite(s.granted) ? s.granted : null,
+    toppedUp: typeof s.toppedUp === 'number' && isFinite(s.toppedUp) ? s.toppedUp : null,
+    keyId: typeof s.keyId === 'string' ? s.keyId : '',
+    at: typeof s.at === 'string' ? s.at : '',
+    date: typeof s.date === 'string' ? s.date : '',
+  }) : dft
+  return cursorsMemo
+}
+
+function writeCursors(c) {
+  cursorsMemo = c
+  // 写失败不影响本次判断，只是下次采样会多算一次差值 —— 不阻断任何功能
+  diskCache.writeCache('ledger-cursor', c)
+}
+
+// 复位采样游标：清除数据 / 单测用。清空后下一轮采样只落基准、不计差值
+function resetCursors() {
+  cursorsMemo = null
+  try { diskCache.removeCache('ledger-cursor') } catch (err) {}
+}
+
+// 老版本的游标在账本里（whale:ledger 的 lastBalance / lastGranted / lastKeyId / lastSampleAt）。
+// 升级后第一次读账本时把它们搬到磁盘并**从账本里抹掉**，否则这份「只剩游标」的账本
+// 还会留在同步库里跟着同步，等于整改没做。
+function migrateCursorsFromLedger(raw) {
+  if (!raw || typeof raw !== 'object') return
+  const has = CURSOR_FIELDS
+    .some((k) => Object.prototype.hasOwnProperty.call(raw, k))
+  if (!has) return
+  const next = Object.assign({}, readCursors())
+  if (typeof raw.lastBalance === 'number') next.balance = raw.lastBalance
+  if (typeof raw.lastCurrency === 'string') next.currency = raw.lastCurrency
+  if (typeof raw.lastGranted === 'number') next.granted = raw.lastGranted
+  if (typeof raw.lastToppedUp === 'number') next.toppedUp = raw.lastToppedUp
+  if (typeof raw.lastKeyId === 'string') next.keyId = raw.lastKeyId
+  if (typeof raw.lastSampleAt === 'string') next.at = raw.lastSampleAt
+  if (typeof raw.date === 'string') next.date = raw.date
+  writeCursors(next)
+  // 抹掉同步库里的游标字段（只改这把键，用户数据一个字节不动）
+  const slim = {}
+  for (const k of Object.keys(raw)) {
+    if (CURSOR_FIELDS.indexOf(k) < 0) slim[k] = raw[k]
+  }
+  try { utools.dbStorage.setItem(K.ledger, slim) } catch (err) {
+    logErr('[whale][ledger] 迁移采样游标到本地缓存失败', err && err.message)
+  }
+}
+
+// 账本「有没有实质变化」的比较器。为什么要有：1.18.0 审核指出 60s 轮询每轮无条件整份
+// 重写 whale:ledger，即使余额和用量都没变也会刷新时间戳并放大同步体积、制造 _rev 冲突。
+// 只比较**用户数据字段**——采样游标（余额 / 分项 / Key 指纹 / 采样时刻）已经移出账本，
+// 它们每次采样都会变，但那是本地磁盘的事，不该出现在这个比较里。
+function ledgerChanged(before, after) {
+  const keys = ['date', 'todayUsage', 'todayAdjust', 'quotaUsed', 'lastAdjustWhy', 'lastAdjustAt',
+    'budgetNotifiedOn', 'lowNotifiedOn', 'focusGoalNotifiedOn']
+  for (const k of keys) {
+    if (JSON.stringify(before[k]) !== JSON.stringify(after[k])) return true
+  }
+  if (JSON.stringify(before.history || {}) !== JSON.stringify(after.history || {})) return true
+  if (JSON.stringify(before.adjustLog || []) !== JSON.stringify(after.adjustLog || [])) return true
+  if (JSON.stringify(before.calibrateLog || []) !== JSON.stringify(after.calibrateLog || [])) return true
+  return false
+}
+
+// 统一的账本落盘出口：**只写一次、只写非游标字段**。
+// 调用方负责判断「该不该写」（自动采样比对 ledgerChanged，显式操作直接写）。
+function commitLedger(led) {
+  const slim = {}
+  for (const k of Object.keys(led)) {
+    if (CURSOR_FIELDS.indexOf(k) >= 0) continue
+    slim[k] = led[k]
+  }
+  try { utools.dbStorage.setItem(K.ledger, slim); return true } catch (err) {
+    logErr('[whale][ledger] 写账本失败', err && err.message)
+    return false
+  }
+}
+
 // 记账：余额正差值累计当天用量；跨天归档（保留 HISTORY_KEEP 天）；换币种/换 Key 只重置基准不记差值。
-// extra = { granted, toppedUp, keyId }：赠送/充值分项与 Key 指纹，用于防误判。
+// extra = { granted, toppedUp, keyId, todayUsage, save }：
+//   todayUsage —— 令牌模式下平台的今日总量是权威值，随同一次写入落到账本（不再单独写第二遍）
+//   save=false —— 只算不写（调用方要先决定写不写，例如 claimDailyNotice 自己会写）
 // 返回 { ledger, adjust, drop }；adjust 非空表示本轮下降未计入用量（气泡向用户解释）；
 // drop 是本轮余额下降总额（计不计入用量都算），供宿主做「大幅波动」通知。
 // 跨天/换币种/换 Key 三种情况下两边余额不可比，drop 恒为 0，不会误报波动。
@@ -1365,13 +1467,20 @@ function recordLedgerUsage(currentBalance, currency, extra) {
   const nowIso = new Date().toISOString()
 
   const t = todayKey()
+  // 读一次原始账本：既要用它算差值，也要跟它比出「到底变没变」
+  let stored = null
+  try { stored = utools.dbStorage.getItem(K.ledger) } catch (err) { stored = null }
   const led = readLedger()
+  const cursors = readCursors()
   const cur = String(currency || '')
   const currencyChanged =
-    led.lastCurrency !== '' && cur !== '' && led.lastCurrency !== cur
-  const keyChanged = !!(led.lastKeyId && keyId && led.lastKeyId !== keyId)
+    cursors.currency !== '' && cur !== '' && cursors.currency !== cur
+  const keyChanged = !!(cursors.keyId && keyId && cursors.keyId !== keyId)
   let adjust = null
   let drop = 0
+  // 跨天 / 换币种 / 换 Key：上一轮的余额基准作废，本轮只重置基准，不把两边差额记成用量。
+  // 基准本身是游标字段（落磁盘），不写同步库
+  let baseless = false
 
   if (led.date !== t) {
     if (led.date) led.history[led.date] = led.todayUsage
@@ -1384,24 +1493,22 @@ function recordLedgerUsage(currentBalance, currency, extra) {
     // 由 pruneDetailLog 按天数裁剪；todayAdjust 仍是「今日合计」，必须归零
     led.lastAdjustWhy = ''
     led.lastAdjustAt = ''
-    led.lastBalance = currentBalance
-    led.lastCurrency = cur
+    baseless = true
   } else if (currencyChanged || keyChanged) {
     // 换币种/换 Key：两边余额不可比，只重置基准
-    led.lastBalance = currentBalance
-    led.lastCurrency = cur
+    baseless = true
   } else if (typeof currentBalance === 'number' && isFinite(currentBalance)) {
-    const prev = typeof led.lastBalance === 'number' ? led.lastBalance : null
+    const prev = typeof cursors.balance === 'number' ? cursors.balance : null
     if (prev !== null && currentBalance < prev) {
       const delta = round4(prev - currentBalance)
       drop = delta
-      // 老账本没有采样时间，按一轮刷新间隔（60s）从严判定
+      // 没有采样时间，按一轮刷新间隔（60s）从严判定
       let gap = 60
-      if (led.lastSampleAt) {
-        const g = (Date.parse(nowIso) - Date.parse(led.lastSampleAt)) / 1000
+      if (cursors.at) {
+        const g = (Date.parse(nowIso) - Date.parse(cursors.at)) / 1000
         if (isFinite(g) && g >= 0) gap = g
       }
-      const why = balanceDropReason(led, delta, granted, gap)
+      const why = balanceDropReason({ lastGranted: cursors.granted }, delta, granted, gap)
       if (why) {
         led.todayAdjust = round4((led.todayAdjust || 0) + delta)
         led.adjustLog.push({ at: nowIso, amount: delta, why: why })
@@ -1413,22 +1520,42 @@ function recordLedgerUsage(currentBalance, currency, extra) {
         led.todayUsage = round4((led.todayUsage || 0) + delta)
       }
     }
-    led.lastBalance = currentBalance
-    led.lastCurrency = cur
   }
-  // 分项余额/Key 指纹/采样时间无论计不计差都更新，作为下一轮比较基准
-  if (granted !== null) led.lastGranted = granted
-  if (toppedUp !== null) led.lastToppedUp = toppedUp
-  if (keyId) led.lastKeyId = keyId
-  led.lastSampleAt = nowIso
+  // 令牌模式：平台今日总量是权威值，随本次一起写进账本（与用量变化合并成一次写入）
+  if (ex.todayUsage !== undefined && ex.todayUsage !== null) {
+    const n = Math.max(0, round4(Number(ex.todayUsage) || 0))
+    if (n !== round4(led.todayUsage || 0)) led.todayUsage = n
+  }
+
+  // 游标只进内存 + 本地磁盘，不进同步库：它每次采样都会变，写同步库等于每分钟整份重写账本
+  const next = Object.assign({}, cursors, {
+    // 只有真的拿到数字才推进余额基准；baseless 时同样以本次为基准（上面已保证不计差值）
+    balance: typeof currentBalance === 'number' && isFinite(currentBalance)
+      ? currentBalance
+      : (baseless ? null : cursors.balance),
+    currency: cur || cursors.currency,
+    keyId: keyId || cursors.keyId,
+    at: nowIso,
+    date: t,
+  })
+  if (granted !== null) next.granted = granted
+  if (toppedUp !== null) next.toppedUp = toppedUp
+  writeCursors(next)
 
   const keys = Object.keys(led.history).sort()
   const keep = historyKeepDays()
   while (keys.length > keep) delete led.history[keys.shift()]
+
   // 写失败要如实告诉调用方：账本没落盘时「今日已用」只活到重启，早先只 logErr、上层当成功，
   // 用户看到的是个不会留存也不会报错的数字（用 ok:false 而非布尔三元：正常路径不新增字段）
   const r = { ledger: led, adjust: adjust, drop: drop }
-  try { utools.dbStorage.setItem(K.ledger, led) } catch (err) { logErr('[whale][ledger] 写账本失败', err && err.message); r.ok = false }
+  if (ex.save === false) return r
+  // 用户数据没变（余额持平、用量没涨、没跨天换币种）就一次都不写 —— 这是本次整改的核心：
+  // 推进游标不再触发同步库写入，60s / 20s 轮询在账本上不留任何痕迹
+  const before = {}
+  for (const k of Object.keys(led)) before[k] = stored ? stored[k] : undefined
+  if (stored && !ledgerChanged(before, led)) return r
+  if (!commitLedger(led)) r.ok = false
   return r
 }
 // 手动校准今日已用：只改当天累计值，不动余额基准（后续记账仍按真实余额差值累加）。
@@ -1444,10 +1571,8 @@ function calibrateTodayUsage(amount) {
   led.calibrateLog = Array.isArray(led.calibrateLog) ? led.calibrateLog : []
   led.calibrateLog.push({ at: new Date().toISOString(), from: from, to: to })
   led.calibrateLog = pruneDetailLog(led.calibrateLog)
-  try { utools.dbStorage.setItem(K.ledger, led) } catch (err) {
-    logErr('[whale][ledger] 校准写账本失败', err && err.message)
-    return { ok: false, error: '校准写入失败：' + errMsg(err) }
-  }
+  // 用户显式操作：无条件真写一次（不走 ledgerChanged 比对）
+  if (!commitLedger(led)) return { ok: false, error: '校准写入失败：账本落盘失败' }
   return { ok: true, from: from, to: to, todayAdjust: led.todayAdjust || 0 }
 }
 // 导入：把 [{ date, usage }] 合并进账本历史（同日覆盖），按日期升序只保留最近保留期内的天数。
@@ -1469,24 +1594,25 @@ function mergeLedgerHistory(entries) {
   const keep = historyKeepDays()
   for (let i = 0; i < all.length - keep; i++) delete hist[all[i]]
   led.history = hist
-  let ok = true
-  try { utools.dbStorage.setItem(K.ledger, led) } catch (err) {
-    logErr('[whale][ledger] 导入写账本失败', err && err.message)
-    ok = false
-  }
+  const ok = commitLedger(led)
   const kept = Object.keys(hist).sort()
   return { imported, kept: kept.length, from: kept[0] || '', to: kept[kept.length - 1] || '', ok }
 }
 
-// 令牌模式：平台返回的今日总量是权威值，直接写入账本当天用量。
+// 令牌模式：平台返回的今日总量是权威值，写入账本当天用量。
 // 不写的话趋势图/导出仍取记账累计值，会与挂件显示的「今日已用」对不上。
+// ⚠️ 正常采样路径**不该走这里**：api.js 已把平台用量随 recordLedgerUsage 的一次写入合并落库。
+// 这个入口只留给「单独修一个今日用量」的场景（设置页 / 测试），保持向后兼容。
 function setTodayUsage(amount) {
   const led = readLedger()
-  led.todayUsage = Math.max(0, Number(amount) || 0)
-  try { utools.dbStorage.setItem(K.ledger, led) } catch (err) {
+  const next = Math.max(0, Number(amount) || 0)
+  // 值没变就不写：这是「不为等价数据制造 _rev 冲突」的同一条纪律
+  if (next !== round4(led.todayUsage || 0)) {
+    led.todayUsage = next
     // 落盘失败也要返回账本本身（本次显示仍对），由调用方另判 .ok 决定要不要提示未保存
-    logErr('[whale][ledger] 写今日用量失败', err && err.message)
-    led.ok = false
+    if (!commitLedger(led)) led.ok = false
+  } else {
+    led.todayUsage = next
   }
   return led
 }
@@ -1746,6 +1872,12 @@ module.exports = {
   todayKey,
   historyKeepDays,
   readLedger,
+  // 账本的统一落盘出口：notice-claim 等「只改账本某一小块」的模块复用它，
+  // 保证「写同步库的账本永远不含采样游标、永远只写一次」
+  commitLedger,
+  // 采样游标（本地磁盘）：仅供单测与「清除数据」复位，业务代码一律走 recordLedgerUsage
+  readCursors,
+  resetCursors,
   recordLedgerUsage,
   calibrateTodayUsage,
   keyFingerprint,

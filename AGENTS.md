@@ -87,7 +87,7 @@ lib 层纪律（只记约束，不枚举模块名）：
 ## 存储与日志
 
 - 存储：普通数据 `utools.dbStorage`、凭据 `utools.dbCryptoStorage`；键名统一 `whale:` 前缀，新键同步 `docs/spec/06-storage.md`。
-- 日志只用 `lib/log.js` 的 `log()` / `logErr()`（`DEV` 恒 `true`，落 `%TEMP%\whale-debug.log`）；**不写 console.log/error**。
+- 日志只用 `lib/log.js` 的 `log()` / `logErr()`；**不写 console.log/error**。落盘位置 `<数据目录>/logs/whale-debug.log`，**正式版默认不落盘**（配置项 `debugLogOn`，设置页「挂件故障排查」里开，开发版恒开）；取路径一律调 `logPath()`，`DEV` 只表示开发态。
 - log.js 有两重清理（超 1MB 轮转留 `.1`、超 7 天清空）+ 重复折叠（同键 5s 内只写首条）——查不到报错先排除被折叠/轮转，再判定没执行到。
 - 空 `catch` 只用于预期分支（可选 API 不存在、窗口已销毁、读存储回默认值）；业务失败（网络、写存储、IPC、窗口创建、音效导入）必须 `logErr` 留痕。
 
@@ -121,9 +121,9 @@ lib 层纪律（只记约束，不枚举模块名）：
 
 ## 版本号传播（改版本号时逐处走）
 
-单一来源 = `package.json`，但值的传播是手动的，改一处≠改全：
+单一来源 = `package.json`；改版本号只改它，其余三处由 `prebuild` 的 `sync-version.mjs` 自动传播（旧的「改一处≠改全」手动坑已封住）：
 
-- **真版本号 4 处**：`package.json`（真源）、`package-lock.json`（顶层 + `packages.""` 两处，**脚本不写，必须手工同步**，漏了 CI 的 `npm ci` 报错）、`public/plugin.json` 与 `public/preload/lib/constants.js`（prebuild 写，别手改）。
+- **真版本号 4 处**：`package.json`（真源，手改）、`package-lock.json`（顶层 + `packages.""` 两处）、`public/plugin.json` 与 `public/preload/lib/constants.js` —— 后三处统一由 `prebuild` 的 `sync-version.mjs` 写入，**别手改**；`sync-version` 自检测试会钉住四处一致，漂移一次同步全修。
 - 文档/注释里的示例版本号跟着走，且**必须是真实存在过的版本**（举没发过的会撞前置检查）。
 - 区分「版本号」与「历史事实」：记录某轮改动/审计/核验在哪一版的表述（spec §10.3/§12 标题、README 版本记录）属历史事实，**保留不动**；只改「该随本版本发布」的归属口径。
 - 改完必查：`git tag -l` 看真实序列 + 全仓 grep 中间版本号，确保版本线没有凭空多出的版本。

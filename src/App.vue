@@ -33,7 +33,7 @@ import { useConfigPatch } from './composables/useConfigPatch'
 import { usePolling } from './composables/usePolling'
 import { SCALE_STEPS, useWidgetScale } from './composables/useWidgetScale'
 import { ALERT_SOUND_ROLES, SOUND_ROLE_LABEL, useSounds } from './composables/useSounds'
-import { useFold, applyAllFoldDefaults } from './composables/useFold'
+import { useFold, applyAllFoldDefaults, applyFoldDefault } from './composables/useFold'
 import { useTabSwitch } from './composables/useTabSwitch'
 import { useDisplayManager } from './composables/useDisplayManager'
 import { useDebugSelfCheck } from './composables/useDebugSelfCheck'
@@ -270,11 +270,11 @@ const SNAP_RATIO_DEFAULT = 25
 const credentialsRef = ref<InstanceType<typeof CredentialsView> | null>(null)
 // 「存过没 / 末四位」的脱敏视图与它的 watch 已随首次运行引导域搬走
 // （composables/useFirstRunGuide.ts，构造点在下方「首次运行引导」段）。
-// 「数据」Tab 凭据卡的卡级折叠态（填一次就不动，默认收起）。
-// 不再走 useFold：本卡整块（模板 + 草稿 + 测试逻辑）已随 CredentialsView.vue 迁走，
-// 展开态由组件自己持；父级这行只剩「引导收尾没填 Key 时把卡打开」这一个用途，
-// 与「管理显示内容」的卡片级默认展开 / 记忆开关无关（那张卡里的正文本来就要点一下才出来）
-const credentialsFold = ref({ open: false })
+// 「数据」Tab 凭据卡的卡级折叠态（填一次就不动，默认收起）。2026-12-01 收回 useFold：正文虽已迁进
+// CredentialsView.vue，但折叠态必须留在父级 —— 显示管理给它渲染了「默认展开 / 收起」按钮
+// （CARD_FOLDS.credentials），折叠态若由组件自持、不注册到 useFold 的 live 表，那边的默认值 /
+// 记忆开关 / 批量收起就全推不进来（表现为「设了默认展开，点了一点反应没有」）。组件已改受控 prop。
+const credentialsFold = useFold('credentials', false)
 // 合并卡「待办与计时」的整卡折叠：主卡默认展开，收起态摘要提示两段内容
 const focusTimerFold = useFold('focusTimer', true)
 // —— 设置页顶部 Tab ——
@@ -407,7 +407,7 @@ const cfg = reactive(createDefaultConfig({
 }))
 // 切换卡片显隐（由 DisplayManager 组件调用）；逻辑见 composables/useDisplayManager.ts。
 // 必须在 cfg 声明之后：composable 在调用时就要拿到同一个 reactive 引用（不是 getter）
-const { onDisplayManagerUpdate, unhideCard } = useDisplayManager({ cfg, saveHidden, togglePin, applyFoldAll: applyAllFoldDefaults })
+const { onDisplayManagerUpdate, unhideCard } = useDisplayManager({ cfg, saveHidden, togglePin, applyFoldAll: applyAllFoldDefaults, applyFoldDefault })
 // —— 视觉主题（深浅色 / 背景氛围） ——
 // 必须在 cfg 声明之后构造：域内 applyUtoolsDark 读 cfg.uiMode，提前会撞 TDZ（见上方注释）。
 // 域内自带 1s 深浅色轮询（uTools 没有主题变更事件）与卸载清理。
@@ -1100,7 +1100,7 @@ useAppLifecycle({
                      ref="credentialsRef"
                      :class="cardCls('credentials')"
                      :services="services"
-                     :open="credentialsFold.open"
+                     :open="credentialsFold.open" @toggle-open="credentialsFold.open = $event"
                      @open-doc="openDoc" />
 
     <!-- [外观] 挂件外观 + 设置页视觉：两张可独立命中 / 置顶的卡在 LookView 内，

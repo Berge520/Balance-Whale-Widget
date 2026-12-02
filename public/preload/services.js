@@ -11,7 +11,7 @@
  *  ipc.js        悬浮窗 ↔ 宿主 IPC 路由
  *  settings.js   对外 window.services（设置页 API）
  */
-const { log, logErr, LOG_FILE } = require('./lib/log')
+const { log, logErr, logPath } = require('./lib/log')
 const { readConfig, patchConfig, alertFor, alertOneLine, readTimer, writeTimer } = require('./lib/store')
 const { purgeLegacyCaches } = require('./lib/legacy-cache-purge')
 const { notify, notifyTimer } = require('./lib/notify')
@@ -63,6 +63,15 @@ if (isSettingsWindow()) {
 // 供 passthrough 分支等内部使用：主窗才有意义，其它窗口返回 null
 function settingsApiOrNull() { return isSettingsWindow() ? getSettings() : null }
 
+// 即时操作反馈的统一出口：峰谷/穿透切换、待办增删改回执、搜索提示。
+// 更新提示不在这里：那是后台自动拉取的告知，走下方 notify 直调按邮件总闸发信。
+// 默认只走系统通知 —— 用户开邮件是为了收余额预警 / 待办到点这类重要提醒，
+// 不该因为一次点按收到一封 SMTP（失败还会再弹「邮件没发出去」，等于两次打扰）。
+// 想收这类回执就在设置页打开 notifyFeedbackMailOn；仍受 notifyMailOn 总闸约束。
+function feedbackNotify(text, cfg) {
+  notify(text, cfg, cfg && cfg.notifyFeedbackMailOn === true ? undefined : { mail: false })
+}
+
 // ──────────────────────────────────────────────
 // 待办到点提醒：30s 轮询（主窗兜底表）
 // ──────────────────────────────────────────────
@@ -89,8 +98,9 @@ function stopReminders() {
   if (remindTimer) { clearInterval(remindTimer); remindTimer = null }
 }
 
-// 启动横幅：dev 下写入 %TEMP%\whale-debug.log（进程被杀不丢，用于事后排查生命周期问题）
-log('[whale][boot] preload 已加载', { windowType: winType(), logFile: LOG_FILE || '(仅控制台)' })
+// 启动横幅：正式版默认只打控制台，开启诊断日志后落插件数据目录 logs/whale-debug.log。
+// logFile 必须**现取** logPath()：日志路径是惰性解析的（见 log.js），不能再缓存成常量
+log('[whale][boot] preload 已加载', { windowType: winType(), logFile: logPath() || '(仅控制台)' })
 
 try {
   if (typeof utools !== 'undefined' && typeof utools.isDev === 'function' && utools.isDev()) {
@@ -138,7 +148,7 @@ try {
       try { settingsApiOrNull()?.emitConfigChange() } catch (err) {}
       // 系统通知：穿透态下气泡可能被计时/峰谷占用，这条保证用户一定得到反馈。
       // 文案取设置页的「提醒文案」模板（与气泡同一份），换行合并成一行
-      notify(alertOneLine(alertFor(cfg, next ? 'passOn' : 'passOff')), cfg)
+      feedbackNotify(alertOneLine(alertFor(cfg, next ? 'passOn' : 'passOff')), cfg)
       return
     }
     // 「刷新余额」指令：强制重新拉取余额并推送到挂件（跳过缓存）。
@@ -163,7 +173,7 @@ try {
     if (code === 'whale-todo') {
       const cfg = readConfig()
       if (!cfg.todoOn) {
-        notify('待办功能已关闭：请到「设置 → 专注与待办」打开后重试', cfg)
+        feedbackNotify('待办功能已关闭：请到「设置 → 专注与待办」打开后重试', cfg)
         return
       }
       // regex 指令的 payload 是完整输入行（「待办 买牛奶」），文本就是去掉前缀后的部分；
@@ -179,9 +189,9 @@ try {
         if (res && res.ok) {
           // 回显截短一点：长待办整条塞进系统通知会撑成好几行
           const shown = text.length > 20 ? text.slice(0, 20) + '…' : text
-          notify('已添加待办：' + shown, cfg)
+          feedbackNotify('已添加待办：' + shown, cfg)
         } else {
-          notify('待办没加上：' + ((res && res.error) || '未知原因'), cfg)
+          feedbackNotify('待办没加上：' + ((res && res.error) || '未知原因'), cfg)
         }
         return
       }
@@ -206,12 +216,12 @@ try {
       // 没拿到文本时必须给一句可执行的提示：uTools 没有「读当前选中文字」的 API（只能写剪贴板），
       // 用户以为「选中就能用」，不说明就变成「按了快捷键没反应」
       if (!res || !res.ok) {
-        notify('没拿到要搜的文字：选中后从超级面板点「用 DeepSeek 搜索」，或先复制再按快捷键', readConfig())
+        feedbackNotify('没拿到要搜的文字：选中后从超级面板点「用 DeepSeek 搜索」，或先复制再按快捷键', readConfig())
       } else if (res.truncated && qs) {
         // 文本超上限时只发了前一段：不提示的话，用户看到的是「AI 答非所问」而不是「我的话被截断了」。
         // 完整原文已由 quick-search 写进剪贴板（能从对话页直接粘上剩余部分），文案要说清这一步，
         // 否则「已复制到剪贴板」这件事用户永远不知道，那份内容就白放了
-        notify('选中的文字较长，只把前 ' + qs.MAX_QUERY_LEN + ' 字发给了 DeepSeek'
+        feedbackNotify('选中的文字较长，只把前 ' + qs.MAX_QUERY_LEN + ' 字发给了 DeepSeek'
           + (res.copied ? '；完整内容已复制到剪贴板，可直接粘贴' : ''), readConfig())
       }
       return
@@ -257,7 +267,9 @@ try {
       if (readConfig().updateCheckOn) {
         checkUpdate(false).then((r) => {
           if (r && r.ok && r.fresh && r.hasUpdate) {
-            // 文案与设置页「立即检查更新」的结果行保持一致，都指向插件市场更新
+            // 文案与设置页「立即检查更新」的结果行保持一致，都指向插件市场更新。
+            // 这里是后台自动查到的告知，不是用户点按的回执 —— 直调 notify 走邮件总闸：
+            // 错过当下也能事后去市场升级，符合「不在场时发生、回来仍需要知道」的邮件口径。
             notify('发现新版本 v' + r.latest + '（当前 v' + r.current + '），可在插件市场更新', readConfig())
           }
         })

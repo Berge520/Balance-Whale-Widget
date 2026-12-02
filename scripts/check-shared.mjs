@@ -514,8 +514,60 @@ function skinImportNeedsTicket(src, file) {
   return 'ok'
 }
 
+// profile 路径拼接、registry/prefix 进 fetch、IPC 外链入口的三个收敛面（2026-12-02 补）：
+// 白名单是纯函数，单测只证明「函数有效」，证明不了「每个入口都还穿着它」。
+// 这里按文件清单逐处核对，少一处就红 —— 防止下次改路径时顺手把 validProfile / safeWebUrl 抹掉。
+const PROFILE_PATH_FILES = [
+  'public/preload/lib/settings/dsh-patch.js',
+  'public/preload/lib/dsh-backup.js',
+  'public/preload/lib/dsh-dump.js',
+  'public/preload/lib/diagnostics.js',
+  'public/preload/lib/settings/market-compat.js',
+  'public/preload/lib/settings/market-pnpm.js',
+]
+const REGISTRY_FETCH_FILES = [
+  'public/preload/lib/dsh-host-compat.js',
+  'public/preload/lib/dsh-market.js',
+]
+const PREFIX_URL_FILES = [
+  'public/preload/lib/assets-packs.js',
+  'public/preload/lib/skin-packs.js',
+]
+const IPC_URL_FILES = [
+  'public/preload/lib/ipc.js',
+]
+function profilePathsUseWhitelist() {
+  for (const rel of PROFILE_PATH_FILES) {
+    if (!/validProfile\s*\(/.test(read(rel))) {
+      throw new Error(`${rel} 的 profile 路径拼接点丢了 validProfile 白名单（路径穿越回归）`)
+    }
+  }
+  return 'ok'
+}
+function registryFetchUsesWhitelist() {
+  for (const rel of REGISTRY_FETCH_FILES) {
+    if (!/safeWebUrl\s*\(\s*o\.registry\s*\)/.test(read(rel))) {
+      throw new Error(`${rel} 的 registry 进 fetch 前丢了 safeWebUrl 白名单（任意 URL 请求回归）`)
+    }
+  }
+  for (const rel of PREFIX_URL_FILES) {
+    if (!/safeWebUrl\s*\(\s*prefix\s*\)/.test(read(rel))) {
+      throw new Error(`${rel} 的自定义下载前缀进 fetch 前丢了 safeWebUrl 白名单`)
+    }
+  }
+  // open-builtin / open-external 是两个独立入口：只数一处会漏掉「修一个忘一个」，
+  // 所以要求两处都出现同一白名单调用，不靠行号或注释位置。
+  for (const rel of IPC_URL_FILES) {
+    const hits = (read(rel).match(/safeWebUrl\s*\(\s*data\s*&&\s*data\.url\s*\)/g) || []).length
+    if (hits < 2) {
+      throw new Error(`${rel} 的 open-builtin / open-external 两处外链入口没有都过 safeWebUrl 白名单（当前 ${hits} 处）`)
+    }
+  }
+  return 'ok'
+}
+
 // 自检：安全不变量本身必须**真挂在 CHECKS 上**并能在真实文件上真跑通。
-// 为什么需要这条：下面 5 个判定函数即使还在，只要有人把某条从 CHECKS 数组里删掉 / 注释掉 /
+// 为什么需要这条：下面 7 个判定函数即使还在，只要有人把某条从 CHECKS 数组里删掉 / 注释掉 /
 // 写错文件名，构建门禁就静默少一道 —— 单测只喂坏样本证明「函数本身有效」，证明不了「它还挂着」。
 // 这里反过来：在真实仓库上逐条把判定函数真跑一遍（真读文件、真解析），任何一条抛错即判红；
 // 「有没有挂在 CHECKS 上」由 test/check-shared.test.mjs 读本文件源码核对（见该测试）。
@@ -525,6 +577,8 @@ const SECURITY_GATES = [
   { fn: secretViewNoPlain, file: SECRET_VIEW_JS, label: 'secret-view' },
   { fn: mediaImportNeedsTicket, file: MEDIA_JS, label: 'media.importFile' },
   { fn: skinImportNeedsTicket, file: SKINS_JS, label: 'skins.importSkinFromPath' },
+  { fn: profilePathsUseWhitelist, file: PROFILE_PATH_FILES[0], label: 'profile-path-whitelist' },
+  { fn: registryFetchUsesWhitelist, file: REGISTRY_FETCH_FILES[0], label: 'fetch-url-input-whitelist' },
 ]
 function securityGatesWired(_src, _file) {
   const broken = []
@@ -548,6 +602,8 @@ const INJECTED = {
   secretViewNoPlain: (src, file) => secretViewNoPlain(src, file),
   mediaImportNeedsTicket: (src, file) => mediaImportNeedsTicket(src, file),
   skinImportNeedsTicket: (src, file) => skinImportNeedsTicket(src, file),
+  profilePathsUseWhitelist: (src, file) => profilePathsUseWhitelist(src, file),
+  registryFetchUsesWhitelist: (src, file) => registryFetchUsesWhitelist(src, file),
   securityGatesWired: (_src, _file) => securityGatesWired(_src, _file),
 }
 // 注入样本只服务于自检（test/check-shared.test.mjs），故 pick 只支持三种简单取法 + `raw`：
@@ -966,9 +1022,25 @@ const CHECKS = process.env.CS_CHECKS
     compare: (src, file) => skinImportNeedsTicket(src, file),
   },
   {
-    // 上面 5 条「还挂着且真能跑」的自检：真实仓库上逐条跑判定函数，任何一条抛错即判红。
+    name: '安全不变量：profile 路径拼接点全过白名单',
+    parts: [
+      { file: PROFILE_PATH_FILES[0], pick: (src) => src },
+      { file: PROFILE_PATH_FILES[0], pick: (src) => src },
+    ],
+    compare: (src, file) => profilePathsUseWhitelist(src, file),
+  },
+  {
+    name: '安全不变量：页面 URL 入参进 fetch / 外链全过白名单',
+    parts: [
+      { file: REGISTRY_FETCH_FILES[0], pick: (src) => src },
+      { file: REGISTRY_FETCH_FILES[0], pick: (src) => src },
+    ],
+    compare: (src, file) => registryFetchUsesWhitelist(src, file),
+  },
+  {
+    // 上面 7 条「还挂着且真能跑」的自检：真实仓库上逐条跑判定函数，任何一条抛错即判红。
     // 单测（test/check-shared.test.mjs）另核「SECURITY_GATES 里的每条都出现在了 CHECKS 里」。
-    name: '安全不变量：5 条闸门在真实仓库上全通过',
+    name: '安全不变量：7 条闸门在真实仓库上全通过',
     parts: [
       { file: SETTINGS_JS, pick: (src) => src },
       { file: SETTINGS_JS, pick: (src) => src },

@@ -277,14 +277,82 @@ test('安全不变量：形象导入删掉 ticket.consume / 首参改回裸路�
   }
 })
 
+// ── 安全不变量 6/7：profile 路径与 registry fetch 的白名单收敛面 ──
+// 这两条按文件清单读真实源码（不是读 part 传进来的 src），故好样本要把清单铺齐。
+const PROFILE_GUARD_FILES = [
+  'public/preload/lib/settings/dsh-patch.js',
+  'public/preload/lib/dsh-backup.js',
+  'public/preload/lib/dsh-dump.js',
+  'public/preload/lib/diagnostics.js',
+  'public/preload/lib/settings/market-compat.js',
+  'public/preload/lib/settings/market-pnpm.js',
+]
+const REGISTRY_GUARD_FILES = [
+  'public/preload/lib/dsh-host-compat.js',
+  'public/preload/lib/dsh-market.js',
+]
+const PREFIX_GUARD_FILES = [
+  'public/preload/lib/assets-packs.js',
+  'public/preload/lib/skin-packs.js',
+]
+const IPC_GUARD_FILES = [
+  'public/preload/lib/ipc.js',
+]
+function guardRepo(overrides = {}) {
+  const files = {}
+  for (const rel of PROFILE_GUARD_FILES) files[rel] = 'const pf = validProfile(profile)\n'
+  for (const rel of REGISTRY_GUARD_FILES) files[rel] = 'const registry = safeWebUrl(o.registry)\n'
+  for (const rel of PREFIX_GUARD_FILES) files[rel] = 'const p = safeWebUrl(prefix)\n'
+  for (const rel of IPC_GUARD_FILES) files[rel] = 'const a = safeWebUrl(data && data.url)\nconst b = safeWebUrl(data && data.url)\n'
+  return makeRepo(Object.assign(files, overrides))
+}
+
+test('安全不变量：profile / registry 白名单好样本必绿', () => {
+  const root = guardRepo()
+  const r = runScript({
+    root,
+    checks: [
+      invariant('profilePathsUseWhitelist', PROFILE_GUARD_FILES[0]),
+      invariant('registryFetchUsesWhitelist', REGISTRY_GUARD_FILES[0]),
+    ],
+  })
+  assert.equal(r.status, 0, `应通过：\n${r.stdout}${r.stderr}`)
+})
+
+test('安全不变量：任一 profile 路径点或 registry fetch 点丢了白名单必红', () => {
+  for (const rel of PROFILE_GUARD_FILES) {
+    const root = guardRepo({ [rel]: 'const pf = String(profile || \'web\')\n' })
+    const r = runScript({ root, checks: [invariant('profilePathsUseWhitelist', PROFILE_GUARD_FILES[0])] })
+    assert.equal(r.status, 1, `${rel} 丢了 validProfile 必须判红`)
+    assert.match(r.stderr, /validProfile 白名单/)
+  }
+  for (const rel of [...REGISTRY_GUARD_FILES, ...PREFIX_GUARD_FILES, ...IPC_GUARD_FILES]) {
+    const bad = rel.endsWith('packs.js') ? 'const p = String(prefix || \'\')\n'
+      : IPC_GUARD_FILES.includes(rel) ? 'const url = String(data && data.url || \'\').trim()\n'
+        : 'const registry = String(o.registry || \'\')\n'
+    const root = guardRepo({ [rel]: bad })
+    const r = runScript({ root, checks: [invariant('registryFetchUsesWhitelist', REGISTRY_GUARD_FILES[0])] })
+    assert.equal(r.status, 1, `${rel} 丢了 safeWebUrl 必须判红`)
+    assert.match(r.stderr, /safeWebUrl 白名单/)
+  }
+})
+
+test('安全不变量：IPC 两个外链入口只修一处也必须判红', () => {
+  const oneFixed = 'const a = safeWebUrl(data && data.url)\nconst b = String(data && data.url || \'\').trim()\n'
+  const root = guardRepo({ [IPC_GUARD_FILES[0]]: oneFixed })
+  const r = runScript({ root, checks: [invariant('registryFetchUsesWhitelist', REGISTRY_GUARD_FILES[0])] })
+  assert.equal(r.status, 1, '两处入口只白名单一次必须判红')
+  assert.match(r.stderr, /当前 1 处/)
+})
+
 // ── 闸门自身「还挂着」的自检（securityGatesWired）──
-// 上面 5 条只证明「判定函数有效」，证不了「它还挂在 CHECKS 里」：
+// 上面 7 条只证明「判定函数有效」，证不了「它还挂在 CHECKS 里」：
 // 有人把某条从数组里删掉 / 注释掉，构建照样绿，门禁静默少一道。
 // 故三层兜底：真实仓库跑一遍必须全过 / 源码核对每条都单独挂着 / 真实文件被改坏必须判红。
-test('安全不变量：5 条闸门在真实仓库上都真跑了一遍', () => {
+test('安全不变量：7 条闸门在真实仓库上都真跑了一遍', () => {
   const r = spawnSync(process.execPath, [SCRIPT], { encoding: 'utf8' })
   assert.equal(r.status, 0, `真实仓库应通过：\n${r.stdout}${r.stderr}`)
-  assert.match(r.stdout, /安全不变量：5 条闸门在真实仓库上全通过 一致/)
+  assert.match(r.stdout, /安全不变量：7 条闸门在真实仓库上全通过 一致/)
 })
 
 test('安全不变量：每条闸门都单独挂在 CHECKS 上（漏挂即红）', () => {
@@ -292,9 +360,9 @@ test('安全不变量：每条闸门都单独挂在 CHECKS 上（漏挂即红）
   // 只看「真实构建用」的 CHECKS 分支：注入分支在上，取第一个 `\n  : [` 之后
   const realBranch = src.slice(src.indexOf('\n  : ['))
   const gateNames = realBranch.match(/name: '安全不变量：[^']+'/g) || []
-  // 5 条单条闸门 + 1 条汇总自检
-  assert.equal(gateNames.length, 6, `安全不变量条目数应为 6，实际：${gateNames.join(' / ')}`)
-  for (const fn of ['dshExportNeedsTicket', 'openDirTakesKeyOnly', 'secretViewNoPlain', 'mediaImportNeedsTicket', 'skinImportNeedsTicket']) {
+  // 7 条单条闸门 + 1 条汇总自检
+  assert.equal(gateNames.length, 8, `安全不变量条目数应为 8，实际：${gateNames.join(' / ')}`)
+  for (const fn of ['dshExportNeedsTicket', 'openDirTakesKeyOnly', 'secretViewNoPlain', 'mediaImportNeedsTicket', 'skinImportNeedsTicket', 'profilePathsUseWhitelist', 'registryFetchUsesWhitelist']) {
     // 单条挂载形如 `compare: (src, file) => fn(src, file)`；汇总自检里是 `g.fn(...)`，不会误命中
     assert.match(realBranch, new RegExp(`compare: \\(src, file\\) => ${fn}\\(`), `${fn} 没有单独挂在 CHECKS 上`)
   }
@@ -302,13 +370,13 @@ test('安全不变量：每条闸门都单独挂在 CHECKS 上（漏挂即红）
 })
 
 test('安全不变量：真实文件被改坏时，汇总自检必须判红', () => {
-  // 把真实仓库里这 5 个文件原样复制，只坏 dsh-export.js（删掉 ticket.consume）：
-  // 汇总自检读的是相对路径，故 CS_ROOT 指到的样本仓库必须带齐这 5 份
-  // （openDir 已沉到 settings/open-dir.js，门禁跟着实现走）
+  // 汇总自检读的是相对路径，样本仓库必须带齐 7 条闸门涉及的真实文件；
+  // 这里只坏 dsh-export.js（删掉 ticket.consume），验证「真读文件」而不是空转。
   const files = {}
   for (const rel of [
     'public/preload/lib/dsh-export.js', 'public/preload/lib/settings/open-dir.js', 'public/preload/lib/secret-view.js',
     'public/preload/lib/media.js', 'public/preload/lib/skins.js',
+    ...PROFILE_GUARD_FILES, ...REGISTRY_GUARD_FILES, ...PREFIX_GUARD_FILES, ...IPC_GUARD_FILES,
   ]) files[rel] = fs.readFileSync(path.join(ROOT, rel), 'utf8')
   files['public/preload/lib/dsh-export.js'] = files['public/preload/lib/dsh-export.js']
     .replace("ticket.consume('dsh-export'", "String('dsh-export'")

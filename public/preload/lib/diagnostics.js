@@ -17,7 +17,7 @@ const path = require('path')
 const { DSH_PORT_DEFAULT } = require('./constants')
 const { logErr } = require('./log')
 const diskCache = require('./disk-cache')
-const { num, homeDir, readTextSafe, readJsonSafe, normalizePath } = require('./util')
+const { num, homeDir, readTextSafe, readJsonSafe, normalizePath, validProfile } = require('./util')
 // 纯函数层（结果分档 / 行级 YAML 扫描）单独成文件：不读盘、不探测，单测可直接喂样例。
 const {
   markOf, severestLevel, severityOf, orderResults, scanPatchLines, extractPatchIds, scanSettingsYaml,
@@ -84,7 +84,9 @@ function buildContext(input) {
     nodeVersion: String(i.nodeVersion || ''),
     dshVersion: String(i.dshVersion || ''),
     dshSource: String(i.dshSource || ''),
-    profile: String(i.profile || 'web'),
+    // profile 会进 path.join(home, 'profiles', ...) 读文件；非法值一律收敛成 web，
+    // 与 dsh / dsh-backup / dsh-patch / dsh-dump 共用 util.validProfile 这一份口径
+    profile: validProfile(i.profile) || 'web',
     port: Number.isFinite(i.port) ? i.port : DSH_PORT_DEFAULT,
     portState: i.portState || null, // { pid, name, occupiedByOther, external, externalPid }
   }

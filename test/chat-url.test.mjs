@@ -146,6 +146,33 @@ test('plugin.json 的 over.maxLength 必须与宿主上限一致（那边更小�
   assert.equal(over.maxLength, qs.MAX_QUERY_LEN, 'plugin.json 的 over.maxLength 与 quick-search.MAX_QUERY_LEN 必须一致')
 })
 
+test('搜索的失败 / 截断提示必须走 feedbackNotify（源码契约：不直接 notify）', () => {
+  // 底层支持 opts.mail:false 还不够 —— 调用点漏接开关照样会把「没选中文字」发成一封 SMTP。
+  // 钉住 whale-search 分支统一走反馈出口，且反馈出口按 notifyFeedbackMailOn 决策。
+  const src = fs.readFileSync(new URL('../public/preload/services.js', import.meta.url), 'utf8')
+  const start = src.indexOf("if (code === 'whale-search')")
+  const end = src.indexOf('// 「专注统计」指令', start)
+  assert.ok(start >= 0 && end > start, '找不到 whale-search 分支边界')
+  const branch = src.slice(start, end)
+  assert.equal(branch.match(/\bnotify\(/g), null,
+    '搜索反馈不能直接调 notify，要走 feedbackNotify 受 notifyFeedbackMailOn 控制')
+  assert.equal((branch.match(/\bfeedbackNotify\(/g) || []).length, 2,
+    'whale-search 分支应有两处反馈提示（失败 / 截断）')
+  assert.match(src, /cfg\.notifyFeedbackMailOn === true \? undefined : \{ mail: false \}/,
+    'feedbackNotify 必须按新开关决定是否禁邮件')
+})
+
+test('更新提示是后台告知，必须走 notify 直调、不受反馈开关管（源码契约）', () => {
+  // 更新检查是 onPluginEnter 时 checkUpdate(false) 自动拉取的结果，不是用户点按的回执。
+  // 若被顺手统一成 feedbackNotify，开了邮件总闸的用户就永远收不到升级告知。
+  const src = fs.readFileSync(new URL('../public/preload/services.js', import.meta.url), 'utf8')
+  assert.match(src, /notify\('发现新版本 v' \+ r\.latest/,
+    '发现新版本必须走 notify 直调（按 notifyMailOn 发信）')
+  assert.doesNotMatch(src, /feedbackNotify\('发现新版本 v'/,
+    '更新提示不能归反馈开关管')
+  assert.match(src, /checkUpdate\(false\)/, '更新提示必须来自自动检查，不是手动点按')
+})
+
 // ── runQuickSearch：依赖全注入，只验「截断 + 剪贴板兜底 + 拼装」这条链 ──
 function runWith(payload, opts) {
   const o = opts || {}

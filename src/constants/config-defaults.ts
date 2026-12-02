@@ -191,6 +191,9 @@ export function createDefaultConfig(c: {
     // 邮件的收发件人/显示名/主题前缀属于「配置」进这里；服务器、账号、授权码属于凭据，走 mail 表单
     notifySystemOn: true,
     notifyMailOn: false,
+    // 即时操作反馈（峰谷/穿透切换、待办回执、搜索提示、更新提示）也发邮件，默认关；
+    // 与宿主 store.js 的四处同步口径一致，受 notifyMailOn 总开关约束
+    notifyFeedbackMailOn: false,
     debugTools: false,
     mailFrom: '',
     mailTo: '',

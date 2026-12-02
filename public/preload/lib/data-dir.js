@@ -14,7 +14,21 @@
  */
 const path = require('path')
 const os = require('os')
-const { logErr } = require('./log')
+// ⚠️ 不能在顶层解构 log 的导出：log.js 要**惰性** require 本模块算日志目录（见其 logDir()），
+// 顶层解构会在「log 尚未填好 module.exports」时取到 undefined，静默变成不写日志。
+// 故这里按调用时再取（fail-safe：取不到就用空实现，数据目录兜底本身不该因为日志炸掉）。
+// ⚠️ Node 的 CJS 循环依赖下，require('./log') 在 log 尚未执行完时拿到的是半成品
+// exports（缺 logErr）。用 hasOwnProperty 判断而不是直接调用，否则会打一条
+// 「Accessing non-existent property」告警 —— 那时确实还没有可用的日志出口，
+// 静默跳过才是对的（调用方是「连数据目录都取不到」这一种极端兜底）。
+function logErr() {
+  try {
+    const l = require('./log')
+    if (l && Object.prototype.hasOwnProperty.call(l, 'logErr') && typeof l.logErr === 'function') {
+      return l.logErr.apply(null, arguments)
+    }
+  } catch (err) {}
+}
 
 // 插件数据根目录。调用方只拼子目录名，不关心最终落在哪。
 function baseDir() {

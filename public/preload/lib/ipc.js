@@ -13,6 +13,9 @@
 const { ipcRenderer } = require('electron')
 const { log, logErr } = require('./log')
 const { errMsg } = require('./util')
+// 外链白名单唯一真源：这里两个通道来自页面，正则判断挡不住 file:/javascript: 等壳协议，
+// 统一走 safeWebUrl 后再交给 ubrowser / shellOpenExternal。
+const { safeWebUrl } = require('./market-link')
 const { getBalance, refreshModels, getModelsPayload } = require('./api')
 const {
   readConfig, patchConfig, clearTimer, readFocus, writeFocus, syncTodoRounds, todayKey,
@@ -254,20 +257,20 @@ function registerIpc() {
   // 挂件菜单「打开 DeepSeek 对话页」：优先内置浏览器（uTools ubrowser），
   // 不可用 / 打开失败时回落系统浏览器。只认 http(s) —— file:/javascript: 等一律拒掉
   ipcRenderer.on('whale:open-builtin', (event, data) => {
-    const url = String(data && data.url || '').trim()
-    if (!/^https?:\/\//i.test(url)) { logErr('[whale][ipc] 拒绝打开非 http(s) 链接', url.slice(0, 80)); return }
+    const url = safeWebUrl(data && data.url)
+    if (!url) { logErr('[whale][ipc] 拒绝打开非 http(s) 链接', String((data && data.url) || '').slice(0, 80)); return }
     openUrlInBuiltin(url)
   })
 
   // 台词链接段点击：只认 http(s) —— file:/javascript: 等一律拒掉（shellOpenExternal 可执行任意协议 URL）
   ipcRenderer.on('whale:open-external', (event, data) => {
-    const url = String(data && data.url || '').trim()
-    if (!/^https?:\/\//i.test(url)) { logErr('[whale][ipc] 拒绝打开非 http(s) 链接', url.slice(0, 80)); return }
+    const url = safeWebUrl(data && data.url)
+    if (!url) { logErr('[whale][ipc] 拒绝打开非 http(s) 链接', String((data && data.url) || '').slice(0, 80)); return }
     try { utools.shellOpenExternal(url) } catch (err) { logErr('[whale][ipc] 打开外部链接失败', err && err.message) }
   })
 
   // 悬浮页把自身错误转交宿主落盘：页面侧的 logErr 只能打 console，
-  // 打包版没有 DevTools 时用户无从取证，故经此通道写进 %TEMP%\whale-debug.log
+  // 打包版没有 DevTools 时用户无从取证，故经此通道写进插件数据目录的 logs/whale-debug.log
   ipcRenderer.on('whale:page-log', (event, data) => {
     const msg = String((data && data.msg) || '').slice(0, 500)
     if (!msg) return

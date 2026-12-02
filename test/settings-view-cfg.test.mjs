@@ -48,3 +48,10 @@ test('applyConfig 有提醒文案 alerts 的回填', () => {
   assert.match(applySrc, /cfg\.alerts\[[^\]]+\]\s*=|Object\.assign\(cfg\.alerts/, 'applyConfig 缺少 cfg.alerts 回填')
 })
 
+// 本闸门只扫 TimerView / LookView，NotifyView 不在扫描名单里。新加的反馈邮件开关
+// 曾因此漏回填：勾选当下本地 cfg 已改、看着生效，重开设置页却弹回默认值。单列一条钉住。
+test('applyConfig 有反馈邮件开关 notifyFeedbackMailOn 的回填', () => {
+  assert.match(applySrc, /cfg\.notifyFeedbackMailOn\s*=/, 'applyConfig 缺少 notifyFeedbackMailOn 回填')
+  assert.match(read('src/constants/config-defaults.ts'), /notifyFeedbackMailOn:\s*false/, '默认值缺失')
+})
+

@@ -8,7 +8,7 @@
  * 它们本来就在装配层顶层 require，故域内直接 require 不改变求值时机。
  */
 const path = require('path')
-const { logErr, LOG_FILE } = require('../log')
+const { logErr, logPath } = require('../log')
 const skins = require('../skins')
 const sounds = require('../sounds')
 const bubbles = require('../bubbles')
@@ -25,7 +25,8 @@ function openDir(key) {
   const dirs = {
     skins: () => skins.dir(), sounds: () => sounds.dir(), bubbles: () => bubbles.dir(),
     media: () => media.dir(), cache: () => diskCache.dir(),
-    log: () => (LOG_FILE ? path.dirname(LOG_FILE) : ''),
+    // 日志目录同样是「按 key 现算」的内部目录，页面传不进任意路径
+    log: () => { const f = logPath(); return f ? path.dirname(f) : '' },
   }
   const pick = dirs[String(key || '')]
   if (!pick) return { ok: false, path: '' }

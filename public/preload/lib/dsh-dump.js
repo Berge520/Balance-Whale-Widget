@@ -17,7 +17,7 @@
  */
 const { logErr } = require('./log')
 const diskCache = require('./disk-cache')
-const { errMsg } = require('./util')
+const { errMsg, validProfile } = require('./util')
 const { decodeOut, spawnCmd, activeDsh, resolveNode } = require('./dsh')
 // 纯解析层（分节 / 条目 / 分层 / diff / 警告 / 生效树三源）单独成文件：不 spawn、不读盘。
 const {
@@ -132,11 +132,12 @@ function run(args, cb, timeoutMs) {
   }
 }
 
-// 读「生效树」（--dump-config）
-function dumpEffective(profile, cb) { run(['--profile', String(profile || 'web'), '--dump-config'], cb) }
+// 读「生效树」（--dump-config）。profile 直接进 argv，这里再兜一层白名单（纵深）：
+// 正常路径上 collectDshDump 已校验过，但这两个函数不导出、只内用 —— 仍不假设调用方干净。
+function dumpEffective(profile, cb) { run(['--profile', validProfile(profile) || 'web', '--dump-config'], cb) }
 
 // 读「默认树」（--dump-default-config）
-function dumpDefault(profile, cb) { run(['--profile', String(profile || 'web'), '--dump-default-config'], cb) }
+function dumpDefault(profile, cb) { run(['--profile', validProfile(profile) || 'web', '--dump-default-config'], cb) }
 
 // 从 run() 的错误里判断是不是「dsh 根本没装」。
 // 这件事必须和「装了但 dump 失败」分开说：前者要引导用户去「dsh」卡片装一次，
@@ -154,7 +155,9 @@ function isNotInstalled(err) {
 // profiles（实测会重复打印 patch 警告），也会让超时逻辑互相干扰
 function collectDshDump(opts, cb) {
   const o = opts && typeof opts === 'object' ? opts : {}
-  const profile = String(o.profile || 'web')
+  // profile 来自页面且会进 child_process argv（--profile <n>），必须过白名单：
+  // 非法值一律回落到 web，绝不让特殊字符进命令行（uTools 审核「命令参数收敛」口径）
+  const profile = validProfile(o.profile) || 'web'
   const at = Date.now()
   dumpEffective(profile, (eErr, eOut, eErrOut) => {
     if (eErr) {

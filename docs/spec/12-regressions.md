@@ -82,6 +82,24 @@
 |---|---|
 | [dsh.js](file:///e:/Github/AI/Balance-Whale-Widget/public/preload/lib/dsh.js) `shouldAutoRestart` / `adoptChild` 的 `exit` 处理 | 参考外部 dsh 壳插件加了「崩溃自动重启」，但本项目 dsh 退出已有四条路径（exit 清理 / `watchChildGone` 重启补启 / `stop()` 用户结束 / `stopOnQuit` 插件退出），自动重启必须逐条仲裁，否则「关不掉」或「重复拉起」。判据全在纯函数 `shouldAutoRestart`：开关 `dshAutoRestart`（默认关）、`stopping`（用户结束）/`quitting`（插件退出）/`busy`（更新）/`restartWatching`（重启等待中）/ 正常码 / 端口占用错误 任一命中都不重启，连续达 3 次也不再试。⚠️ 三个易错点：① 退出瞬间的 `stopping` 要在清状态**前**捕获（`wasStopping`），否则读到复位后的 false 会把「用户结束」误判成崩溃；② 自启动走 `start({fromCrash:true})` **不清** `crashRetries`，否则每次重启清零、3 次上限失效；手动 `start()` 才清零；③ 稳定运行超 `CRASH_RESET_MS`(60s) 的崩溃先清零计数再判，让偶发崩溃重新获得 3 次机会。退避定时器 `unref()`、开关关闭 / 用户结束 / 插件退出时 `cancelCrashRestart()`。`test/dsh-crash-restart.test.mjs` 钉住每个仲裁点 |
 
+### 12.3.4 输入白名单漏网续篇（2026-12-02）
+
+> 审核 1.16.0 第 1 条（渲染层传路径给 preload 直接读写）与第 2.2 条（请求任意 URL）的**漏网续篇**：
+> 首轮只在「最显眼的三处」加了白名单，审计发现覆盖面说小了，且 URL 侧最后一步根本没落地。
+> 修正口径：**白名单要按收敛面的文件清单管，不按「我记得改过几处」管**。
+
+| 位置 | 结论（不要回退） |
+|---|---|
+| `util.js` `validProfile` / `market-link.js` `safeWebUrl` | 两处都是零依赖叶子里的唯一真源。`validProfile` 与历史 `dsh.js#PROFILE_RE` 完全同口径（`^[a-z0-9][a-z0-9._-]*$/i`，`String()` 归一后判定），所以数字 `123` → `'123'` 是合法 profile，不是漏洞；`safeWebUrl` 只放行 http(s) 绝对 URL，返回归一后的 `href`。任何新入口都不许再写一份正则。 |
+| `settings/dsh-patch.js` `dshPatchPath` / `dsh-backup.js` `targetFiles` / `dsh-dump.js` `collectDshDump` | profile 既是路径片段又是 `child_process` argv。首轮已收敛到 `validProfile`；非法值在 `dshPatchPath` 返回 `''`、在 `targetFiles` 返回空清单、在 `collectDshDump` 回落 `web`（后两处是 UX 语义，不是穿越）。 |
+| `diagnostics.js` `buildContext` / `settings/market-compat.js` `pluginManifest` + `blockedByPolicy` / `settings/market-pnpm.js` `profileDirOf` | **审计发现漏网**：这三处直接 `path.join(home, 'profiles', profile, …)`，而 profile 可经 `window.services` 传入。已统一过 `validProfile`；`diagnostics` 的 profile 来自 `dsh.snapshot()`，仍加闸门是为了防止以后改输入源时静默退化。 |
+| `dsh-market.js` `buildSources` / `fetchRegistryLatest` 与 `settings/market-read.js` `marketPing` | 页面传的 `customUrl` / `registry` / `registries[].url` 都进 `fetch`。`buildSources` 是所有抓取来源的唯一收敛点（非法 custom 丢弃、非法 registry 回落内置镜像）；`fetchRegistryLatest` 与 `marketPing` 各自再兜一层，非法 URL 一项请求都不发。 |
+| `dsh-host-compat.js` `fetchFacts` | **审计发现漏网，且是自述里最后一步根本没执行的那条**：`dshHostCompatCheck({ packages, registry })` 的 registry 来自页面，直接拼 `<registry>/<pkg>/latest`。现在唯一收敛点 `fetchFacts` 过 `safeWebUrl`，非法 registry 直接 `FETCH_FAILED`，零请求。 |
+| `assets-packs.js` / `skin-packs.js` `sourceChain` | 低危收尾时发现的同类漏网：设置页可把自定义下载前缀直接传给 `downloadSharedSkin(id, prefix)` / `downloadSkinPacks(prefix)`，原样拼 `p + origin` 进 fetch。现在两处 `sourceChain` 都过 `safeWebUrl(prefix)`，非法前缀整条丢弃；`assets-packs.labelOf` 同步用归一后的值，避免标签判不出来。 |
+| `ipc.js` `whale:open-builtin` / `whale:open-external` | 二轮自检发现的低危一致性缺口：页面传来的外链 URL 原先只用 `/^https?:\/\//i` 前缀判断，`file:` / `javascript:` 挡得住，但 `http://` 这类畸形串会漏到 `ubrowser` / `shellOpenExternal`。两处统一改走 `safeWebUrl`，同时把归一后的 `href` 传给下游；非法值只记日志、不打开。 |
+
+**防回退**：`check-shared.mjs` 新增两条门禁，按文件清单逐处核对 `validProfile` / `safeWebUrl(o.registry)` / `safeWebUrl(prefix)` 是否还在，并要求 `ipc.js` 的 `open-builtin` / `open-external` 两处都出现 `safeWebUrl(data && data.url)`（只修一处也会红），少一处 prebuild 当场红；`test/check-shared.test.mjs` 正反两向钉死（好样本绿 / 任一处删掉必红 / IPC 只修一处必红），`test/security-input-guard.test.mjs` 钉死纯函数与「非法 registry 零 fetch」。
+
 ### 12.4 待修（未处理）
 
 | # | 位置 | 问题 | 处置建议 |

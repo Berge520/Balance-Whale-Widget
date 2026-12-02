@@ -101,6 +101,17 @@ function isFiniteNum(v) {
   return typeof v === 'number' && isFinite(v)
 }
 
+// dsh profile 名校验（零依赖叶子，供 dsh / dsh-backup / 各 settings 域共用）。
+// 为什么提到这里：profile 既是**路径片段**（`$DSH_HOME/profiles/<p>/...`）又会进 child_process
+// argv，渲染层可通过 window.services 传入。必须单点白名单，杜绝 `../` 穿越到 $DSH_HOME 之外
+// 读写文件（uTools 审核 1.16.0「渲染层传路径给 preload 直接读写」同款）。
+// 与历史 dsh.js#PROFILE_RE 完全同口径：字母数字开头，其后仅字母数字 . _ -，不含 / \ 与 @。
+const PROFILE_RE = /^[a-z0-9][a-z0-9._-]*$/i
+function validProfile(p) {
+  const n = String(p == null ? '' : p).trim()
+  return PROFILE_RE.test(n) ? n : ''
+}
+
 // 指针是否在窗口矩形内（左闭右开，与 getBounds 的 x/y/width/height 口径一致）。
 // 坐标缺失或非法一律按「不在内」——拿不到证据时不能凭空宣布接管，维持穿透永远更安全。
 function insideRect(p, b) {
@@ -527,6 +538,7 @@ module.exports = {
   walkDir,
   normalizePath,
   isIpv4,
+  validProfile,
   readBodyWithProgress,
   abortSignalWithTimeout,
   mapLimit,

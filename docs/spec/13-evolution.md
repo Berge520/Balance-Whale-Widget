@@ -980,3 +980,17 @@
 2. 该批涉及的规格分片已更新（契约面 / 存储面 / 构建面各改哪份就更新哪份）。
 3. 行为零变化（除明确声明的除外）：拆分批次不夹带功能改动；契约批次不夹带语义改动。
 4. 对外可观察面（存储键、IPC 通道、用户可见交互）在本批说明里逐条列出「有无变化」。
+
+### 13.9 版本传播自动化（2026-12-02）
+
+- 旧口径：`AGENTS.md` 写死「`package-lock.json` 顶层 + `packages.""` 两处**脚本不写、必须手工同步**」。v1.18.0 发版后 `package.json` / `plugin.json` / `constants.js` / `dist/plugin.json` 全到 1.18.0，锁文件两处仍停 1.17.3 —— 没有任何构建闸门看得见。
+- 修法不是再加一道「检查锁版本」的门禁，而是把手工步骤消掉：`scripts/sync-version.mjs` 改为可导入的 `syncVersion({ root })`，除原两处外同时写锁文件两处，保留 CRLF / 2 空格格式；高处只改 `package.json`，其余三处由 prebuild 传播。修掉的漂移是 `package-lock.json` 两行 `1.17.3 → 1.18.0`。
+- `test/sync-version.test.mjs` 用临时目录钉死：四处同版不写文件 / 全漂移一次修 / 锁文件只漂一处两处一起修 / CRLF 保持 / 三种缺字段报错 / 当前仓库四处一致（这条会在 `npm test` 里直接暴露新的漂移）。
+- `AGENTS.md` 的版本传播段落与 README 构建说明同步改口径；`release.mjs` 原有的 `versionBackup` 四处还原逻辑不变，兼容自动写入。
+
+### 13.10 输入白名单按文件清单管（2026-12-02）
+
+- 同日审计确认：「profile 白名单已全量覆盖 / URL 白名单已加」的自述**只覆盖了最显眼入口**，另漏 `diagnostics` / `market-compat` / `market-pnpm` 三处路径拼接，以及 `dsh-host-compat.fetchFacts` / `dsh-market.fetchRegistryLatest` 两处 registry fetch。后者可由页面经 `dshHostCompatCheck` / `dshMarketRegistryLatest` 直接传入任意 URL，是真实 SSRF 面。
+- 口径变化：白名单不再靠「记得改过几处」维护，而是列成 `PROFILE_PATH_FILES` / `REGISTRY_FETCH_FILES` / `PREFIX_URL_FILES` / `IPC_URL_FILES` 四份文件清单，由 `check-shared.mjs` 逐处核对；`SECURITY_GATES` 从 5 条扩到 7 条，汇总自检文案同步改为「7 条闸门在真实仓库上全通过」。下载源前缀（`assets-packs` / `skin-packs`）与 IPC 外链（`open-builtin` / `open-external`）都是收尾时发现的同类入口，归到「页面 URL 入参进 fetch / 外链」这条门禁里管。
+- `test/check-shared.test.mjs` 增正反自检（任一处删掉白名单必红、IPC 两处只修一处必红），并补 `test/security-input-guard.test.mjs` 5 条（validProfile / safeWebUrl / buildSources 非法源回落 / registryLatest 与 hostCompat 非法 registry 零请求）。
+- 对外可观察面：存储键、IPC 通道、用户可见交互均无变化；非法入参从「静默拼路径 / 发请求」改为「拒绝或回落安全默认值」，合法入参行为不变。

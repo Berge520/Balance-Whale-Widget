@@ -4,10 +4,8 @@
 const { K } = require('./constants')
 const { logErr } = require('./log')
 const {
-  readConfig, patchConfig, readSecrets,
-  resetAnchorCache, clearTimer, calibrateTodayUsage,
-  readTodo, clearTodo,
-  clearFocus,
+  readConfig, patchConfig, readSecrets, resetAnchorCache, clearTimer, calibrateTodayUsage,
+  readTodo, clearTodo, clearFocus, resetCursors,
 } = require('./store')
 // 只服务「按项清除本地数据」域的注入（取出厂默认气泡文案 / 开关），本层不再直接调用
 const { defaultConfig } = require('./store')
@@ -334,6 +332,8 @@ const clearDataDomain = require('./settings/clear-data')({
   defaultConfig,
   winAlive: () => winAlive(),
   clearTimer: () => clearTimer(),
+  // 账本采样游标（本地磁盘）：清账本时一并清，否则下一轮会拿旧基准算出假用量
+  resetLedgerCursors: () => resetCursors(),
   resetAnchorCache: () => resetAnchorCache(),
   resetBalanceCache: () => resetBalanceCache(),
   clearTodo: () => clearTodo(),

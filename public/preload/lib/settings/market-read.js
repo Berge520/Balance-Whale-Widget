@@ -21,6 +21,8 @@ const diskCache = require('../disk-cache')
 const { readConfig } = require('../store')
 const { log, logErr } = require('../log')
 const { errMsg } = require('../util')
+// 零依赖叶子：自填来源 URL 的 http(s) 白名单，杜绝「请求任意 URL」
+const { safeWebUrl } = require('../market-link')
 
 // 镜像测速超时：只打元数据（几百字节），8s 足够；等不到就说明该源当下不可用
 const PING_TIMEOUT_MS = 8000
@@ -97,8 +99,13 @@ module.exports = function createMarketReadDomain({ dsh, dshMarket, dshPatch }) {
     const list = Array.isArray(o.registries) && o.registries.length ? o.registries : dshMarket.MIRROR_REGISTRIES
     return Promise.all(list.map((r) => {
       const t0 = Date.now()
+      // registries 可由页面传入：先过 http(s) 白名单，非法 URL 记成失败项，绝不发请求
+      const url = safeWebUrl(r && r.url)
       return Promise.resolve()
-        .then(() => fetchImpl(r.url.replace(/\/+$/, '') + '/' + dshMarket.MIRROR_PKG + '/latest', { signal: AbortSignal.timeout(PING_TIMEOUT_MS) }))
+        .then(() => {
+          if (!url) throw new Error('来源地址不合法（仅允许 http(s) 绝对地址）')
+          return fetchImpl(url.replace(/\/+$/, '') + '/' + dshMarket.MIRROR_PKG + '/latest', { signal: AbortSignal.timeout(PING_TIMEOUT_MS) })
+        })
         .then((res) => {
           if (!res.ok) throw new Error('HTTP ' + res.status)
           return res.json()

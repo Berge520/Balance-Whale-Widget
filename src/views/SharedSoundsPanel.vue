@@ -90,6 +90,16 @@ const emit = defineEmits<{
 // 开关态由前缀派生：宿主按「前缀 + 相对路径」拼地址，空前缀等于没开，所以不另立一个布尔 prop
 const srcOn = computed(() => !!props.srcPrefix)
 
+// 用户自填前缀的 host（1.18.0 审核建议整改第 2 条）：前缀会被直接拼在真源前发请求，
+// 等于「素材下载请求会发给这个第三方地址」。这里把 host 单独提出来写进界面，
+// 让用户在**填之前**就看见请求会落到哪个主机，而不是只能看到一个完整 URL。
+// 解析失败（还没填完 / 不是合法 URL）回空串，界面退回通用提示
+const srcHost = computed(() => {
+  const s = String(props.srcPrefix || '').trim()
+  if (!s) return ''
+  try { return new URL(s).host } catch (err) { return '' }
+})
+
 // props 是 reactive 对象，取出的引用与父级同一份 —— 写它等于写父级持有的那份消息槽
 const flash = props.flash
 
@@ -355,10 +365,15 @@ defineExpose({ doDownloadAll, refreshMeta: reportMeta })
                :value="srcPrefix"
                @change="emit('patch', { skinPackSrc: ($event.target as HTMLInputElement).value })" />
       </label>
+      <!-- 审核要求「明确写出请求会发给该第三方地址」：填了就把主机名单独点名，
+           且不依赖勾选态之外的条件 —— 只要前缀非空，这条提示就常驻 -->
       <p v-if="srcOn" class="hint warn-hint">
-        音效的下载请求会<strong>优先发往该地址</strong>（失败时才顺延内置加速源与 GitHub 官方源；
-        该地址可能是第三方加速服务，会知道你下载了哪些素材）。
-        请自行确认可信；留空或关闭时只使用内置加速源与 GitHub 官方源。
+        音效的下载请求会<strong>优先发往你填的这个第三方地址<template v-if="srcHost">（{{ srcHost }}）</template></strong>，
+        该地址会知道你下载了哪些素材。失败时才顺延内置加速源与 GitHub 官方源；请自行确认可信。
+      </p>
+      <p v-else class="hint warn-hint">
+        开启并填写前缀后，素材下载请求会<strong>先发往该第三方地址</strong>，请自行确认可信；
+        不开启时只使用内置加速源与 GitHub 官方源。
       </p>
     </div>
   </template>

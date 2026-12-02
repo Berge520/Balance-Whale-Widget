@@ -21,7 +21,7 @@ const {
   modelBusinessError, parseModelQuota, normStateWindows, normStateCodexWindows,
 } = require('./model-parse')
 const {
-  readSecrets, sanitizeKey, recordLedgerUsage, keyFingerprint, readConfig, setTodayUsage,
+  readSecrets, sanitizeKey, recordLedgerUsage, keyFingerprint, readConfig,
   readModelState, todayKey, alertFor, alertOneLine,
 } = require('./store')
 const { claimDailyNotice } = require('./notice-claim')
@@ -506,14 +506,24 @@ async function getBalancePayload(manual) {
   const secrets = readSecrets()
   const payload = await fetchBalanceWith(secrets.apiKey)
   if (!payload.ok) return payload
-  // 无论哪种用量模式，都先把余额观测记入账本（含赠送额/Key 指纹的防误判）
+  const cfg = readConfig()
+  // 令牌模式先把平台用量拉回来，再跟余额观测**合并成一次账本写入**。
+  // 1.18.0 审核指出：原先 recordLedgerUsage 写一遍、setTodayUsage 又写一遍同一个键，
+  // 一次采样两次整份重写同步库。现在平台用量作为 extra.todayUsage 随同一次提交落库。
+  let platformUsage
+  if (cfg.usageMode === 'token' && secrets.platformToken) {
+    const u = await fetchPlatformUsage(secrets.platformToken, cfg.tokenPrice)
+    if (u && u.amount !== undefined) platformUsage = u.amount
+  }
+  // 无论哪种用量模式，都把余额观测记入账本（含赠送额/Key 指纹的防误判）。
+  // recordLedgerUsage 内部只在「用户数据真的变了」时才写同步库，纯游标推进落本地磁盘。
   const rec = recordLedgerUsage(Number(payload.totalBalance), payload.currency, {
     granted: payload.grantedBalance,
     toppedUp: payload.toppedUpBalance,
     keyId: keyFingerprint(secrets.apiKey),
+    todayUsage: platformUsage,
   })
   const led = rec.ledger
-  const cfg = readConfig()
   const full = Object.assign({}, payload)
   const nowSec = Math.floor(Date.now() / 1000)
   full.isPeak = isPeakTime(nowSec)
@@ -525,20 +535,15 @@ async function getBalancePayload(manual) {
   // 非消费下降（赠送额到期，rec.adjust 非空）不算；正数=余额少了（与账本 drop 同号），页面加「-」，账本没落盘时界面能提示
   full.change = !manual && !rec.adjust ? Math.max(0, Number(rec.drop) || 0) : 0
   if (!rec.ok) full.ledgerSaveFailed = true
-  if (cfg.usageMode === 'token' && secrets.platformToken) {
-    const u = await fetchPlatformUsage(secrets.platformToken, cfg.tokenPrice)
-    if (u && u.amount !== undefined) {
-      full.todayUsage = u.amount
-      full.usageMode = 'token'
-      // 令牌模式今日已用以平台返回为准，不弹「这笔没算用量」
-      full.adjust = null
-      // 同步进账本与趋势图保持一致；写失败只影响留存，不据此判整次刷新失败
-      if (!setTodayUsage(u.amount).ok) full.ledgerSaveFailed = true
-      maybeNotifyAlerts(full, cfg, rec.drop, null)
-      return full
-    }
-    // 平台令牌失败：回落记账
+  if (platformUsage !== undefined) {
+    full.todayUsage = platformUsage
+    full.usageMode = 'token'
+    // 令牌模式今日已用以平台返回为准，不弹「这笔没算用量」
+    full.adjust = null
+    maybeNotifyAlerts(full, cfg, rec.drop, null)
+    return full
   }
+  // 平台令牌失败 / 未配置：回落记账
   full.todayUsage = led.todayUsage
   full.todayAdjust = led.todayAdjust || 0
   full.usageMode = 'ledger'

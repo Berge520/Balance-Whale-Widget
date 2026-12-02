@@ -17,9 +17,9 @@ export function useDisplayFoldDefaults(opts: {
   function foldKeyOf(cardKey: string): string {
     return CARD_FOLDS[cardKey] || ''
   }
-  // 只给主行显示切换按钮：合并卡的次要行与主卡共用一个折叠键，重复显示会让人以为是两张卡
-  function hasFoldDefault(cardKey: string): boolean {
-    return !!foldKeyOf(cardKey) && !MERGED_CARD_ROOT[cardKey]
+  // 合并卡的次要行（目前只有 timer → focus）：与主卡共用同一个折叠键，改任一行的按钮改的都是同一份状态
+  function mergedOf(cardKey: string): boolean {
+    return !!MERGED_CARD_ROOT[cardKey]
   }
   // 未设置过时回落到模板默认值（FOLD_DEFAULTS 与各卡 useFold 的第二参数同值，由单测比对）
   function foldDefaultOpen(cardKey: string): boolean {
@@ -27,9 +27,20 @@ export function useDisplayFoldDefaults(opts: {
     const v = opts.getCfg().foldDefaults?.[fk]
     return typeof v === 'boolean' ? v : (FOLD_DEFAULTS[fk] ?? false)
   }
+  // 按钮 title：合并卡次要行指路主行，其余按当前默认值说明点击效果。
+  // 抽成函数而不是写在模板三目里 —— 模板里那串嵌套三目既难读，也把 DisplayManager 的行数吃满（棘轮 700）
+  function foldDefaultTitle(cardKey: string): string {
+    if (mergedOf(cardKey)) return '这张卡和「专注与待办」是同一张卡，折叠默认值请在那一行设置（这里显示的是同一份状态）'
+    return foldDefaultOpen(cardKey)
+      ? '默认展开：点一下改为默认收起（这张卡上次的展开状态一并清掉）'
+      : '默认收起：点一下改为默认展开（这张卡上次的展开状态一并清掉）'
+  }
   function onFoldDefaultToggle(cardKey: string) {
     const fk = foldKeyOf(cardKey)
     if (!fk) return
+    // 次要行只做只读镜像（按钮已 disabled，这里再兜一层）：两行指向同一个折叠键，
+    // 放行它等于给出两个入口改同一份状态，用户会以为改了两次
+    if (mergedOf(cardKey)) return
     opts.onUpdate({ type: 'foldDefault', key: fk, open: !foldDefaultOpen(cardKey) })
   }
   const foldRemember = computed(() => opts.getCfg().foldRemember !== false)
@@ -37,5 +48,5 @@ export function useDisplayFoldDefaults(opts: {
     opts.onUpdate({ type: 'foldRemember', open: checked })
   }
 
-  return { foldKeyOf, hasFoldDefault, foldDefaultOpen, onFoldDefaultToggle, foldRemember, onRememberToggle }
+  return { foldKeyOf, mergedOf, foldDefaultOpen, foldDefaultTitle, onFoldDefaultToggle, foldRemember, onRememberToggle }
 }

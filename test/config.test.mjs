@@ -197,7 +197,10 @@ const PATCH_FIXTURES = {
   skinPackSrc: { skinPackSrc: 'https://example.com/' },
   randomIncludeBuiltin: { randomIncludeBuiltin: false },
   notifySystemOn: { notifySystemOn: false }, notifyMailOn: { notifyMailOn: true },
+  notifyFeedbackMailOn: { notifyFeedbackMailOn: true },
   debugTools: { debugTools: true },
+  // 诊断日志落盘开关（v1.19.0，默认关：正式版不再长期留日志文件）
+  debugLogOn: { debugLogOn: true },
   mailFrom: { mailFrom: 'a@b.c' }, mailTo: { mailTo: 'd@e.f' },
   mailFromName: { mailFromName: '改过的发件名' }, mailSubjectPrefix: { mailSubjectPrefix: '[改]' },
   // DeepSeek 对话页（挂件菜单入口）：默认都是空串（= 内置裸地址），夹具给非空才算「改过」

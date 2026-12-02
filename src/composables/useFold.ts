@@ -96,6 +96,20 @@ export function setFoldPrefs(next: { remember?: boolean; defaults?: Record<strin
   }
 }
 
+// 单键版：把一个折叠键的默认值顶掉它自己的「记住上次状态」缓存，并推给已挂载实例。
+//
+// 为什么不能只靠 setFoldPrefs（单卡路径原先就是这么写的，2026-12-01 修）：用户在显示管理里
+// 点「默认收起」，这个点击表达的意图是「以后打开都要收起来」；可这张卡只要被手动展开过，
+// localStorage 里就留着 '1'，而 useFold 取值优先级是「缓存 > 默认值」，于是下次挂载又被缓存
+// 压成展开 —— 用户看到的就是「设了默认收起，切走切回还是不收」。批量路径早就防了这一手
+// （见下方 applyAllFoldDefaults），单卡路径漏了，同一个需求两套待遇。
+// 另一个坑：值与上次完全相同时 setFoldPrefs 逐键相等、不动作，用户「回显示管理再点一次想确认」
+// 也救不回来；这里无条件清缓存，重复点必然生效。
+export function applyFoldDefault(key: string, open: boolean) {
+  prefs.defaults = { ...prefs.defaults, [key]: !!open }
+  pushToLive(key, !!open)
+}
+
 // 一键批量设默认展开态（「管理显示内容」的全部默认收起 / 展开）。
 // 为什么不能只靠 setFoldPrefs：配置里的目标值可能和上次批量写入的完全相同（例如用户手动展开了
 // 一张卡，再点一次「全部默认收起」），那时 prev/defaults 逐键相等，setFoldPrefs 不会动缓存也不会
@@ -103,13 +117,15 @@ export function setFoldPrefs(next: { remember?: boolean; defaults?: Record<strin
 // 与 remember 开关无关；只处理传进来的折叠键，不碰 mail / vol / 卡内小节那些未纳入管理的折叠态。
 export function applyAllFoldDefaults(defaults: Record<string, boolean>) {
   prefs.defaults = { ...defaults }
-  for (const key of Object.keys(defaults)) {
-    safeRemove(FOLD_STORAGE_PREFIX + key)
-    const set = live.get(key)
-    if (!set) continue
-    const open = !!defaults[key]
-    for (const it of set) it.state.open = open
-  }
+  for (const key of Object.keys(defaults)) pushToLive(key, !!defaults[key])
+}
+
+// 单键/批量的共用动作：清该键的记忆缓存 + 推给所有已挂载实例（没有实例就只清缓存）
+function pushToLive(key: string, open: boolean) {
+  safeRemove(FOLD_STORAGE_PREFIX + key)
+  const set = live.get(key)
+  if (!set) return
+  for (const it of set) it.state.open = open
 }
 
 /**

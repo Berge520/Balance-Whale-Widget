@@ -133,6 +133,14 @@ const emit = defineEmits<{
 // 下段「随包内置」的行：清单本身由父级 useSkinDownloads 持有，这里只是取个短名给模板用
 const skinPackRows = computed(() => props.skinPackItems)
 
+// 用户自填下载前缀的 host（1.18.0 审核建议整改第 2 条）：前缀会被直接拼在真源前发请求，
+// 所以界面必须点名「请求会发给这个第三方地址」。解析失败（没填完 / 非法 URL）回空串
+const skinSrcHost = computed(() => {
+  const s = String(props.cfg.skinPackSrc || '').trim()
+  if (!s) return ''
+  try { return new URL(s).host } catch (err) { return '' }
+})
+
 // 展示层（格子类名 / 悬停文案 / 当前使用行 / 随机池规模）：整段在 composables/useAssetsSkinView.ts。
 // 这里把 props 包成 getter 传进去（props 是响应式的，函数体里读到的永远是最新值）。
 const {
@@ -362,10 +370,14 @@ const {
                      :value="cfg.skinPackSrc"
                      @change="emit('patch', { skinPackSrc: ($event.target as HTMLInputElement).value })" />
             </label>
+            <!-- 审核要求「明确写出请求会发给该第三方地址」：填了就把主机名单独点名 -->
             <p v-if="skinPackSrcOn" class="hint warn-hint">
-              形象与音效的下载请求会<strong>优先发往该地址</strong>（失败时才顺延内置加速源与 GitHub 官方源；
-              该地址可能是第三方加速服务，会知道你下载了哪些素材）。
-              请自行确认可信；留空或关闭时只使用内置加速源与 GitHub 官方源。
+              形象与音效的下载请求会<strong>优先发往你填的这个第三方地址<template v-if="skinSrcHost">（{{ skinSrcHost }}）</template></strong>，
+              该地址会知道你下载了哪些素材。失败时才顺延内置加速源与 GitHub 官方源；请自行确认可信。
+            </p>
+            <p v-else class="hint warn-hint">
+              开启并填写前缀后，素材下载请求会<strong>先发往该第三方地址</strong>，请自行确认可信；
+              不开启时只使用内置加速源与 GitHub 官方源。
             </p>
             <p class="hint">
               下载的形象存本地，<strong>不占「导入」的 20 张配额</strong>（配额只算自己导入的）。点缩略图下这一张，下完自动切换；

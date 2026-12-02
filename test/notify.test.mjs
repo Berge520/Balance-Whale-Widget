@@ -17,13 +17,15 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import notify from '../public/preload/lib/notify.js'
 
-const { buildMail, mailSubject, mimeHeaderText, mailAddress, resolvePort, portHint, SmtpClient, _setNetForTest, notifyTimer, _setSendersForTest, shouldNoticeMailFail, noticeMailFail } = notify
+const { buildMail, mailSubject, mimeHeaderText, mailAddress, resolvePort, portHint, SmtpClient, _setNetForTest, notify: notifyFn, notifyTimer, _setSendersForTest, shouldNoticeMailFail, noticeMailFail } = notify
 
 function installSenders() {
   const calls = { system: [], mail: [] }
   _setSendersForTest({
-    system: (text) => calls.system.push(text),
-    mail: (cfg, text) => calls.mail.push(text),
+    // 返回类型要贴真实 sender：system 是布尔（notify 的返回值据此判「真送达」），
+    // 直接返回 push() 的序号会让 notify 误判成没发出去
+    system: (text) => { calls.system.push(text); return true },
+    mail: (cfg, text) => { calls.mail.push(text); return { ok: true } },
   })
   return calls
 }
@@ -181,6 +183,52 @@ test('connect：端口按 resolvePort 走，mailSecure=false 连 587', async () 
   } finally {
     _setNetForTest(null) // 还原，避免影响其它用例
   }
+})
+
+// ──────────────────────────────────────────────
+// notify：默认按总开关分发；opts.mail:false 给即时操作反馈关掉邮件
+// ──────────────────────────────────────────────
+test('notify：opts.mail:false 时系统通知照发、邮件不发', () => {
+  const calls = installSenders()
+  try {
+    // 总开关都开、不传 opts：两条都发（旧行为不变）
+    assert.deepEqual(
+      notifyFn('提醒', { notifySystemOn: true, notifyMailOn: true }),
+      { system: true, mail: true },
+    )
+    assert.equal(calls.system.length, 1)
+    assert.equal(calls.mail.length, 1)
+
+    // 搜索失败这类即时反馈：只关邮件，系统通知不能跟着一起没了
+    assert.deepEqual(
+      notifyFn('没拿到要搜的文字', { notifySystemOn: true, notifyMailOn: true }, { mail: false }),
+      { system: true, mail: false },
+    )
+    assert.equal(calls.system.length, 2)
+    assert.equal(calls.mail.length, 1)
+
+    // 别的 opts / 非对象 opts 一律不误伤邮件
+    assert.deepEqual(
+      notifyFn('到点', { notifySystemOn: true, notifyMailOn: true }, { noticeFail: true }),
+      { system: true, mail: true },
+    )
+    assert.equal(calls.mail.length, 2)
+  } finally { _setSendersForTest(null) }
+})
+
+test('notify：返回值的 system 反映系统通知开关，空文案两条都不发', () => {
+  const calls = installSenders()
+  try {
+    assert.deepEqual(
+      notifyFn('提醒', { notifySystemOn: false, notifyMailOn: true }),
+      { system: false, mail: true },
+    )
+    assert.equal(calls.system.length, 0)
+    assert.equal(calls.mail.length, 1)
+    assert.deepEqual(notifyFn('  ', { notifySystemOn: true, notifyMailOn: true }, { mail: false }), { system: false, mail: false })
+    assert.equal(calls.system.length, 0)
+    assert.equal(calls.mail.length, 1)
+  } finally { _setSendersForTest(null) }
 })
 
 // ──────────────────────────────────────────────

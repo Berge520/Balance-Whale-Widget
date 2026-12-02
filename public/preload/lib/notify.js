@@ -402,18 +402,23 @@ function sendSystemAsync(text) {
   try { return notifySystem(text) } catch (err) { logErr('[whale][notify] 系统通知异常', err && err.message); return false }
 }
 
+// 渠道可注入：notify / notifyTimer 都走它，单测才能隔离真实 SMTP 与系统通知。
+let senders = { system: sendSystemAsync, mail: sendMailAsync }
+
 // 所有提醒的统一出口：按配置把一条文案分发到各渠道，并返回**实际送达了哪些渠道**。
 // cfg.notifySystemOn 默认开（沿用旧行为）；cfg.notifyMailOn 默认关（需要用户先配 SMTP）。
 // 调用方（待办到点）要靠这个返回值决定要不要写幂等位 —— 系统通知真弹出去了才算送达；
 // 邮件是异步的，这里只统计「已发起」：失败只 logErr，不能因此每 30s 重发一封。
-function notify(text, cfg) {
+// opts.mail:false 给操作反馈用（搜索没拿到文字 / 文字被截断）：邮件总开关本意是收重要提醒，
+// 拿 SMTP 去答一次空操作太重；且发送失败还会触发 noticeMailFail 再弹一条，等于两次打扰。
+function notify(text, cfg, opts) {
   const t = String(text == null ? '' : text).trim()
   if (!t) return { system: false, mail: false }
   const c = cfg && typeof cfg === 'object' ? cfg : {}
   const wantSystem = c.notifySystemOn !== false
-  const wantMail = c.notifyMailOn === true
-  const system = wantSystem ? sendSystemAsync(t) === true : false
-  if (wantMail) sendMailAsync(c, t, { noticeFail: true })
+  const wantMail = !(opts && opts.mail === false) && c.notifyMailOn === true
+  const system = wantSystem ? senders.system(t) === true : false
+  if (wantMail) senders.mail(c, t, { noticeFail: true })
   return { system, mail: wantMail }
 }
 
@@ -422,8 +427,6 @@ function notify(text, cfg) {
 // 不看全局 notifySystemOn / notifyMailOn；但渠道总开关仍最高优先 —— 设置页写着
 // 「关闭后所有自动提醒与计时都不再弹窗」，计时不能绕过它。
 // channels 缺省（老页面 / 老宿主）时退回全局开关，保持旧行为。
-let senders = { system: sendSystemAsync, mail: sendMailAsync }
-
 function notifyTimer(text, cfg, channels) {
   const t = String(text == null ? '' : text).trim()
   if (!t) return { system: false, mail: false }

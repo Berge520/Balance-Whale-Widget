@@ -32,7 +32,7 @@ const { tailLines, parseAllowBuilds } = require('./market-parse')
 const marketPnpm = require('./market-pnpm')
 const marketPatch = require('./market-patch')
 const { logErr } = require('../log')
-const { readTextSafe, errMsg } = require('../util')
+const { readTextSafe, errMsg, validProfile } = require('../util')
 
 module.exports = ({ dsh, dshMarket, dshBackup, dshDump, diagnostics, dshHostCompat, listDshPatchItems, dshPatchPath, parsePatch, removePatchItem }) => {
   // 两片自包含实现：键名与拆分前完全一致，装配层无需改动。
@@ -79,7 +79,9 @@ module.exports = ({ dsh, dshMarket, dshBackup, dshDump, diagnostics, dshHostComp
     if (!home || !nm) return { manifest: null, hasDshField: false }
     // 依赖名是包名，只允许包名合法字符 —— 挡掉 `../` 之类的路径穿越
     if (!/^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i.test(nm)) return { manifest: null, hasDshField: false }
-    const file = path.join(home, 'profiles', String(profile || 'web'), 'node_modules', nm.replace('/', path.sep), 'package.json')
+    const pf = validProfile(profile)
+    if (!pf) return { manifest: null, hasDshField: false }
+    const file = path.join(home, 'profiles', pf, 'node_modules', nm.replace('/', path.sep), 'package.json')
     const r = readTextSafe(file, '')
     if (!r.ok) return { manifest: null, hasDshField: false }
     let pkg = null
@@ -246,7 +248,8 @@ module.exports = ({ dsh, dshMarket, dshBackup, dshDump, diagnostics, dshHostComp
       // 措辞里出现 minimumReleaseAge / supply-chain 时说明 pnpm 确实提到了这道策略，文案可以更笃定
       const s = String(out || '')
       const home = dshBackup.dshHome()
-      const policyFile = home ? path.join(home, 'profiles', profile, 'pnpm-workspace.yaml') : '<$DSH_HOME>/profiles/' + profile + '/pnpm-workspace.yaml'
+      const pf = validProfile(profile) || 'web' // profile 会拼进路径，非法值收敛到 web，不许穿越
+      const policyFile = home ? path.join(home, 'profiles', pf, 'pnpm-workspace.yaml') : '<$DSH_HOME>/profiles/' + pf + '/pnpm-workspace.yaml'
       // 白名单键的**直接证据**：pnpm 真的点名了 minimumReleaseAgeExclude，或打了 release-age 专用的错误码。
       // 比 sawPolicyHint（连常规信息行都算）严得多：那行 `✓ Lockfile passes supply-chain policies` 里
       // 有 supply-chain，会把「太新」误判成「白名单没放行」，给出让用户白改一次 yaml 的错误指引。

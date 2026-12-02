@@ -20,6 +20,7 @@
  * 域内**不得** require 上级的 dsh，也不得 require 装配层。
  */
 const { log, logErr } = require('../log')
+const { validProfile } = require('../util')
 // 安装预检（dryRun）单据组装单独成文件：只组装返回体，不写盘、不起进程。
 const createMarketPlan = require('./market-plan')
 
@@ -276,6 +277,7 @@ function installWrite(o, ctx) {
 function marketUpdate(opts) {
   const o = opts && typeof opts === 'object' ? opts : {}
   const profile = String(o.profile || 'web')
+  const pf = validProfile(profile) || 'web' // 只进提示文案，脏值不回显
   const spec = dsh.validPkgSpec(o.spec !== undefined ? o.spec : o.npm)
   if (!spec) return { ok: false, error: '不是可更新的 spec：' + String(o.spec || o.npm || '（空）') }
   const label = String(o.name || o.npm || spec)
@@ -333,7 +335,7 @@ function marketUpdate(opts) {
         //    看到的是一张普通确认单，完全看不出自己正在做一件「装上大概率加载不了」的事。
         hostIncompatible: hc.status === 'incompatible',
         hostForced: hc.forced === true,
-        message: '将执行 pnpm add --dir <profiles/' + profile + '> ' + spec
+        message: '将执行 pnpm add --dir <profiles/' + pf + '> ' + spec
           + '\n当前版本：' + (from || '读不到实装版本（声明范围是 ' + (hit.depVersion || '无') + '）')
           + ' —— 重装会把声明改写成目录给的版本'
           + (hc.status === 'incompatible'
@@ -529,6 +531,7 @@ function updateAfterCompat(o, ctx) {
 function marketUninstall(opts) {
   const o = opts && typeof opts === 'object' ? opts : {}
   const profile = String(o.profile || 'web')
+  const pf = validProfile(profile) || 'web' // 只进提示文案，脏值不回显
   const spec = dsh.validPkgSpec(o.spec)
   // 界面 dryRun 时已经算出的 patch 条目 id（write 时按它写，见 disabled 分支的说明）；
   // 真写会把它带回来，因为真写阶段不再有 dryRun 那份 status 可依据
@@ -563,7 +566,7 @@ function marketUninstall(opts) {
         action: has ? 'uninstall' : 'missing',
         patchCleanup: { ok: true, removed: 0, ids: rows },
         message: has
-          ? '将从 <profiles/' + profile + '> 里删掉 ' + npm + '（pnpm remove）'
+          ? '将从 <profiles/' + pf + '> 里删掉 ' + npm + '（pnpm remove）'
             + (rows.length ? '，并清掉 patch 里属于它的 ' + rows.length + ' 条残留（' + rows.join('、') + '）' : '')
           : npm + ' 不在 profile 依赖里，无需卸载',
       }

@@ -16,7 +16,7 @@ const fs = require('fs')
 const os = require('os')
 const { checkUpdate } = require('../api')
 const marketLink = require('../market-link')
-const { logErr, LOG_FILE } = require('../log')
+const { logErr, logPath, shouldPersist } = require('../log')
 
 // shellOpenPath 包装。空路径必须先拦：会打开默认位置，看着像成功实则没定位到。
 // 装配层的 openDir / dshOpenHome 仍有同款包装；此处是域内私有副本，只服务 openLogFile。
@@ -103,11 +103,12 @@ module.exports = {
       return false
     }
   },
-  // 诊断日志（同步落盘 %TEMP%\whale-debug.log，进程被 uTools 结束也不丢）。只返回末尾部分，
+  // 诊断日志（同步落盘到插件数据目录 logs/whale-debug.log，进程被 uTools 结束也不丢）。只返回末尾部分，
   // 免得整份日志撑爆剪贴板/界面。超 1MB 会轮转：主文件清空重建、真内容进 .1 —— 若只读主文件，
   // 用户拿到的是一份几乎空的日志，故主文件只剩轮转头时改读 .1
   getDebugLog() {
-    if (!LOG_FILE) return { path: '', text: '' }
+    const LOG_FILE = logPath()
+    if (!LOG_FILE) return { path: '', text: '', on: shouldPersist() }
     let text = ''
     try {
       text = fs.readFileSync(LOG_FILE, 'utf8')
@@ -115,15 +116,18 @@ module.exports = {
       if (text.split('\n').length <= 2) {
         try {
           const prev = fs.readFileSync(LOG_FILE + '.1', 'utf8')
-          if (prev) return { path: LOG_FILE + '.1', text: prev.slice(-20000) }
+          if (prev) return { path: LOG_FILE + '.1', text: prev.slice(-20000), on: shouldPersist() }
         } catch (err) {}
       }
     } catch (err) { text = '' }
-    return { path: LOG_FILE, text: text.slice(-20000) }
+    // on = 落盘开关当前是否打开。正式版默认关，此时文件不存在是**预期**的，
+    // 设置页要据此提示「诊断日志未开启，先打开再复现」而不是显示「没有日志」
+    return { path: LOG_FILE, text: text.slice(-20000), on: shouldPersist() }
   },
   // 用系统默认程序打开日志文件（便于人工查看/另存）
   openLogFile() {
-    if (!LOG_FILE) return { ok: false, path: '' }
-    return shellOpenPath(LOG_FILE, 'log')
+    const p = logPath()
+    if (!p) return { ok: false, path: '' }
+    return shellOpenPath(p, 'log')
   },
 }

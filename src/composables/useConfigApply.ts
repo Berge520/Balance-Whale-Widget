@@ -341,6 +341,9 @@ export function useConfigApply(opts: {
     // 通知渠道：系统通知默认开（沿用旧行为）；邮件通知的服务器/授权码不在这里（走 secrets）
     cfg.notifySystemOn = c.notifySystemOn !== false
     cfg.notifyMailOn = c.notifyMailOn === true
+    // 反馈邮件开关：与宿主 store.readConfig 同为 === true；漏回填会让重开设置页时
+    // UI 停在首帧默认值，用户明明存过 true 却看着是关的（勾选当下不报错，最难查）
+    cfg.notifyFeedbackMailOn = c.notifyFeedbackMailOn === true
     cfg.debugTools = c.debugTools === true
     cfg.mailFrom = typeof c.mailFrom === 'string' ? c.mailFrom : ''
     cfg.mailTo = typeof c.mailTo === 'string' ? c.mailTo : ''

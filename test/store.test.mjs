@@ -349,7 +349,7 @@ const {
   todayKey, historyKeepDays, readLedger, recordLedgerUsage, calibrateTodayUsage,
   keyFingerprint, mergeLedgerHistory, setTodayUsage, readTimer, writeTimer, clearTimer,
   readModelState, writeModelState, dropModelState, readAnchor, writeAnchor, resetAnchorCache,
-  DSB_KEEP_MIN, DSB_KEEP_MAX,
+  DSB_KEEP_MIN, DSB_KEEP_MAX, resetCursors,
 } = store
 // 提醒名额去重已从 store 拆到独立模块（体积棘轮）
 const { claimDailyNotice } = loadLib('notice-claim')
@@ -387,7 +387,6 @@ test('readLedger：空存储回 freshLedger（全零基线）', () => {
   clearLedger()
   const led = readLedger()
   assert.equal(led.date, todayKey())
-  assert.equal(led.lastBalance, null)
   assert.equal(led.todayUsage, 0)
   assert.deepEqual(led.history, {})
   assert.equal(led.quotaUsed, 0)
@@ -395,6 +394,9 @@ test('readLedger：空存储回 freshLedger（全零基线）', () => {
   assert.deepEqual(led.calibrateLog, [])
   assert.equal(led.budgetNotifiedOn, '')
   assert.equal(led.lowNotifiedOn, '')
+  // 采样游标不进账本（1.18.0 审核整改：槽位已迁到 disk-cache 'ledger-cursor'）
+  assert.equal('lastBalance' in led, false)
+  assert.equal('lastSampleAt' in led, false)
 })
 
 test('readLedger：老账本缺 quotaUsed 时用 history 之和做起点（避免「不重置」累计小于本月累计）', () => {
@@ -406,15 +408,20 @@ test('readLedger：老账本缺 quotaUsed 时用 history 之和做起点（避�
 
 test('recordLedgerUsage：首次采样只落基准，不计用量', () => {
   clearLedger()
+  resetCursors()
   const { ledger, adjust, drop } = recordLedgerUsage(100, 'CNY', { granted: 10, toppedUp: 5, keyId: 'kA' })
-  assert.equal(ledger.lastBalance, 100)
   assert.equal(ledger.todayUsage, 0)
   assert.equal(adjust, null)
   assert.equal(drop, 0)
-  assert.equal(ledger.lastGranted, 10)
-  assert.equal(ledger.lastToppedUp, 5)
-  assert.equal(ledger.lastKeyId, 'kA')
-  assert.ok(ledger.lastSampleAt) // 采样时间已写
+  // 基准（余额 / 分项 / Key 指纹 / 采样时间）落在本地磁盘游标里，不进同步库账本
+  const cur = diskCache.readCache('ledger-cursor')
+  assert.equal(cur.balance, 100)
+  assert.equal(cur.granted, 10)
+  assert.equal(cur.toppedUp, 5)
+  assert.equal(cur.keyId, 'kA')
+  assert.ok(cur.at)
+  // 首采会落一份基线账本（否则今日用量无处可依），但此后余额持平就不再写
+  assert.equal(db.get(K.ledger).todayUsage, 0)
 })
 
 test('recordLedgerUsage：余额正常下降计入 todayUsage，drop 反映本轮下降总额', () => {
@@ -450,23 +457,27 @@ test('recordLedgerUsage：跨天归档（写 history + quotaUsed 累计 + 清零
 
 test('recordLedgerUsage：换币种只重置基准，不把两边差额记成用量', () => {
   clearLedger()
+  resetCursors()
   recordLedgerUsage(100, 'USD', {})
   const { ledger, adjust, drop } = recordLedgerUsage(20, 'CNY', {}) // 20 远小于 100，若不识别换币种会被误记 80
   assert.equal(ledger.todayUsage, 0)
   assert.equal(drop, 0)
   assert.equal(adjust, null)
-  assert.equal(ledger.lastBalance, 20)
-  assert.equal(ledger.lastCurrency, 'CNY')
+  const cur = diskCache.readCache('ledger-cursor')
+  assert.equal(cur.balance, 20)
+  assert.equal(cur.currency, 'CNY')
 })
 
 test('recordLedgerUsage：换 Key 只重置基准，不把两边余额差记成用量', () => {
   clearLedger()
+  resetCursors()
   recordLedgerUsage(100, 'CNY', { keyId: 'kA' })
   const { ledger, drop } = recordLedgerUsage(30, 'CNY', { keyId: 'kB' })
   assert.equal(ledger.todayUsage, 0)
   assert.equal(drop, 0)
-  assert.equal(ledger.lastBalance, 30)
-  assert.equal(ledger.lastKeyId, 'kB')
+  const cur = diskCache.readCache('ledger-cursor')
+  assert.equal(cur.balance, 30)
+  assert.equal(cur.keyId, 'kB')
 })
 
 test('recordLedgerUsage：赠送额度整块到期/被收回 → 进 adjustLog 与 todayAdjust，不计今日用量', () => {
@@ -505,26 +516,30 @@ test('recordLedgerUsage：赠送额度只掉一部分（未整块消失）仍算
 
 test('recordLedgerUsage：余额未下降（持平或上升）不记任何差值', () => {
   clearLedger()
+  resetCursors()
   recordLedgerUsage(100, 'CNY', {})
   const up = recordLedgerUsage(120, 'CNY', {}) // 充值/赠送使余额上升
   assert.equal(up.ledger.todayUsage, 0)
   assert.equal(up.drop, 0)
-  assert.equal(up.ledger.lastBalance, 120)
+  assert.equal(diskCache.readCache('ledger-cursor').balance, 120)
   const same = recordLedgerUsage(120, 'CNY', {})
   assert.equal(same.ledger.todayUsage, 0)
 })
 
 test('recordLedgerUsage：写账本失败不抛错，但返回 ok:false 让上层能提示未保存', () => {
   clearLedger()
+  resetCursors()
+  recordLedgerUsage(100, 'CNY', {}) // 先建好基准（此时不写同步库）
   const saved = globalThis.utools.dbStorage.setItem
   globalThis.utools.dbStorage.setItem = () => { throw new Error('quota') }
   try {
     let r
-    assert.doesNotThrow(() => { r = recordLedgerUsage(100, 'CNY', {}) })
+    // 余额下降 = 用户数据真的变了，才会走到写同步库这一步
+    assert.doesNotThrow(() => { r = recordLedgerUsage(97, 'CNY', {}) })
     assert.equal(r.ok, false)
-    // 存不进去时账本里只剩「本次观测」这一层有效信息（基准值读不回来），但返回值本身仍是账本对象
+    // 存不进去时返回值本身仍是账本对象，界面照常显示本次算出的今日用量
     assert.equal(typeof r.ledger, 'object')
-    assert.equal(typeof r.ledger.date, 'string')
+    assert.equal(r.ledger.todayUsage, 3)
   } finally {
     globalThis.utools.dbStorage.setItem = saved
   }
@@ -637,6 +652,86 @@ test('setTodayUsage：直接覆盖当天用量、负数/非法夹到 0、返回�
   assert.equal(setTodayUsage(-3).todayUsage, 0)
   assert.equal(setTodayUsage('abc').todayUsage, 0)
   assert.equal(setTodayUsage(1).ok, undefined)
+})
+
+// ──────────────────────────────────────────────
+// 1.18.0 审核「必须整改」：定时采样不得周期性重写同步库
+// ──────────────────────────────────────────────
+// 计数桩：把 dbStorage.setItem 的调用次数记下来，专门验证「该写才写」
+function countSetItem(fn) {
+  const saved = globalThis.utools.dbStorage.setItem
+  const calls = []
+  globalThis.utools.dbStorage.setItem = (k, v) => { calls.push(k); return saved(k, v) }
+  try { fn() } finally { globalThis.utools.dbStorage.setItem = saved }
+  return calls
+}
+
+test('采样不写同步库：余额与用量都没变化时，连续 10 轮采样对 whale:ledger 一次都不写', () => {
+  clearLedger()
+  resetCursors()
+  // 首轮建立基准（全零账本 + 游标），此后余额原地不动
+  recordLedgerUsage(100, 'CNY', { granted: 10, toppedUp: 5, keyId: 'kA' })
+  const calls = countSetItem(() => {
+    for (let i = 0; i < 10; i++) recordLedgerUsage(100, 'CNY', { granted: 10, toppedUp: 5, keyId: 'kA' })
+  })
+  assert.deepEqual(calls, [], '余额持平、用量没涨的轮询不该碰同步库')
+  // 游标仍在推进（本地磁盘），下一轮比较基准是最新那次采样
+  assert.equal(diskCache.readCache('ledger-cursor').balance, 100)
+})
+
+test('采样写同步库：余额真下降才写一次，且写进去的账本不含采样游标字段', () => {
+  clearLedger()
+  resetCursors()
+  recordLedgerUsage(100, 'CNY', {})
+  const calls = countSetItem(() => { recordLedgerUsage(98, 'CNY', {}) })
+  assert.deepEqual(calls, [K.ledger], '用量变化才写，且只写一次')
+  const stored = db.get(K.ledger)
+  assert.equal(stored.todayUsage, 2)
+  for (const f of ['lastBalance', 'lastSampleAt', 'lastGranted', 'lastToppedUp', 'lastKeyId', 'lastCurrency']) {
+    assert.equal(f in stored, false, `同步库账本不该再带采样游标字段 ${f}`)
+  }
+})
+
+test('令牌模式：平台今日用量随同一次调用落库，不产生第二次写入', () => {
+  clearLedger()
+  resetCursors()
+  recordLedgerUsage(100, 'CNY', {})
+  const calls = countSetItem(() => {
+    // api.js 现在把平台用量作为 extra.todayUsage 传进来，与余额观测合并成一次提交
+    recordLedgerUsage(96, 'CNY', { todayUsage: 12.5 })
+  })
+  assert.deepEqual(calls, [K.ledger], '一次采样只写一次账本')
+  assert.equal(db.get(K.ledger).todayUsage, 12.5, '平台值是权威值，覆盖记账累计')
+  // 平台值也没变 → 后续轮询完全不写
+  const again = countSetItem(() => { recordLedgerUsage(96, 'CNY', { todayUsage: 12.5 }) })
+  assert.deepEqual(again, [])
+})
+
+test('setTodayUsage：值没变就不写同步库（不为等价数据制造 _rev 冲突）', () => {
+  clearLedger()
+  setTodayUsage(5)
+  const calls = countSetItem(() => { setTodayUsage(5) })
+  assert.deepEqual(calls, [])
+  const changed = countSetItem(() => { setTodayUsage(6) })
+  assert.deepEqual(changed, [K.ledger])
+})
+
+test('老账本迁移：读到带游标字段的账本就搬到 disk-cache 并从同步库里抹掉', () => {
+  clearLedger()
+  resetCursors()
+  db.set(K.ledger, {
+    date: todayKey(), todayUsage: 4, history: {}, quotaUsed: 4,
+    lastBalance: 88.5, lastCurrency: 'CNY', lastGranted: 3, lastToppedUp: 1,
+    lastKeyId: 'kOld', lastSampleAt: '2026-01-01T00:00:00.000Z',
+  })
+  readLedger()
+  const cur = diskCache.readCache('ledger-cursor')
+  assert.equal(cur.balance, 88.5)
+  assert.equal(cur.keyId, 'kOld')
+  assert.equal(cur.granted, 3)
+  const stored = db.get(K.ledger)
+  assert.equal('lastBalance' in stored, false, '同步库里不该再留旧游标')
+  assert.equal(stored.todayUsage, 4, '用户数据一个字节不动')
 })
 
 // ──────────────────────────────────────────────

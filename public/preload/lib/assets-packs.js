@@ -27,6 +27,8 @@ const {
 } = require('./constants')
 const { log, logErr } = require('./log')
 const { errMsg, readBodyWithProgress, sha256, abortSignalWithTimeout } = require('./util')
+// 自定义下载前缀由设置页传入并会拼进 fetch URL，过同一条 http(s) 白名单
+const { safeWebUrl } = require('./market-link')
 const skins = require('./skins')
 const sounds = require('./sounds')
 const dlp = require('./download-progress')
@@ -116,7 +118,7 @@ function fileUrl(kind, id, ext) {
 function sourceChain(prefix, origin) {
   const out = []
   const push = (u) => { if (u && !out.includes(u)) out.push(u) }
-  const p = typeof prefix === 'string' ? prefix.trim() : ''
+  const p = safeWebUrl(prefix) // 非法前缀整条丢弃，不许任意 URL 进 fetch
   if (p) push(p + origin)
   // jsDelivr 的域名与真源不同，用 origin 的路径部分（public/shared/...）拼到 CDN 基址上
   const rel = origin.slice(SHARED_RAW_BASE.length)
@@ -129,7 +131,7 @@ function sourceChain(prefix, origin) {
 function labelOf(url, origin, prefix) {
   // 用户自填的地址优先标注：即使它恰好等于内置 ghfast，也要让下载记录显示「自定义加速源」——
   // 否则标签永远是「默认加速」，用户会以为开关没生效
-  const p = typeof prefix === 'string' ? prefix.trim() : ''
+  const p = safeWebUrl(prefix)
   if (p && url === p + origin) return '自定义加速源'
   if (url.indexOf(SHARED_CDN_BASE) === 0) return 'jsDelivr CDN'
   if (url === origin) return '直连 raw.githubusercontent.com'

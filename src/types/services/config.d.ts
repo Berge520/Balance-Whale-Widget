@@ -188,6 +188,9 @@ export interface WhaleConfig {
   // 通知渠道：系统通知（默认开）+ 邮件通知（默认关，需先在「提醒与通知」卡里配好 SMTP）
   notifySystemOn: boolean
   notifyMailOn: boolean
+  // 即时操作反馈（峰谷/穿透切换、待办回执、搜索提示、更新提示）也发邮件（默认关；
+  // 总开关 notifyMailOn 没开时不生效）
+  notifyFeedbackMailOn: boolean
   // 调试工具总开关（默认关）：只有「开发者」Tab 里可见，开启后才显示到点提醒演练与旧数据注入入口
   debugTools: boolean
   // 邮件通知的非敏感字段（发件人/收件人/发件人显示名/主题前缀）；

@@ -21,7 +21,7 @@ uTools 无宿主页面可注入，改为**双窗口+双 preload**（DSH 版注�
   | 文件 | 职责 |
   |---|---|
   | `lib/constants.js` | 常量、定价表、存储键、**多厂商模板表 `MODEL_TEMPLATES`**；`PLUGIN_VERSION` 由 `scripts/sync-version.mjs` 构建前写入 |
-  | `lib/log.js` | `log/logErr`（`DEV` 恒为 true，打包版/开发版均落盘 `%TEMP%\whale-debug.log`） |
+  | `lib/log.js` | `log/logErr`；落盘位置 `<数据目录>/logs/whale-debug.log`，**正式版默认不落盘**（配置项 `debugLogOn` 打开，开发版恒开）；导出 `logPath()/shouldPersist()/setPersist()`，`DEV` 仅表示开发态 |
   | `lib/holidays.js` | **法定节假日表运行时覆盖层**：`isHoliday(dayKey)` = 内置表 `CN_HOLIDAYS` ∪ 联网更新层（**只补不删**）；`coveredYears()` 报「内置∪已拉取」年份；`update(timeSec)` 拉当年+次年（`SPAN = 2`）按年 JSON，`SOURCES` 三源（jsDelivr CDN → fastly jsDelivr → gh-proxy GitHub Raw）均摊 `TIMEOUT_MS = 8000`，**并集落盘 `whale:cnHolidays`，失败一律 `ok:false` 不抛**（返回 `{ok,added,total,years,sources,failed,error}`）；`clear()` 回内置表，`status()` 报覆盖层现状。**默认零网络**，仅设置页「更新」联网。依赖 `constants`/`log`，**刻意不 require `pricing`**（成环），仅被 `pricing` 引用 |
   | `lib/pricing.js` | 峰谷判定与价格换算，判据 `holidays.isHoliday(bjDayKey(n))`（**内置表∪覆盖层**），周末无条件全天谷 |
   | `lib/store.js` | 配置/密钥/账本/窗口锚点持久化；模型条目归一化（`normModel/normModels/normMainModelId`）与模型运行时状态（`whale:models`）；**待办清单 `readTodo`/`writeTodo`/`clearTodo`（`whale:todo`）与专注轮次 `readFocus`/`writeFocus`/`clearFocus`（`whale:focus`）的形状归一**（重复 id 只留首条、`done` 只认 `=== true`、`doneAt` 仅完成时保留、`focusId` 悬空即清空、全零的空壳天不落盘、会话明细复用 `focus.normSessions` 清洗） |

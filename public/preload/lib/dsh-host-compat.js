@@ -18,6 +18,8 @@
  */
 const { logErr } = require('./log')
 const { errMsg } = require('./util')
+// registry 可由设置页经 dshHostCompatCheck 传入，不能让任意 URL 进 fetch（uTools 审核 2.2）
+const { safeWebUrl } = require('./market-link')
 
 // manifest 事实的内存 TTL。npm manifest 的声明极少变，24h 足够且能挡住翻页反复拉
 const FACTS_TTL_MS = 24 * 60 * 60 * 1000
@@ -209,14 +211,15 @@ async function fetchFacts(name, opts) {
   if (now < outageUntil) return FETCH_FAILED
   const retryAt = failures.get(name)
   if (retryAt && now < retryAt) return FETCH_FAILED
-  const registry = String(o.registry || '').replace(/\/+$/, '')
+  // 唯一收敛点：非法 / 非 http(s) 的 registry 直接判失败，绝不发起请求
+  const registry = safeWebUrl(o.registry)
   if (!registry) return FETCH_FAILED
   const fetchImpl = typeof o.fetchImpl === 'function' ? o.fetchImpl : fetch
   // ⚠️ scoped 包的 `/` 必须编码成 %2F（npm registry 规范）。npmmirror 对裸 `/` 做了宽松
   //    兼容（实测 `/@deepseek-ai/dsh-llm/latest` 也返 200），但换 registry 就可能 404 ——
   //    而 404 在这里会被当成「拉失败」，静默降级成 unknown，用户只会看到「兼容性未知」，
   //    永远看不到自己配的 registry 有问题。
-  const url = registry + '/' + name.replace(/\//g, '%2F') + '/latest'
+  const url = registry.replace(/\/+$/, '') + '/' + name.replace(/\//g, '%2F') + '/latest'
   try {
     const res = await fetchImpl(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
     if (!res.ok) throw new Error('HTTP ' + res.status)

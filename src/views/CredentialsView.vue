@@ -26,12 +26,13 @@ import type { WhaleServices } from '../types/services'
 const props = withDefaults(defineProps<{
   // 主窗 preload 注入的宿主 API：按依赖注入传入，避免子组件去读全局
   services: Partial<WhaleServices>
-  // 初始展开态：父级从 useFold 取值后传入（卡级默认展开 / 记忆开关由它统管）；
-  // 引导收尾时父级经 expand() 也能改开
+  // 初始 / 当前展开态：父级从 useFold('credentials') 取值后传入（卡级默认展开 / 记忆开关由它统管）；
+  // 引导收尾时父级经 expand() 也能改开。点击只上抛 toggle-open，父级写 useFold 的单例
   open?: boolean
 }>(), { open: false })
 const emit = defineEmits<{
   (e: 'open-doc', url: string): void
+  (e: 'toggle-open', open: boolean): void
 }>()
 
 // 统一的消息态（Flash）：msg=文案、err=是否错误态；模板用 msgCls(f) 生成 class
@@ -51,9 +52,16 @@ function syncSecretView(s: { hasApiKey?: boolean; hasPlatformToken?: boolean; ap
 // 获取教程默认折叠，点「如何获取？」按钮才展开
 const guides = reactive({ apiKey: false, token: false })
 
-// 卡级折叠（填一次就不动）。展开态归本组件：卡显隐由父级 v-if 控，切走 Tab 即卸载，
-// 所以每次挂载都从「收起」开始；初始展开只用于父级在引导收尾时把卡打开（:open）
-const credentialsFold = reactive({ open: props.open })
+// 卡级折叠（填一次就不动）：展开态归父级 useFold('credentials') 持有 ——
+// 「管理显示内容」里的默认展开 / 收起、记忆开关、批量收起都只认那套单例。
+// 2026-12-01 修：此前这里是 reactive({ open: props.open }) 自持内存态，父级也只传一个
+// 恒为 false 的 ref，于是弹窗里明明给这张卡渲染了「默认展开 / 收起」按钮，点了一点反应都没有
+// （父级改了配置，本组件不注册到 useFold 的 live 表，收不到推送）。改成受控 prop 后与其余 28 张卡同构。
+// 注意「切走 Tab 即卸载」这件事不再由本组件兜：父级 useFold 活在 App 层，跨 Tab 不重建。
+const credentialsFold = computed(() => ({ open: props.open }))
+function toggleCard() {
+  emit('toggle-open', !props.open)
+}
 
 const testing = ref(false)
 const testResults = ref<Array<{ label: string; ok: boolean; msg: string }>>([])
@@ -175,8 +183,9 @@ function reloadView() {
   try { syncSecretView(props.services.getSecrets?.()) } catch (err) {}
 }
 // 展开本卡：引导收尾时没填 API Key，把用户送到能补的地方
+// 走与点标题同一条上抛，父级写 useFold 单例 —— 折叠态只有一份，不再在本组件留副本
 function expand() {
-  credentialsFold.open = true
+  emit('toggle-open', true)
 }
 defineExpose({
   hasApiKey: computed(() => secretView.hasApiKey),
@@ -197,7 +206,7 @@ defineExpose({
        data-search 供搜索滚动锚点定位（构建期据此抽卡片全文索引）。 -->
   <section class="card" data-search="credentials">
     <div class="fold">
-      <button class="link-btn utils-btn utils-secondary fold-toggle" :aria-expanded="credentialsFold.open" @click="credentialsFold.open = !credentialsFold.open">
+      <button class="link-btn utils-btn utils-secondary fold-toggle" :aria-expanded="credentialsFold.open" @click="toggleCard()">
         {{ credentialsFold.open ? '收起凭据设置' : 'DeepSeek 凭据（API Key / 平台 Token）' }}
       </button>
       <div v-if="credentialsFold.open" class="guide">

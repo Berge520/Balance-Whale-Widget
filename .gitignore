@@ -103,6 +103,9 @@ resources/manifest.json
 # 都不生成副本，换机器拉仓库即可，无需手工拷贝。
 # .agents/market/ 存 uTools 市场文案（唯一本地文件，换机器需单独拷贝），不入库；
 # .agents/skills/ 是技能真源，入库。
+# .workbuddy-ai/ 是本地 Agent 记忆目录（项目数据，保留磁盘但不进仓库）；
+# git add -A 时必须排除，否则会把会话记忆/工作日志写进历史。
+.workbuddy-ai/
 .agents/market/
 # .bak-strip/ 是市场文案（.agents/market/）的带版本备份：market/ 不入库，
 # 这里再放一份防换机器丢失，同样不进仓库

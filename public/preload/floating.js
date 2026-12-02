@@ -24,14 +24,15 @@
 const electron = require('electron')
 const { ipcRenderer, contextBridge } = electron
 
-// 调试日志：dev 下同时同步落盘 %TEMP%\whale-debug.log（窗口/进程被 uTools 关闭也不丢），
-// DEV 同时暴露给页面（window.whale.dev）做页面侧门控
-const { DEV, LOG_FILE, log, logErr } = require('./lib/log')
+// 调试日志：开启诊断日志后同步落盘到插件数据目录 logs/whale-debug.log（窗口/进程被 uTools 关闭也不丢），
+// DEV 同时暴露给页面（window.whale.dev）做页面侧门控。
+// logFile 现取 logPath()：日志路径惰性解析（见 log.js），不要再缓存 LOG_FILE 常量
+const { DEV, logPath, log, logErr } = require('./lib/log')
 
 log('[whale][floating] preload 已加载', {
   windowType: (function () { try { return utools.getWindowType() } catch (err) { return 'unknown' } })(),
   contextIsolated: !!process.contextIsolated,
-  logFile: LOG_FILE || '(仅控制台)',
+  logFile: logPath() || '(仅控制台)',
 })
 
 try {

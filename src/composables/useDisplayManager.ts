@@ -24,8 +24,11 @@ export function useDisplayManager(opts: {
   // 批量设默认展开态后立刻推给已挂载的卡（配置回推只在值变化时生效，
   // 重新点一次「全部默认收起」时值没变，得靠它强制顶掉用户手动展开的当前态）
   applyFoldAll?: (defaults: Record<string, boolean>) => void
+  // 单张卡设默认展开态后的同样动作（只处理这一个折叠键）。与 applyFoldAll 同因：
+  // 不在这里清旧记忆缓存，手动展开过的卡会一直压住新默认值
+  applyFoldDefault?: (key: string, open: boolean) => void
 }) {
-  const { cfg, saveHidden, togglePin, applyFoldAll } = opts
+  const { cfg, saveHidden, togglePin, applyFoldAll, applyFoldDefault } = opts
 
   // 切换卡片显隐（由 DisplayManager 组件调用）
   function toggleCardVisibility(key: string, hidden: boolean) {
@@ -114,8 +117,15 @@ export function useDisplayManager(opts: {
       return
     }
     // 单张卡的默认展开态（key = 折叠键，见 CARD_FOLDS）
+    // 写盘成功后必须走 applyFoldDefault（清该键记忆缓存 + 推 live）而不是只改配置：
+    // 用户在显示管理里点「默认收起」是要它「以后都收起」，可这张卡若被手动展开过，
+    // localStorage 里的旧记忆会压住新默认值（useFold 取值优先级是缓存 > 默认值），
+    // 切走切回又是展开的。批量分支一直有这层清理，单卡漏了 —— 2026-12-01 补齐。
     if (act.type === 'foldDefault' && act.key) {
-      saveHidden({ foldDefaults: { ...cfg.foldDefaults, [act.key]: act.open === true } })
+      const open = act.open === true
+      if (saveHidden({ foldDefaults: { ...cfg.foldDefaults, [act.key]: open } })) {
+        applyFoldDefault?.(act.key, open)
+      }
       return
     }
     if (act.type === 'foldAll') {

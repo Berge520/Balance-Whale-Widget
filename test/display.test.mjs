@@ -272,3 +272,83 @@ test('foldAll 动作链路：批量写盘成功才推 live，失败不改界面'
   assert.equal((dlg.match(/type: 'foldAll'/g) || []).length, 2,
     '弹窗必须有「全部默认收起」与「全部默认展开」两个 foldAll 按钮')
 })
+
+// 单卡「默认展开 / 收起」的动作链路（2026-12-01 补）。
+// 背景：批量路径一直有「清旧缓存 + 推 live」这层防呆，单卡路径原先只改了配置就 return，
+// 于是用户在弹窗里把某张卡设成「默认收起」，只要那张卡被手动展开过，localStorage 里的
+// whale-fold-* 就会在下次挂载时把新默认值压回去 —— 表现为「设了默认收起，切走切回还是不收」。
+// 两条路径对同一个需求必须同一套待遇，故这里把单卡也钉死。
+test('foldDefault 动作链路：单卡设默认值同样要清缓存并推 live', () => {
+  const manager = readFileSync(path.join(root, 'src/composables/useDisplayManager.ts'), 'utf8')
+  const fold = readFileSync(path.join(root, 'src/composables/useFold.ts'), 'utf8')
+
+  // ① useFold 必须提供单键入口，且与批量共用同一段「清缓存 + 推 live」实现（不许各写一份）
+  assert.match(fold, /export function applyFoldDefault\(key: string, open: boolean\)/,
+    'useFold 缺少单键入口 applyFoldDefault：单卡设默认值无法清掉该卡旧记忆缓存')
+  const singleBody = fold.slice(fold.indexOf('export function applyFoldDefault'))
+  assert.match(singleBody.slice(0, singleBody.indexOf('\n}') + 2), /pushToLive\(key, !!(open|true)\)/,
+    'applyFoldDefault 必须走共用的 pushToLive，否则清缓存 / 推 live 会与批量路径漂移')
+  const pushBody = fold.slice(fold.indexOf('function pushToLive'))
+  assert.match(pushBody.slice(0, pushBody.indexOf('\n}') + 2), /safeRemove\(FOLD_STORAGE_PREFIX \+ key\)/,
+    'pushToLive 必须无条件清掉该键的记忆缓存（这正是「默认值被旧缓存压住」的修法）')
+  assert.match(pushBody.slice(0, pushBody.indexOf('\n}') + 2), /it\.state\.open = open/,
+    'pushToLive 必须推给已挂载的 useFold 实例，否则当前会话界面不会变')
+
+  // ② 动作处理：单卡分支也要有「写盘成功才推」的闸门（与 foldAll 同口径，失败不许假装生效）
+  assert.match(manager, /applyFoldDefault\?: \(key: string, open: boolean\) => void/,
+    'useDisplayManager 的注入类型缺少 applyFoldDefault')
+  const singleBranch = manager.slice(manager.indexOf("act.type === 'foldDefault'"))
+  assert.match(singleBranch.slice(0, singleBranch.indexOf("act.type === 'foldAll'")),
+    /if \(saveHidden\(\{ foldDefaults: \{ \.\.\.cfg\.foldDefaults, \[act\.key\]: open \} \}\)\) \{\s*\n?\s*applyFoldDefault\?\.\(act\.key, open\)/,
+    'foldDefault 必须挂在 saveHidden 成功分支上调用 applyFoldDefault：写盘失败时清缓存会让界面与存储不一致')
+
+  // ③ App 必须把入口真的接进去（否则上面两条只是摆设）
+  const app = readFileSync(path.join(root, 'src/App.vue'), 'utf8')
+  assert.match(app, /import \{[^}]*applyFoldDefault[^}]*\} from '\.\/composables\/useFold'/,
+    'App.vue 没从 useFold 引入 applyFoldDefault')
+  assert.match(app, /useDisplayManager\(\{[^}]*applyFoldDefault[^}]*\}\)/,
+    'App.vue 没把 applyFoldDefault 注入 useDisplayManager')
+
+  // ④ credentials 卡也必须走 useFold：它的折叠态若自持在组件里，弹窗里那排按钮推不进它
+  assert.match(app, /useFold\('credentials', false\)/,
+    'App.vue 的凭据卡折叠态没走 useFold：显示管理里给它渲染的默认值按钮会点了没反应')
+  const cred = readFileSync(path.join(root, 'src/views/CredentialsView.vue'), 'utf8')
+  assert.match(cred, /emit\('toggle-open',/,
+    'CredentialsView 必须把折叠切换上抛给父级（受控 prop），不能自持展开态')
+  assert.ok(!/^\s*const credentialsFold = reactive\(/m.test(cred),
+    'CredentialsView 不能再用 reactive 自持折叠态：那样注册不进 useFold 的 live 表')
+})
+
+// 合并卡次要行（「计时设置」）的折叠按钮（2026-12-01 补）。
+// 背景：那个按钮原先用 hasFoldDefault 做 v-if，对次要行恒为 false —— 整行在弹窗里只剩「置顶」，
+// 用户对着「计时设置」反复点却什么都没发生（同弹窗的拖拽手柄好歹还有「跟着主卡走」的禁用提示）。
+// 现在改成「有折叠键就渲染，次要行 disabled + title 指路」。这条断言钉住三件事：
+// 按钮不能再被条件吞掉、次要行必须真的不可点、必须给出「去主行设置」的说明。
+test('合并卡次要行：折叠按钮要显示、置灰、并指路主行', () => {
+  const dlg = readFileSync(path.join(root, 'src/components/DisplayManager.vue'), 'utf8')
+  const foldDefaults = readFileSync(path.join(root, 'src/composables/useDisplayFoldDefaults.ts'), 'utf8')
+
+  // ① 渲染条件必须是「有折叠键」（foldKeyOf），不能再是 hasFoldDefault —— 后者对次要行恒 false
+  assert.match(dlg, /v-if="foldKeyOf\(card\.key\)"/,
+    '折叠按钮必须按「有折叠键」渲染：用 hasFoldDefault 会把合并卡次要行整个吞掉')
+  assert.ok(!/v-if="hasFoldDefault\(/.test(dlg),
+    'DisplayManager 不应再用 hasFoldDefault 决定按钮是否存在（它会把次要行过滤掉）')
+
+  // ② 次要行必须 disabled（视觉与可点性都断开），并绑定 mergedOf
+  assert.match(dlg, /:disabled="mergedOf\(card\.key\)"/,
+    '合并卡次要行的折叠按钮必须 disabled：它和主行共用同一个折叠键，放开等于两个入口改同一状态')
+  // title 由域内 foldDefaultTitle 统一产出（模板里那段嵌套三目已抽出，省 DisplayManager 的行数）
+  assert.match(dlg, /:title="foldDefaultTitle\(card\.key\)"/,
+    '折叠按钮 title 必须走 foldDefaultTitle，不要在模板里再写一份分支')
+  assert.match(foldDefaults, /if \(mergedOf\(cardKey\)\) return '这张卡和「专注与待办」是同一张卡[\s\S]{0,40}请在那一行设置/,
+    '次要行按钮必须有 title 指路「去主行设置」：否则用户看不出为什么点不动')
+
+  // ③ 域内对次要行也要兜一层：按钮 disabled 之外，程序化调用同样不许改配置
+  const toggleBody = foldDefaults.slice(foldDefaults.indexOf('function onFoldDefaultToggle'))
+  assert.match(toggleBody.slice(0, toggleBody.indexOf('\n  }') + 4), /if \(mergedOf\(cardKey\)\) return/,
+    'onFoldDefaultToggle 必须直接拒绝合并卡次要行')
+
+  // ④ hasFoldDefault 已无调用方，不该再以导出形式留着（留着会诱使后来者继续用它做 v-if）
+  assert.ok(!/function hasFoldDefault/.test(foldDefaults),
+    'hasFoldDefault 已无调用方，应删除：留着会让「按钮被吞掉」的写法再次回流')
+})

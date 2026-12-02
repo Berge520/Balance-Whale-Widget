@@ -163,6 +163,11 @@ defineExpose({ syncAlertsBaseline })
       <input type="checkbox" :checked="cfg.notifyMailOn" @change="emit('patch', { notifyMailOn: ($event.target as HTMLInputElement).checked })" />
     </label>
 
+    <label class="field row check">
+      <span class="label">操作反馈也发邮件 <em>（峰谷/穿透切换、待办回执、搜索提示；默认只弹桌面通知。更新与余额提醒不受这个开关影响）</em><b v-if="cfg.notifyFeedbackMailOn === true && cfg.notifyMailOn !== true" class="warn-note">邮件通知总开关没开，这个勾选暂不生效</b></span>
+      <input type="checkbox" :checked="cfg.notifyFeedbackMailOn" @change="emit('patch', { notifyFeedbackMailOn: ($event.target as HTMLInputElement).checked })" />
+    </label>
+
     <!-- 测试按钮：按当前开着的渠道各发一条，用来确认「开关 + 配置」确实能送达。
          系统通知渠道 = 宿主 notifySystem；邮件 = 宿主 sendMailAsync；都不做「每天一次」去重 -->
     <div class="btn-row">

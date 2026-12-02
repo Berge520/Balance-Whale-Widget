@@ -6,13 +6,16 @@
  *   2. 同一键的**重复抑制**（窗口内只写首条，窗口过后补一行重复计数）
  *
  * ⚠️ 为什么必须用 loadLog() 反复重建模块，而不是顶部 require 一次：
- *    log.js 在**模块加载时**就用 utools.getPath('temp') 算死 LOG_FILE，并把
- *    bytesWritten / suppressed 存成模块级状态。要测「换一个空临时目录」「让计数
- *    从 0 开始」，只能清掉 require.cache 重新加载，否则第二个用例会沿用第一个
- *    用例的目录与写入计数，测出来的东西自己都不信。
+ *    log.js 在模块加载时读一次落盘开关（debugLogOn）并把 bytesWritten / suppressed
+ *    存成模块级状态，data-dir 也会缓存首次算出的目录。要测「换一个空临时目录」
+ *    「让计数从 0 开始」「切换开关后再看」，只能清掉 require.cache 重新加载。
  *
- * ⚠️ 只在每个用例内部**临时**把 utools.getPath 指到本次的 mkdtemp 目录，
- *    加载完立刻还原 —— getPath 是共享桩，下一个用例还要换目录。
+ * ⚠️ 只用临时目录，绝不碰真实插件数据目录：loadLog(dir) 把 utools.getPath 指到本次
+ *    mkdtemp 出来的目录（日志落在其 logs/ 子目录下）。
+ *
+ * v1.19.0 起（uTools 审核 1.18.0 建议整改）本文件还钉两件事：
+ *   3. 日志**不再落 %TEMP%**，而是插件数据目录下的 logs/whale-debug.log
+ *   4. 正式安装版**默认不落盘**，开关是配置项 debugLogOn；开发版恒开
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -26,18 +29,30 @@ import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
 const LOG_PATH = require.resolve('../public/preload/lib/log.js')
 
-// ── utools 桩：只需 getPath（log.js 用）──
-// log.js 还会 require('fs') / require('path')，那两项是 Node 内置，无需桩
+// ── utools 桩 ──
+// v1.19.0 起日志落在「插件本地数据目录/logs/」（data-dir → utools.getPath('userData')），
+// 不再用 %TEMP%；落盘开关读 dbStorage 的 whale:config.debugLogOn（isDev() 为真时恒开）。
+// 所以桩要三样：getPath（目录）、dbStorage（开关）、isDev（开发态恒开）。
 let tmpDir = ''
+const db = new Map()
+let devMode = true
 globalThis.utools = {
-  isDev: () => true,
+  isDev: () => devMode,
   getPath: () => tmpDir,
+  dbStorage: {
+    getItem: (k) => (db.has(k) ? db.get(k) : null),
+    setItem: (k, v) => { db.set(k, v) },
+    removeItem: (k) => { db.delete(k) },
+  },
 }
 
 let dirs = []
 // 造一个干净的临时目录当「%TEMP%」，返回它的路径
 function mkTmp() {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-log-'))
+  // 日志子目录预先建好：部分用例要在「加载模块之前」往日志里写脏数据/大文件，
+  // 而真正建目录发生在 log.js 首次写盘时（模块加载期的清理已经读文件了）
+  fs.mkdirSync(path.join(tmpDir, 'logs'), { recursive: true })
   dirs.push(tmpDir)
   return tmpDir
 }
@@ -48,10 +63,14 @@ function cleanup() {
 // 清缓存后重新加载 log.js：让 LOG_FILE / bytesWritten / suppressed 全部回到初始态
 function loadLog(dir) {
   tmpDir = dir
-  delete require.cache[LOG_PATH]
+  // data-dir 也会缓存首次算出的目录，必须跟 log 一起重载，否则用例之间会串目录
+  for (const k of Object.keys(require.cache)) {
+    if (/public[\\/]preload[\\/]lib[\\/](log|data-dir)\.js$/.test(k)) delete require.cache[k]
+  }
   return require(LOG_PATH)
 }
-function logPath(dir) { return path.join(dir, 'whale-debug.log') }
+// 日志实际落在 <数据目录>/logs/whale-debug.log
+function logPath(dir) { return path.join(dir, 'logs', 'whale-debug.log') }
 function readLog(dir) { try { return fs.readFileSync(logPath(dir), 'utf8') } catch (_) { return '' } }
 
 test.after(() => cleanup())
@@ -317,4 +336,60 @@ test('端到端：落盘行的时间戳不再只用 UTC 钟面', () => {
   assert.ok(m, '首行应以 [时间戳] 开头')
   assert.doesNotMatch(m[1], /Z$/, '纯 UTC 钟面不许再回到落盘格式里')
   assert.ok(Math.abs(Date.parse(m[1]) - Date.now()) < 5000, '时间戳对应的瞬间就是刚才')
+})
+
+// ── 15. 落盘位置与开关（v1.19.0 审核建议整改）──
+// 正式安装版默认不落盘；日志落在插件数据目录的 logs/ 而不是 %TEMP%
+test('正式版默认不落盘：没开 debugLogOn 时一行都不写', () => {
+  devMode = false
+  db.clear()
+  try {
+    const dir = mkTmp()
+    const { log, logErr, shouldPersist } = loadLog(dir)
+    assert.equal(shouldPersist(), false, '正式版且未开启时不许落盘')
+    log('不该出现')
+    logErr('也不该出现')
+    assert.equal(readLog(dir), '', '关闭状态下日志文件应保持为空/不存在')
+  } finally {
+    devMode = true
+  }
+})
+
+test('正式版打开 debugLogOn 后立即落盘（不必重启插件）', () => {
+  devMode = false
+  try {
+    const dir = mkTmp()
+    db.set('whale:config', { debugLogOn: true })
+    const { log } = loadLog(dir)
+    log('打开开关后的第一行')
+    assert.match(readLog(dir), /打开开关后的第一行/)
+  } finally {
+    devMode = true
+    db.clear()
+  }
+})
+
+test('setPersist 立即切换开关：开→写、关→不写', () => {
+  devMode = false
+  try {
+    const dir = mkTmp()
+    db.clear()
+    const mod = loadLog(dir)
+    mod.setPersist(true)
+    mod.log('first-on')
+    assert.match(readLog(dir), /first-on/)
+    mod.setPersist(false)
+    mod.log('after-off')
+    assert.doesNotMatch(readLog(dir), /after-off/, '关掉后不该再写')
+  } finally {
+    devMode = true
+    db.clear()
+  }
+})
+
+test('logPath 指向插件数据目录下的 logs/，不再是 %TEMP%', () => {
+  const dir = mkTmp()
+  const { logPath: p } = loadLog(dir)
+  assert.equal(path.dirname(p()), path.join(dir, 'logs'))
+  assert.equal(path.basename(p()), 'whale-debug.log')
 })

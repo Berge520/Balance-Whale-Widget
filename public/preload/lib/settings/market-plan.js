@@ -5,6 +5,8 @@
  * **不写盘、不起进程、不建快照**。依赖与 market-write 同源，由它在工厂求值期按位置注入；
  * 域内不 require 同层工厂，也不 require 上级 dsh。
  */
+const { validProfile } = require('../util')
+
 module.exports = ({ dsh, dshMarket, enforceHostCompat, hostBlockedResult, realizedOf, hostCompatView }) => {
   // o = 原始 opts；base = market-write 已归一好的安装上下文
   function planInstall(o, base) {
@@ -17,6 +19,8 @@ module.exports = ({ dsh, dshMarket, enforceHostCompat, hostBlockedResult, realiz
     const exact = base.exact
     const targetVersion = base.targetVersion
     const runSpec = base.runSpec
+    // 只进提示文案，但同样收敛到白名单口径，避免脏 profile 原样回显给用户
+    const pf = validProfile(profile) || 'web'
 
     return enforceHostCompat(Object.assign({}, o, { spec: spec })).then((hc) => {
       if (hc.blocked) {
@@ -67,7 +71,7 @@ module.exports = ({ dsh, dshMarket, enforceHostCompat, hostBlockedResult, realiz
         // 已装且不比目录旧 → 才是真的不必重跑 pnpm（同一包重装是幂等的，但会白等一次网络）
         message: changed
           ? (!hit
-            ? '将执行 pnpm add --dir <profiles/' + profile + '> ' + runSpec
+            ? '将执行 pnpm add --dir <profiles/' + pf + '> ' + runSpec
             : '已装 ' + (realized || hit.depVersion || '') + '，'
               + (exact
                 // exact 分支的「目标」是用户查到的 registry 版本，不是目录版本 —— 说错会让人以为要看目录

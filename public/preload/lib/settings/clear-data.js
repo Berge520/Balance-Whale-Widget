@@ -15,7 +15,7 @@ module.exports = (deps) => {
   const { errMsg } = require('../util')
   const {
     K, utools, logErr, diskCache, holidays, defaultConfig,
-    winAlive, clearTimer, resetAnchorCache, resetBalanceCache, clearTodo, clearFocus,
+    winAlive, clearTimer, resetAnchorCache, resetBalanceCache, clearTodo, clearFocus, resetLedgerCursors,
     readConfig, patchConfig, pushConfig, pushTodo, pushFocusStats, emitTodoChange, emitFocusChange,
     sendToWidget, destroyWidget, ensureWidget, clearMarketCache,
     sounds, skins, bubbles, media, dshUsage, diagnostics, dshDump, clearCodexCache,
@@ -57,6 +57,9 @@ module.exports = (deps) => {
     }
     if (o.ledger) {
       tryRemove('账本', () => utools.dbStorage.removeItem(K.ledger))
+      // 采样游标（上次余额 / 分项 / Key 指纹，落本地磁盘）：与账本同源，账本清了它也得清，
+      // 否则下一轮采样会拿旧基准算出一次假用量
+      tryRemove('账本采样游标', () => resetLedgerCursors())
       // 用量类派生缓存与账本同源（Codex 会话统计 / dsh 用量），一并清掉才叫「清干净」：
       // 只清账本会留下这两份按天聚合的缓存，重开后设置页仍显示旧用量，像是没清
       tryRemove('Codex 统计缓存', () => clearCodexCache())

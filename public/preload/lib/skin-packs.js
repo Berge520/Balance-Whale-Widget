@@ -40,6 +40,8 @@ const {
 } = require('./constants')
 const { log, logErr } = require('./log')
 const { errMsg, readBodyWithProgress, sha256, abortSignalWithTimeout } = require('./util')
+// 自定义下载前缀由设置页传入并会拼进 fetch URL，过同一条 http(s) 白名单
+const { safeWebUrl } = require('./market-link')
 const skins = require('./skins')
 const dlp = require('./download-progress')
 
@@ -103,14 +105,14 @@ function parsePack(buf) {
 function sourceChain(prefix) {
   const out = []
   const push = (u) => { if (u && !out.includes(u)) out.push(u) }
-  const p = typeof prefix === 'string' ? prefix.trim() : ''
+  const p = safeWebUrl(prefix) // 非法前缀整条丢弃，不许任意 URL 进 fetch
   if (p) push(p + SKIN_PACK_ORIGIN)
   push(SKIN_PACK_URL) // = SKIN_PACK_DEFAULT_PREFIX + SKIN_PACK_ORIGIN
   push(SKIN_PACK_ORIGIN)
   if (SKIN_PACK_RAW_MAIN) {
     push(SKIN_PACK_RAW_MAIN)
     push(SKIN_PACK_DEFAULT_PREFIX + SKIN_PACK_RAW_MAIN)
-    if (p) push(p + SKIN_PACK_RAW_MAIN)
+    if (p) push(p + SKIN_PACK_RAW_MAIN) // p 已过 safeWebUrl
   }
   return out
 }

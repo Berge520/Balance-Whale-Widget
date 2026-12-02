@@ -17,7 +17,8 @@ export function useFirstRunGuide(opts: {
   cfg: any
   patchCfg: (p: Record<string, any>) => unknown
   credentialsRef: { value: any }
-  credentialsFold: { value: { open: boolean } }
+  // 凭据卡的卡级折叠态：传 useFold('credentials') 的返回值（响应式对象，不是 ref —— 见下方赋值处）
+  credentialsFold: { open: boolean }
   activeTab: { value: string }
   clearSearch: () => void
   browseSkinsTick: { value: number }
@@ -83,7 +84,10 @@ export function useFirstRunGuide(opts: {
         // 不再额外弹卡内回执 —— 完成页本身就有「没有填 API Key」的红字说明，
         // 而弹层此时还盖在上面，那条 4 秒后自动消失的回执多半等不到用户看见
         opts.activeTab.value = 'data'
-        opts.credentialsFold.value.open = true
+        // credentialsFold 自 2026-12-01 起是 useFold 返回的响应式对象（不是 ref），故直接写 .open。
+        // 这正是把凭据卡折叠态收回父级的好处：写它就等于写那张卡唯一的一份折叠状态，
+        // 组件侧不需要再靠 expand() 兜底（保留 expand 只为兼容卡内正文的其他展开路径）
+        opts.credentialsFold.open = true
         // 「数据」Tab 的凭据卡不一定在渲染（卡被用户藏起来时 cardOn 为假，ref 为空），
         // 所以两处都开：卡级折叠（本行）与卡内正文（expand）—— 任一处在就能露出输入框
         opts.credentialsRef.value?.expand()

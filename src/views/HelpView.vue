@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import { reactive } from 'vue'
+import { computed, reactive } from 'vue'
 import { msgCls, useFlash, type Flash } from '../composables/useFlash'
 import { useFold } from '../composables/useFold'
 import { useHotkey } from '../composables/useHotkey'
@@ -46,10 +46,13 @@ const { hotkey } = useHotkey(props.services, CMD_TOGGLE)
 
 // 使用说明 / 故障排查的折叠态（默认收起，点标题才展开）
 const widgetFolds = reactive({ help: false, trouble: false, displayManager: false })
-// 诊断日志：两版都同步落盘（%TEMP%\whale-debug.log），插件进程被 uTools 结束也不丢。
-// 入口恒显示：打包版同样落盘，不再按开发者模式隐藏
+// 诊断日志：开启后同步落盘到插件本地数据目录 logs/whale-debug.log，插件进程被 uTools
+// 结束也不丢。**正式安装版默认关闭**（v1.19.0 起，uTools 审核建议）：日志必然带绝对路径
+// 与 dsh / pnpm 的命令输出，没有理由在所有用户机器上长期留存；需要报问题时在这里打开、
+// 复现一次、再复制日志即可。开发版恒开
 const diagReady = true
 const diagFlash: Flash = useFlash()
+const diagOn = computed(() => props.cfg?.debugLogOn === true)
 
 // 复制诊断日志：uTools 结束插件进程会连带清空控制台，日志已同步落盘，可从文件取回
 function copyDebugLog() {
@@ -58,7 +61,9 @@ function copyDebugLog() {
     const text = (r && r.text) || ''
     if (!text) {
       diagFlash.err = true
-      diagFlash.msg = '暂无可复制的日志：日志文件尚未产生（插件重启后才会写入）。'
+      diagFlash.msg = diagOn.value
+        ? '暂无可复制的日志：文件尚未产生，复现一次故障再试。'
+        : '诊断日志未开启：先在下面打开「记录诊断日志」，复现一次故障再复制。'
       return
     }
     const ok = props.services.copyText?.(text)
@@ -78,7 +83,7 @@ function openLogFile() {
     diagFlash.err = !(r && r.ok)
     diagFlash.msg = r && r.ok
       ? '已用系统默认程序打开日志文件：' + (r.path || '')
-      : '打开失败：' + ((r && r.path) ? r.path : '日志文件尚未产生（插件重启后才会写入）。')
+      : '打开失败：' + ((r && r.path) ? r.path : '日志文件尚未产生（先开启诊断日志并复现一次故障）。')
   } catch (err: any) {
     diagFlash.err = true
     diagFlash.msg = '打开失败：' + String(err?.message || err)
@@ -147,7 +152,15 @@ function openLogFile() {
       <div v-if="widgetFolds.trouble" class="guide">
         <!-- 标题与日志按钮都带「挂件」前缀：dsh 卡里另有一块「dsh 故障排查」讲 dsh 子进程日志，
              两块都叫「故障排查」时用户会把两处的日志当成同一份 -->
-        <p class="guide-use">挂件消失或显示异常时，可复制诊断日志（%TEMP%\whale-debug.log）或用系统程序打开。<strong>只含挂件与插件日志</strong>；dsh 日志见「开发者 → dsh」卡。</p>
+        <p class="guide-use">挂件消失或显示异常时，可复制诊断日志或用系统程序打开。<strong>只含挂件与插件日志</strong>；dsh 日志见「开发者 → dsh」卡。</p>
+        <!-- 审核建议整改：正式版默认不落盘，必须让用户看到「现在开没开」「日志落在哪」 -->
+        <label class="field row check">
+          <span class="label">记录诊断日志
+            <em>（默认关；开启后写入插件数据目录 logs/whale-debug.log，只保留最近 7 天 / 最多 1MB，
+              家目录路径已折叠为 ~、常见凭据已打码）</em></span>
+          <input type="checkbox" :checked="diagOn"
+                 @change="emit('patch', { debugLogOn: ($event.target as HTMLInputElement).checked })" />
+        </label>
         <div class="btn-row">
           <button class="secondary utils-btn utils-secondary" @click="copyDebugLog">复制挂件日志</button>
           <button class="secondary utils-btn utils-secondary" @click="openLogFile">打开挂件日志文件</button>

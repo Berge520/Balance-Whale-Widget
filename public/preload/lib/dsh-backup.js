@@ -26,7 +26,7 @@
 const fs = require('fs')
 const path = require('path')
 const { log, logErr } = require('./log')
-const { homeDir, readTextSafe, writeFileAtomicSync, errMsg, stamp, sha256: sha256Bytes } = require('./util')
+const { homeDir, readTextSafe, writeFileAtomicSync, errMsg, stamp, sha256: sha256Bytes, validProfile } = require('./util')
 // 只读配置（取保留份数）。store 不 require 本模块，无循环引用
 const { readConfig } = require('./store')
 
@@ -75,7 +75,10 @@ function stampOf(d) {
 function targetFiles(profile) {
   const home = dshHome()
   if (!home) return []
-  const pf = String(profile || 'web')
+  // profile 来自页面：必须是合法名字才允许拼进路径。否则 `../` 能让快照读到 $DSH_HOME
+  // 之外的文件（随后 dshBackupList 可回读给页面），属路径穿越，一律拒绝。
+  const pf = validProfile(profile)
+  if (!pf) return []
   const out = []
   for (const f of PROFILE_FILES) {
     out.push({ rel: 'profiles/' + pf + '/' + f, abs: path.join(home, 'profiles', pf, f) })

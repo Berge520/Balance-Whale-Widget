@@ -40,12 +40,16 @@
             <span>记住每张卡上次的展开状态</span>
           </label>
           <span class="fold-remember-hint">
-            {{ foldRemember ? '重开设置页时保持上次的样子' : '关闭后每次打开都按下方「默认展开 / 默认收起」' }}
+            {{ foldRemember
+              ? '重开设置页时保持上次的样子；下方逐卡的默认值只在手动改动那一刻生效一次'
+              : '关闭后每次打开都按下方「默认展开 / 默认收起」' }}
           </span>
         </div>
 
         <!-- 一键批量默认展开态：29 张卡逐张点太累。改的是同一份 foldDefaults，
-             经宿主回推会立刻作用到已挂载的卡（连「记住上次状态」的旧缓存一起清） -->
+             经宿主回推会立刻作用到已挂载的卡（连「记住上次状态」的旧缓存一起清）。
+             单卡那排按钮自 2026-12-01 起也走同一套清理（applyFoldDefault），
+             所以「重开还是上次的样子」不会再把刚点的默认值压回去 -->
         <div class="fold-batch">
           <span class="fold-batch-label">默认展开态</span>
           <button type="button" class="mini-btn" @click="$emit('update', { type: 'foldAll', open: false })">全部默认收起</button>
@@ -144,16 +148,15 @@
                     title="把这张卡放出来"
                     @click="$emit('update', { type: 'card', key: card.key, hidden: false })"
                   >显示</button>
-                  <!-- 默认展开态：只在「记住上次状态」关掉时才有肉眼可见的效果，
-                       所以开关关着时把按钮降成弱化样式（不是禁用 —— 用户可以先设好默认值再关记忆） -->
+                  <!-- 默认展开态：点一下即生效（清该卡「记住上次状态」缓存并作用到当前卡，见 applyFoldDefault）。
+                       合并卡次要行（「计时设置」）也渲染但置灰只读 —— 早先整个不渲染，那行只剩「置顶」，点了没反应 -->
                   <button
-                    v-if="hasFoldDefault(card.key)"
+                    v-if="foldKeyOf(card.key)"
                     type="button"
                     class="mini-btn fold-default-btn"
-                    :class="{ 'is-on': !foldDefaultOpen(card.key), muted: !foldRemember }"
-                    :title="foldDefaultOpen(card.key)
-                      ? '默认展开：点一下改为默认收起'
-                      : '默认收起：点一下改为默认展开'"
+                    :class="{ 'is-on': !foldDefaultOpen(card.key), muted: !foldRemember || mergedOf(card.key) }"
+                    :disabled="mergedOf(card.key)"
+                    :title="foldDefaultTitle(card.key)"
                     @click="onFoldDefaultToggle(card.key)"
                   >{{ foldDefaultOpen(card.key) ? '默认展开' : '默认收起' }}</button>
                   <button
@@ -342,7 +345,7 @@ const {
 
 // —— 默认展开态 ——
 // 整段已沉到 composables/useDisplayFoldDefaults.ts（DisplayManager 有行数棘轮）。
-const { hasFoldDefault, foldDefaultOpen, onFoldDefaultToggle, foldRemember, onRememberToggle } = useDisplayFoldDefaults({
+const { foldKeyOf, mergedOf, foldDefaultOpen, foldDefaultTitle, onFoldDefaultToggle, foldRemember, onRememberToggle } = useDisplayFoldDefaults({
   getCfg: () => props.cfg,
   onUpdate: (a) => emit('update', a),
 })
@@ -629,6 +632,8 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
 /* 默认展开 / 收起：开着的状态用强调色；记忆开关关掉时降透明度（仍可点，先设默认值再关记忆是常见用法） */
 .fold-default-btn.is-on { color: var(--accent, #4a8cff); }
 .fold-default-btn.muted { opacity: 0.55; }
+/* 合并卡次要行（「计时设置」）的按钮是只读镜像：强调色会喊得比主行还响，而它又点不动，故压回常规字色 */
+.fold-default-btn:disabled { color: var(--fg, #1f2a44); opacity: 0.45; cursor: not-allowed; }
 
 .card-warning {
   margin: 0 0 2px 23px;

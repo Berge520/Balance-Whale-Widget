@@ -31,7 +31,8 @@ test('配置四处同步：default / read / write / patch 都有 debugTools，�
 
 test('设置页默认配置也带 debugTools: false', () => {
   // P2 第四十一批：cfg 出厂默认值整段沉到 constants/config-defaults.ts
-  assert.match(read('src/constants/config-defaults.ts'), /notifyMailOn: false,[\s\S]{0,20}debugTools: false/)
+  // 两者之间现在隔着 notifyFeedbackMailOn 与它的说明，窗口放宽到 300
+  assert.match(read('src/constants/config-defaults.ts'), /notifyMailOn: false,[\s\S]{0,300}debugTools: false/)
   assert.match(applySrc, /cfg\.debugTools = c\.debugTools === true/)
 })
 
