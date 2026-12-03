@@ -37,6 +37,21 @@ function shellOpen(p, tag) {
   try { utools.shellOpenPath(p); return { ok: true, path: p } } catch (err) { logErr('[whale][shell] 打开失败', tag, err && err.message); return { ok: false, path: p } }
 }
 
+// profile 写锁默认落在哪个 profile：与 dsh-backup / dsh-isolate / dsh-patch 同一口径（默认 'web'）。
+//
+// ⚠️ 默认值只能收敛在**这一层**：dsh.js 的 dshLockStale 对空 / 非法 profile 一律直接拒绝
+//    （绝不回落到任意路径，见 test/dsh-lock.test.mjs 的边界用例），那是有意的安全收口。
+//    而界面调 services.dsh.lockStale() 时不带参数，域层若不兜底就会把 undefined 透下去 ——
+//    实测（2026-12-04）：点「清理残留写锁」直接报「检测失败：profile 名不合法：undefined」，
+//    功能完全不可用。兜底放这里，核心的严格判据不动。
+const DEFAULT_DSH_PROFILE = 'web'
+function profileOf(opts) {
+  // 兼容两种形态：{ profile } 对象（对外 API 的契约）与裸字符串（内部/防御性调用）
+  const raw = typeof opts === 'string' ? opts : (opts && opts.profile)
+  const p = String(raw == null ? '' : raw).trim()
+  return p || DEFAULT_DSH_PROFILE
+}
+
 module.exports = ({ dsh, dshHome }) => ({
   // ──────────────────────────────────────────────
   // AI coding assistant（dsh，面向开发者用户）
@@ -96,10 +111,10 @@ module.exports = ({ dsh, dshHome }) => ({
   // 之后该 profile 的装/卸/更新/market 全部死锁。检测侧只读，不清算；
   // 清理侧会**重新校验**（详见 dsh.js 的 dshLockClear），不信任这里传来的旧结论。
   dshLockStale(opts) {
-    return dsh.dshLockStale(opts && opts.profile)
+    return dsh.dshLockStale(profileOf(opts))
   },
   dshLockClear(opts) {
-    return dsh.dshLockClear(opts && opts.profile)
+    return dsh.dshLockClear(profileOf(opts))
   },
   // 选择 Node.js 安装目录并校验（目录里必须有 node 可执行文件）
   dshPickNodeDir() {

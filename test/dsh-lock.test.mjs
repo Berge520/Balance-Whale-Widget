@@ -192,3 +192,26 @@ test('清理遇到内容读不懂的锁 → 拒绝删除，文件保留', () => 
   assert.equal(r.reason, 'bad-content')
   assert.equal(fs.existsSync(lockAbs()), true)
 })
+
+// 回归（2026-12-04 实测）：设置页「清理残留写锁」不带参数调 services.dsh.lockStale()，
+// 域层若把 undefined 原样透给 dsh.js，核心会按「非法 profile」拒绝 →
+// 用户看到「检测失败：profile 名不合法：undefined」，按钮等于坏的。
+// 默认值必须收敛在域层：核心对空/非法 profile 的拒绝是有意的安全收口（见上面那条边界用例）。
+test('域层兜底默认 profile=web：界面不带参数调用也能检测与清理', () => {
+  const createDshCore = loadLib('settings/dsh-core')
+  const seen = []
+  const domain = createDshCore({
+    dsh: {
+      dshLockStale: (p) => { seen.push(['stale', p]); return { ok: true, stale: false, reason: 'absent', profile: p } },
+      dshLockClear: (p) => { seen.push(['clear', p]); return { ok: true, cleared: false, already: true, profile: p } },
+    },
+    dshHome: () => '',
+  })
+  domain.dshLockStale() // 界面就是这么调的：不带参数
+  domain.dshLockClear()
+  domain.dshLockStale({ profile: 'dev' })
+  domain.dshLockClear('dev') // 防御性：裸字符串形态也认
+  assert.deepEqual(seen, [
+    ['stale', 'web'], ['clear', 'web'], ['stale', 'dev'], ['clear', 'dev'],
+  ])
+})

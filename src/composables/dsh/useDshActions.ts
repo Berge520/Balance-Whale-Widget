@@ -172,6 +172,9 @@ export function useDshActions(opts: {
           alive: '写锁正被进程 ' + st.pid + ' 持有，未做清理',
           'bad-content': '写锁内容无法识别，为安全起见未做清理',
           unknown: '无法确认写锁持有者是否存活，为安全起见未做清理',
+          // 宿主侧兜底了默认 profile，正常走不到这里；留着是为了真出问题时给一句能看懂的话，
+          // 而不是把「profile 名不合法：undefined」这种内部措辞直接怼给用户
+          'bad-profile': '无法确定要检查哪个 profile，未做清理',
         }
         dshFlash.err = st.reason === 'alive' || st.reason === 'bad-content' || st.reason === 'unknown'
         dshFlash.msg = why[st.reason || ''] || '写锁不属于可清理状态（' + (st.reason || '未知') + '）'
@@ -182,7 +185,7 @@ export function useDshActions(opts: {
       const done = services.dsh.lockClear?.()
       if (done?.ok && done.cleared) {
         dshFlash.err = false
-        dshFlash.msg = '已清理残留的 dsh 写锁（死进程 pid=' + st.pid + '），可以重试之前失败的操作了'
+        dshFlash.msg = '已清理残留的 dsh 写锁（profile ' + (st.profile || 'web') + '，死进程 pid=' + st.pid + '），可以重试之前失败的操作了'
       } else if (done?.already) {
         dshFlash.err = false
         dshFlash.msg = '写锁已不存在，无需清理'
