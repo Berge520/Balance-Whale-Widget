@@ -372,8 +372,47 @@ function readWage(v) {
 function normRingWidth(v) {
   return v === 'thin' || v === 'thick' ? v : 'normal'
 }
+// ⚠️ 对象字面量内部**不要插注释**：scripts/check-dead-settings.mjs 与 test/build-gates.test.mjs
+// 都用 `(?:^|[,{])\s*key\s*:` 抽键，键前出现 `/` 会抽不到（行尾注释会挡住下一个键）。
 function defaultConfig() {
-  return { scale: 1.3, vol: 0.9, soundOn: true, soundSet: 'duck', usageMode: 'ledger', peakMode: 'default', peakRemindOn: true, bubbleOn: true, menuBtn: true, liteMode: false, onTop: true, hideAmounts: false, lowAlertOn: true, lowAlertAmount: LOW_ALERT_BY_CURRENCY.CNY, budgetOn: false, budgetAmount: 0, dropAlertOn: false, dropAlertAmount: 5, remindSec: 8, quietOn: false, quietFrom: '23:00', quietTo: '07:00', timeBubbleOn: true, updateCheckOn: false, dragLock: false, bubbleDwell: 5, dragLines: null, tapAdvance: false, enterMode: 'both', timerNotifyOn: true, timerMailOn: true, timerPersistOn: true, timerMode: 'off', timerSec: 1500, timerAt: '07:30', timerNote: '', timerBreakMin: 5, timerRemindSec: 8, timerBubblePin: true, timerBubbleOnly: true, timerPomoOn: false, timerLongBreakMin: TIMER_LONG_BREAK_DEFAULT, timerLongEvery: TIMER_LONG_EVERY_DEFAULT, todoAutoNext: false, tabScrollKeep: false, timerPresets: TIMER_PRESETS_DEFAULT.slice(), todoOn: false, focusGoal: 0, offworkOn: false, offworkStart: offwork.DEFAULTS.start, offworkEnd: offwork.DEFAULTS.end, offworkDays: offwork.DEFAULTS.days.slice(), offworkShowSec: true, offworkRing: true, offworkBeforeRing: false, offworkClock12: false, ringWidth: 'normal', ringFollowTheme: true, offworkWeekendOn: false, offworkPaydayOn: false, offworkPaydayDay: offwork.DEFAULTS.paydayDay, offworkHourlyWage: 0, debugTools: false, guideDone: false, dshNodeDir: '', dshKeepAlive: false, dshAutoRestart: false, dshElevated: false, dshPort: DSH_PORT_DEFAULT, dshRegistry: '', dshVersion: '', dshReinstall: false, dshNoOpen: true, dshOpenIn: 'builtin', dshMarketUrl: '', dshMarketMirror: true, dshMarketRegistry: '', dshMarketOfficial: false, dshExportCred: false, dshExportNoMod: true, dsChatUrl: '', dsChatPrompt: '', avoidTaskbar: true, edgeTop: 0, edgeRight: 0, edgeBottom: 0, edgeLeft: 0, scrollGapOn: false, scrollGapPx: SCROLL_GAP_DEFAULT, snapMode: 'ratio', snapRatio: SNAP_RATIO_DEFAULT, opacity: 100, passThrough: false, skin: 'DSniang1', theme: 'default', uiMode: 'auto', bgMode: 'off', bgMediaId: '', bgScrim: 45, bgBlur: 0, bgBrightness: 100, bgVignette: 100, bgFit: 'cover', bgFocusX: 50, bgFocusY: 50, bgZoom: 100, bootIntroOn: false, bootIntroClean: false, bootIntroSource: 'auto', bootIntroMediaId: '', bubble: normBubble(null, null, null), alerts: normAlerts(null), alertVols: normAlertVols(null), quotaTotal: 0, quotaReset: 'monthly', tokenPrice: normTokenPrice(null), historyKeepDays: HISTORY_KEEP_DEFAULT, models: [], mainModelId: DEFAULT_MAIN_MODEL, dshBackupKeep: DSB_KEEP_DEFAULT, ghAccelOn: false, ghAccelIps: normIps(null), ghAccelRefreshedAt: 0, ghAccelSrc: normGhAccelSrc(null), skinPackSrc: '', randomIncludeBuiltin: true, notifySystemOn: true, notifyMailOn: false, notifyFeedbackMailOn: false, mailFrom: '', mailTo: '', mailFromName: '小鲸鱼余额挂件', mailSubjectPrefix: '[小鲸鱼余额挂件]', debugLogOn: false, hiddenTabs: [], hiddenCards: [], tabOrder: [], pinnedCards: [], cardOrder: {}, foldDefaults: {}, foldRemember: true }
+  return {
+    scale: 1.3, vol: 0.9, soundOn: true, soundSet: 'duck',
+    usageMode: 'ledger', peakMode: 'default', peakRemindOn: true, bubbleOn: true,
+    menuBtn: true, liteMode: false, onTop: true, hideAmounts: false,
+    lowAlertOn: true, lowAlertAmount: LOW_ALERT_BY_CURRENCY.CNY, budgetOn: false, budgetAmount: 0,
+    dropAlertOn: false, dropAlertAmount: 5, remindSec: 8, quietOn: false,
+    quietFrom: '23:00', quietTo: '07:00', timeBubbleOn: true, updateCheckOn: false,
+    dragLock: false, bubbleDwell: 5, dragLines: null, tapAdvance: false,
+    enterMode: 'both', timerNotifyOn: true, timerMailOn: true, timerPersistOn: true,
+    timerMode: 'off', timerSec: 1500, timerAt: '07:30', timerNote: '',
+    timerBreakMin: 5, timerRemindSec: 8, timerBubblePin: true, timerBubbleOnly: true,
+    timerPomoOn: false, timerLongBreakMin: TIMER_LONG_BREAK_DEFAULT, timerLongEvery: TIMER_LONG_EVERY_DEFAULT, todoAutoNext: false,
+    tabScrollKeep: false, timerPresets: TIMER_PRESETS_DEFAULT.slice(), todoOn: false, focusGoal: 0,
+    offworkOn: false, offworkStart: offwork.DEFAULTS.start, offworkEnd: offwork.DEFAULTS.end, offworkDays: offwork.DEFAULTS.days.slice(),
+    offworkShowSec: true, offworkRing: true, offworkBeforeRing: false, offworkClock12: false,
+    ringWidth: 'normal', ringFollowTheme: true, offworkWeekendOn: false, offworkPaydayOn: false,
+    offworkPaydayDay: offwork.DEFAULTS.paydayDay, offworkHourlyWage: 0, debugTools: false, guideDone: false,
+    dshNodeDir: '', dshKeepAlive: false, dshAutoRestart: false, dshElevated: false,
+    dshPort: DSH_PORT_DEFAULT, dshRegistry: '', dshVersion: '', dshReinstall: false,
+    dshNoOpen: true, dshOpenIn: 'builtin', dshMarketUrl: '', dshMarketMirror: true,
+    dshMarketRegistry: '', dshMarketOfficial: false, dshExportCred: false, dshExportNoMod: true,
+    dsChatUrl: '', dsChatPrompt: '', avoidTaskbar: true, edgeTop: 0,
+    edgeRight: 0, edgeBottom: 0, edgeLeft: 0, scrollGapOn: false,
+    scrollGapPx: SCROLL_GAP_DEFAULT, snapMode: 'ratio', snapRatio: SNAP_RATIO_DEFAULT, opacity: 100,
+    passThrough: false, skin: 'DSniang1', theme: 'default', uiMode: 'auto',
+    bgMode: 'off', bgMediaId: '', bgScrim: 45, bgBlur: 0,
+    bgBrightness: 100, bgVignette: 100, bgFit: 'cover', bgFocusX: 50,
+    bgFocusY: 50, bgZoom: 100, bootIntroOn: false, bootIntroClean: false,
+    bootIntroSource: 'auto', bootIntroMediaId: '', bubble: normBubble(null, null, null), alerts: normAlerts(null),
+    alertVols: normAlertVols(null), quotaTotal: 0, quotaReset: 'monthly', tokenPrice: normTokenPrice(null),
+    historyKeepDays: HISTORY_KEEP_DEFAULT, models: [], mainModelId: DEFAULT_MAIN_MODEL, dshBackupKeep: DSB_KEEP_DEFAULT,
+    ghAccelOn: false, ghAccelIps: normIps(null), ghAccelRefreshedAt: 0, ghAccelSrc: normGhAccelSrc(null),
+    skinPackSrc: '', randomIncludeBuiltin: true, notifySystemOn: true, notifyMailOn: false,
+    notifyFeedbackMailOn: false, mailFrom: '', mailTo: '', mailFromName: '小鲸鱼余额挂件',
+    mailSubjectPrefix: '[小鲸鱼余额挂件]', debugLogOn: false, hiddenTabs: [], hiddenCards: [],
+    tabOrder: [], pinnedCards: [], cardOrder: {}, foldDefaults: {},
+    foldRemember: true
+  }
 }
 // dsh Web UI 监听端口（默认 3080）。
 // ⚠️ 为什么必须能配：3080 属于 Windows/Hyper-V 的「动态端口保留段」，被系统预留时

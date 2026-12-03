@@ -22,8 +22,11 @@ const dev = read('src/views/DevView.vue')
 const display = read('src/constants/display.ts')
 
 test('配置四处同步：default / read / write / patch 都有 debugTools，默认 false', () => {
-  // focusGoal 与 debugTools 之间现在隔着下班倒计时九键，不再相邻
-  assert.match(store, /focusGoal: 0,[\s\S]{0,400}debugTools: false/)
+  // 只断言「在 defaultConfig() 的默认值里是 false」，不靠与相邻键的字符距离：
+  // 对象字面量按功能折行后键间距离随排版变化（抽键口径与 scripts/check-dead-settings.mjs 一致）
+  const dft = store.match(/function defaultConfig\(\)\s*\{\s*return\s*\{([\s\S]*?)\}\s*\}/)
+  assert.ok(dft, '没找到 defaultConfig()，解析规则可能已失效')
+  assert.match(dft[1], /(?:^|[,{])\s*debugTools:\s*false\s*[,}]/)
   assert.match(store, /debugTools: p\.debugTools === true/)
   assert.match(store, /debugTools: cfg\.debugTools === true/)
   assert.match(store, /if \(p\.debugTools !== undefined\) cfg\.debugTools = p\.debugTools === true/)

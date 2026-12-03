@@ -4,7 +4,7 @@
   "public/preload/lib/dsh.js": 2829,
   "public/preload/lib/hosts.js": 1423,
   "public/preload/lib/settings.js": 788,
-  "public/preload/lib/store.js": 2280,
+  "public/preload/lib/store.js": 1982,
   "public/preload/lib/widget.js": 1354,
   "src/App.vue": 1799
 }
