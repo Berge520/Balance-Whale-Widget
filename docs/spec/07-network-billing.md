@@ -32,11 +32,13 @@
 
 **自定义单价**（`TOKEN_PRICE_DEFAULT`，仅令牌模式生效）：覆盖内置价目表，用于官方调价没跟上或中转站按自己价目结算。
 
-- `cfg.tokenPrice = { on, cur, rate, hit, miss, out, models }`，存 `whale:config`（随备份走）。`on=false` 时字段照样存。`models` = 按模型覆盖表 `[{name,hit,miss,out}]`（≤ `TOKEN_PRICE_MODELS_MAX = 20` 条），`name` 子串匹配，空名被 `normPriceModels` 丢掉。
-- 填**谷价**，峰价按官方规则（谷价 × 2）补齐；`cur='USD'` 时按 `rate`（元/USD）折人民币：**账本与挂件统一人民币**，与「余额按原币种展示」是两回事。币种与汇率全局共用（`tokenPrice.cur/rate`）。
+- `cfg.tokenPrice = { on, cur, rate, hit, miss, out, models }`，存 `whale:config`（随备份走）。`on=false` 时字段照样存。`models` = 按模型覆盖表 `[{name,hit,miss,out,hitPeak?,missPeak?,outPeak?}]`（≤ `TOKEN_PRICE_MODELS_MAX = 20` 条），`name` 子串匹配，空名被 `normPriceModels` 丢掉。
+- 全局表填**谷价**，峰价按官方规则（谷价 × 2）补齐；**按模型覆盖可单独填三档峰价**（`hitPeak/missPeak/outPeak`，留空或缺字段则回落该档谷价 × 2）。这样给 Pro 填内置谷价 0.15/4.5/13.5 时，可另填峰价 0.3/9/27 与内置表一致，避免被统一翻倍算错。`cur='USD'` 时单价（含峰价）按 `rate`（元/USD）折人民币：**账本与挂件统一人民币**，与「余额按原币种展示」是两回事。币种与汇率全局共用（`tokenPrice.cur/rate`）；峰价 0 是合法免费档，负数/非数字按谷价翻倍兜底。
 - 取价**三级顺序**：`customModelPrice(custom, model) || customPriceTable(custom) || priceFor(model)`：前者没命中继续往下。全局 `on=false` 或 `cur='USD'` 拿不到正汇率时都返回 `null` 回落内置表（不能把美元当人民币记账）。
 - 归一化：`lib/store.js` 的 `normTokenPrice`（单价 0–`TOKEN_PRICE_MAX`，汇率 0–`TOKEN_RATE_MAX`，单价 0 = 不收费属合法值）、`normPriceModels`（截断、丢空名）。**`models` 是数组，`defaultConfig()` / `normTokenPrice(null)` 都要单独给新数组实例**（`{...DEFAULT}` 浅拷贝共用同一数组、就地改坏默认值）。
 - 改动后设置页立即重拉「今日模型占比」；挂件侧要等下次余额刷新（`BALANCE_TTL_MS` 内不重拉）。
+
+**DSH 用量花费口径**（`lib/dsh-usage.js`，设置页「开发者 · dsh 用量统计」）：账本行的 `cost` 只有在原始记录里明确存在时才计入金额（含显式 `0` = 实测免费）；缺字段表示**未计价**，不再用 `num()` 收敛成 0 充数。汇总返回 `costToday/costMonth/costTotal`（无明确金额时为 `null`）与 `costStatus/costTodayStatus/costMonthStatus`（`known`/`partial`/`unknown`/`none`）；有已知金额又有缺价记录标 `partial`（金额只是已知部分，UI 显示「部分未计价」而不显示这份不完整的金额，避免误读成全额），完全没有金额返回 `null`；两种情况都由 UI（`utils/format.ts` 的 `fmtLedgerCost`）显示「未计价 / 部分未计价」而不是 `¥ 0.00`。`days31[].cost` 与 `byModel[].cost` 同样可为 `null` 并带各自的 `costStatus`。
 
 **多厂商模型查询**（`fetchModelBalance` / `refreshModels`）：与 DeepSeek 完全独立：**不记账、不写账本、不影响峰谷/预算/额度**，只「查一次、展示、可选低余额通知」。
 

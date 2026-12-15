@@ -21,6 +21,15 @@ const { log } = require('./log')
 const diskCache = require('./disk-cache')
 const { num, dayKeyFromTs, dayAdd, homeDir } = require('./util')
 
+// 成本字段缺失 = 未计价（null）；有值（含显式 0）= 已计价。
+// 不能用 num()：它把缺失和 0 都收敛成 0，会把「没有成本数据」显示成 ¥0.00。
+function readCost(src) {
+  const v = src && src.cost
+  if (v === undefined || v === null || v === '') return null
+  const n = Number(v)
+  return Number.isFinite(n) && n >= 0 ? n : null
+}
+
 // ── dsh 数据目录定位 ──
 // 与 dsh 自己（@linxin666/dsh-usage 的 dsh-home.ts）同规则：$DSH_HOME 优先（支持 ~ 展开，
 // 相对路径按 cwd 解析），否则 ~/.dsh。
@@ -130,7 +139,7 @@ function parseSessionFile(file) {
     inTok, cached, outTok,
     // reasoning 单独列，不并进总量（与 Codex 卡片口径一致：总量只算四类 token）
     reason: num(ct.reasoning),
-    cost: num(ct.cost),
+    cost: readCost(ct),
     turns: num(st.turns),
   }
 }
@@ -182,11 +191,18 @@ function dshUsageSummary() {
   const byDay = {}
   const byModel = {}
   const bump = (day, model, v) => {
-    const d0 = byDay[day] || (byDay[day] = { tokens: 0, cost: 0, turns: 0 })
-    d0.tokens += v.tokens; d0.cost += v.cost; d0.turns += v.turns
-    const bm = byModel[model] || (byModel[model] = { tokens: 0, in: 0, cached: 0, out: 0, reason: 0, turns: 0, cost: 0 })
+    const d0 = byDay[day] || (byDay[day] = { tokens: 0, cost: 0, costKnown: 0, costMissing: 0, turns: 0 })
+    d0.tokens += v.tokens; d0.turns += v.turns
+    const bm = byModel[model] || (byModel[model] = { tokens: 0, in: 0, cached: 0, out: 0, reason: 0, turns: 0, cost: 0, costKnown: 0, costMissing: 0 })
     bm.tokens += v.tokens; bm.in += v.in; bm.cached += v.cached; bm.out += v.out
-    bm.reason += v.reason; bm.turns += v.turns; bm.cost += v.cost
+    bm.reason += v.reason; bm.turns += v.turns
+    // 只有明确的成本（含 0）参与累加；缺失的记录单独计数，不落成 0 元。
+    if (v.cost != null) {
+      d0.cost += v.cost; d0.costKnown++
+      bm.cost += v.cost; bm.costKnown++
+    } else {
+      d0.costMissing++; bm.costMissing++
+    }
   }
 
   const useLedger = !!(ledger && ledger.days && Object.keys(ledger.days).length)
@@ -209,7 +225,7 @@ function dshUsageSummary() {
             tokens: inTok + cached + outTok,
             in: inTok, cached, out: outTok,
             reason: num(v.reasoningTokens),
-            cost: num(v.cost),
+            cost: readCost(v),
             turns: num(v.calls),
           })
         }
@@ -233,13 +249,30 @@ function dshUsageSummary() {
   const today = dayKeyFromTs(Date.now())
   const month = today.slice(0, 7)
   let totalTokens = 0, todayTokens = 0, monthTokens = 0
-  let costTotal = 0, costToday = 0, costMonth = 0
   for (const d of Object.keys(byDay)) {
     const v = byDay[d]
     totalTokens += v.tokens
-    costTotal += v.cost
-    if (d === today) { todayTokens += v.tokens; costToday += v.cost }
-    if (d.slice(0, 7) === month) { monthTokens += v.tokens; costMonth += v.cost }
+    if (d === today) todayTokens += v.tokens
+    if (d.slice(0, 7) === month) monthTokens += v.tokens
+  }
+  // 成本汇总：known=至少有一笔明确金额，missing=存在未计价记录。
+  // 有已知金额就显示金额并标 partial；完全没有金额返回 null（UI 显示「未计价」），绝不显示成 0 元。
+  const sumCost = (days) => {
+    let amount = 0, known = 0, missing = 0
+    for (const d of days) {
+      if (!d) continue
+      amount += d.cost; known += d.costKnown; missing += d.costMissing
+    }
+    const status = known && missing ? 'partial' : known ? 'known' : missing ? 'unknown' : 'none'
+    return { amount: known ? Math.round(amount * 10000) / 10000 : null, status, known }
+  }
+  const allDays = Object.keys(byDay).map((k) => byDay[k])
+  const monthDays = Object.keys(byDay).filter((k) => k.slice(0, 7) === month).map((k) => byDay[k])
+  const costTotal = sumCost(allDays)
+  const costToday = sumCost([byDay[today]])
+  const costMonth = sumCost(monthDays)
+  if (costTotal.status !== 'known') {
+    note = (note ? note + ' ' : '') + '部分用量未记录成本：未计价只按 token 统计，不代表免费。'
   }
   let inTokens = 0, cachedTokens = 0, outTokens = 0, reasonTokens = 0, turns = 0
   for (const m of Object.keys(byModel)) {
@@ -254,7 +287,20 @@ function dshUsageSummary() {
   for (let i = 0; i < 31; i++) {
     const d = dayAdd(today, -i)
     const v = byDay[d]
-    days31.push({ date: d, tokens: v ? v.tokens : 0, cost: v ? v.cost : 0, turns: v ? v.turns : 0 })
+    days31.push({
+      date: d, tokens: v ? v.tokens : 0, turns: v ? v.turns : 0,
+      cost: v && v.costKnown ? Math.round(v.cost * 10000) / 10000 : null,
+      costStatus: !v || (!v.costKnown && !v.costMissing) ? 'none' : v.costKnown && v.costMissing ? 'partial' : v.costKnown ? 'known' : 'unknown',
+    })
+  }
+  const models = {}
+  for (const name of Object.keys(byModel)) {
+    const v = byModel[name]
+    models[name] = {
+      tokens: v.tokens, in: v.in, cached: v.cached, out: v.out, reason: v.reason, turns: v.turns,
+      cost: v.costKnown ? Math.round(v.cost * 10000) / 10000 : null,
+      costStatus: v.costKnown && v.costMissing ? 'partial' : v.costKnown ? 'known' : 'unknown',
+    }
   }
 
   memo = {
@@ -262,9 +308,10 @@ function dshUsageSummary() {
     sessions: sessions.files, activeSessions: sessions.active, changed: sessions.changed,
     todayTokens, monthTokens, totalTokens,
     inTokens, cachedTokens, outTokens, reasonTokens, turns,
-    // cost 只对 DeepSeek 官方有值、单位为人民币（其它 provider 未定价恒为 0，故不会混币种）
-    costToday, costMonth, costTotal, costCurrency: 'CNY',
-    days31, byModel,
+    costToday: costToday.amount, costMonth: costMonth.amount, costTotal: costTotal.amount,
+    costStatus: costTotal.status, costTodayStatus: costToday.status, costMonthStatus: costMonth.status,
+    costCurrency: costTotal.known ? 'CNY' : null,
+    days31, byModel: models,
     balance: snap.balance, spendWatch: snap.spendWatch,
   }
   memoAt = now

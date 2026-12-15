@@ -57,7 +57,13 @@ export function useTokenPriceActions(opts: {
       hit: tp.hit,
       miss: tp.miss,
       out: tp.out,
-      models: tp.models.map((m: any) => ({ name: m.name, hit: m.hit, miss: m.miss, out: m.out })),
+      models: tp.models.map((m: any) => ({
+        name: m.name, hit: m.hit, miss: m.miss, out: m.out,
+        ...Object.fromEntries(['hit', 'miss', 'out'].flatMap((key) => (
+          typeof m[key + 'Peak'] === 'number' && isFinite(m[key + 'Peak']) && m[key + 'Peak'] >= 0
+            ? [[key + 'Peak', m[key + 'Peak']]] : []
+        ))),
+      })),
     }
   }
 

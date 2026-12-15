@@ -311,6 +311,9 @@ export function useConfigApply(opts: {
           hit: tpNum(it.hit, TOKEN_PRICE_DEFAULT.hit),
           miss: tpNum(it.miss, TOKEN_PRICE_DEFAULT.miss),
           out: tpNum(it.out, TOKEN_PRICE_DEFAULT.out),
+          ...Object.fromEntries(['hit', 'miss', 'out'].flatMap((key) => (
+            tpNum(it[key + 'Peak'], NaN) >= 0 ? [[key + 'Peak', it[key + 'Peak']]] : []
+          ))),
         }))
       : []
     // 账本历史保留天数：宿主已归一化过，这里只做类型兜底

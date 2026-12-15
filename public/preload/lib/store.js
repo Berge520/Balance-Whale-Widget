@@ -557,9 +557,8 @@ function normTokenPrice(v) {
     models: normPriceModels(src.models),
   }
 }
-// 「按模型覆盖」的单价条目：{ name, hit, miss, out }，name 按子串匹配（与内置价目表同规则）。
-// 空名条目直接丢掉 —— 空串会命中所有模型，等于把全局覆盖悄悄打开；单价缺省回内置默认值，
-// 免得只填了模型名的一行把该模型的价算成 0（看着像「今天没花钱」）。
+// 「按模型覆盖」的单价条目：谷价三档 + 可选自填峰价，name 按子串匹配（与内置价目表同规则）。
+// 空名直接丢掉（否则命中所有模型=悄悄开全局覆盖）；单价缺省回内置默认，免得只填名就算成 0 元。
 function normPriceModels(list) {
   if (!Array.isArray(list)) return []
   const out = []
@@ -567,12 +566,11 @@ function normPriceModels(list) {
     if (!it || typeof it !== 'object') continue
     const name = String(it.name == null ? '' : it.name).trim().slice(0, 80)
     if (!name) continue
-    out.push({
-      name: name,
-      hit: clampNum(it.hit, 0, TOKEN_PRICE_MAX, TOKEN_PRICE_DEFAULT.hit),
-      miss: clampNum(it.miss, 0, TOKEN_PRICE_MAX, TOKEN_PRICE_DEFAULT.miss),
-      out: clampNum(it.out, 0, TOKEN_PRICE_MAX, TOKEN_PRICE_DEFAULT.out),
-    })
+    const val = (key, dft) => Math.round(clampNum(it[key], 0, TOKEN_PRICE_MAX, dft) * 10000) / 10000
+    const row = { name, hit: val('hit', TOKEN_PRICE_DEFAULT.hit), miss: val('miss', TOKEN_PRICE_DEFAULT.miss), out: val('out', TOKEN_PRICE_DEFAULT.out) }
+    // 自填峰价保留 0 与小数；非法/负数按该档谷价 × 2 兜底。
+    for (const key of ['hit', 'miss', 'out']) row[key + 'Peak'] = Math.min(TOKEN_PRICE_MAX, Number.isFinite(Number(it[key + 'Peak'])) && Number(it[key + 'Peak']) >= 0 ? Math.round(Number(it[key + 'Peak']) * 10000) / 10000 : row[key] * 2)
+    out.push(row)
     if (out.length >= TOKEN_PRICE_MODELS_MAX) break
   }
   return out

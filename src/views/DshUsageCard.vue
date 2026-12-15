@@ -12,7 +12,7 @@ import { msgCls, type Flash } from '../composables/useFlash'
 import { codexDayLabel, fmtTokens } from '../utils/format'
 import type { DshUsageResult } from '../types/services'
 
-type UsageDay = { date: string; tokens: number; cost: number; turns: number }
+type UsageDay = { date: string; tokens: number; cost: number | null; turns: number; costStatus?: string }
 
 defineProps<{
   cardOn: (tab: string, key: string) => boolean
@@ -30,8 +30,8 @@ defineProps<{
   dshUsageLabelEvery: number
   dshUsageBarHeight: (tokens?: number) => string
   // 与 UsageChart 的 models prop 同形（按模型聚合行，不是 WhaleModelRow）
-  dshUsageModels: { name: string; tokens?: number; turns?: number; out?: number; cost?: number }[]
-  fmtDshCost: (v?: number) => string
+  dshUsageModels: { name: string; tokens?: number; turns?: number; out?: number; cost?: number | null; costDisplay?: string }[]
+  fmtDshCost: (v?: number | null, status?: string) => string
   fmtDshBalanceAmount: () => string
   fmtDshBalanceAt: () => string
   // 档位常量（7/14/30 的唯一来源）
@@ -95,17 +95,17 @@ const range = defineModel<number>('range', { required: true })
         <div class="stat-cell" title="今日消耗的 token 数（含输入 / 缓存命中 / 输出 / 推理）">
           <span class="stat-num">{{ fmtTokens(dshUsage.todayTokens) }}</span>
           <span class="stat-label">今日</span>
-          <span class="stat-sub">{{ fmtDshCost(dshUsage.costToday) }}</span>
+          <span class="stat-sub">{{ fmtDshCost(dshUsage.costToday, dshUsage.costTodayStatus) }}</span>
         </div>
         <div class="stat-cell" title="本月消耗的 token 数">
           <span class="stat-num">{{ fmtTokens(dshUsage.monthTokens) }}</span>
           <span class="stat-label">本月</span>
-          <span class="stat-sub">{{ fmtDshCost(dshUsage.costMonth) }}</span>
+          <span class="stat-sub">{{ fmtDshCost(dshUsage.costMonth, dshUsage.costMonthStatus) }}</span>
         </div>
         <div class="stat-cell" title="有记录以来的累计 token 数">
           <span class="stat-num">{{ fmtTokens(dshUsage.totalTokens) }}</span>
           <span class="stat-label">累计</span>
-          <span class="stat-sub">{{ fmtDshCost(dshUsage.costTotal) }}</span>
+          <span class="stat-sub">{{ fmtDshCost(dshUsage.costTotal, dshUsage.costStatus) }}</span>
         </div>
         <div class="stat-cell">
           <span class="stat-num">{{ dshUsage.turns || 0 }}</span>
@@ -149,7 +149,7 @@ const range = defineModel<number>('range', { required: true })
         <button class="link-btn utils-btn utils-secondary fold-toggle" :aria-expanded="helpOpen" @click="helpOpen = !helpOpen">{{ helpOpen ? '收起说明' : '说明' }}</button>
         <div v-if="helpOpen" class="guide">
           <p class="guide-use"><strong>数据来源：</strong>优先读 <code>dsh-usage/usage-ledger.json</code>（按天账本，可画趋势）；无数据时回落到 <code>storages/session_projcache/sessions/*.json</code>，按「会话创建日」把全部用量记在一天。两者不叠加，避免重复计算。</p>
-          <p class="guide-use"><strong>花费：</strong>账本 <code>cost</code> 仅 DeepSeek 官方档有值（人民币），其它 provider 未定价恒为 0，不会混币种。</p>
+          <p class="guide-use"><strong>花费：</strong>只统计账本里明确记录 <code>cost</code> 的用量（人民币）。未记录成本的用量标「未计价」，只算 token、不显示成 0 元；部分记录缺成本时标「部分未计价」。</p>
           <p class="guide-use"><strong>轮次：</strong>账本统计 LLM 调用次数，会话缓存统计对话轮次，单位不同，已在上方标出。</p>
           <p class="guide-use"><strong>缓存：</strong>按缓存文件的 size/mtime 判断变化，只重新解析变过的。缓存仅含聚合数与文件指纹，<strong>不含凭据</strong>。</p>
           <p class="guide-use"><strong>读不到数据：</strong>账本由 dsh-usage / cost-meter 这类插件写入，装好并跑过几轮对话后才有数据；也可点「清除缓存并重扫」强制重读。</p>

@@ -24,14 +24,17 @@ export interface DshUsageResult {
   outTokens?: number
   reasonTokens?: number
   turns?: number
-  // 花费（账本口径，只对 DeepSeek 官方有值，单位为 costCurrency）
-  costToday?: number
-  costMonth?: number
-  costTotal?: number
-  costCurrency?: string
+  // 只汇总原始账目里可确认的成本；None/Unknown 和部分已计价不做成人民币零元。
+  costToday?: number | null
+  costMonth?: number | null
+  costTotal?: number | null
+  costCurrency?: string | null
+  costStatus?: 'known' | 'partial' | 'unknown'
+  costTodayStatus?: 'known' | 'partial' | 'unknown' | 'none'
+  costMonthStatus?: 'known' | 'partial' | 'unknown' | 'none'
   // 近 31 天明细（索引 0 是今天），设置页按 7/14/30 档位取尾部
-  days31?: { date: string; tokens: number; cost: number; turns: number }[]
-  byModel?: Record<string, { tokens: number; in: number; cached: number; out: number; reason: number; turns: number; cost: number }>
+  days31?: { date: string; tokens: number; cost: number | null; costStatus?: 'known' | 'partial' | 'unknown' | 'none'; turns: number }[]
+  byModel?: Record<string, { tokens: number; in: number; cached: number; out: number; reason: number; turns: number; cost: number | null; costStatus?: 'known' | 'partial' | 'unknown' }>
   // dsh-usage 抓到的官方余额快照（可能为空）
   balance?: { provider: string; currency: string; amount: number; at: number } | null
   spendWatch?: { accruedCny: number; since: number; lastBalanceCny: number } | null

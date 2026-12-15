@@ -9,6 +9,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import pricing from '../public/preload/lib/pricing.js'
 import constants from '../public/preload/lib/constants.js'
+import store from '../public/preload/lib/store.js'
 
 const { isPeakTime, nextPeakChangeAt, holidayCalendarCovers, warnIfHolidayCalendarStale, priceFor, customPriceTable, customModelPrice } = pricing
 const { PRICING, CN_HOLIDAYS } = constants
@@ -75,6 +76,22 @@ test('法定节假日全天谷价（均为工作日）', () => {
   assert.equal(isPeakTime(bj(2026, 4, 6, 10)), false)  // 清明调休（周一）
   assert.equal(isPeakTime(bj(2026, 6, 19, 10)), false) // 端午（周五）
   assert.equal(isPeakTime(bj(2026, 9, 25, 10)), false) // 中秋（周五）
+})
+
+test('2027 年按国务院放假通知补全，春节与国庆边界之外照常分峰谷', () => {
+  for (const date of ['2027-02-05', '2027-02-11', '2027-02-12', '2027-05-03', '2027-05-04', '2027-09-15', '2027-10-06']) {
+    assert.equal(isPeakTime(bj(...date.split('-').map(Number), 10)), false, date)
+  }
+  assert.equal(isPeakTime(bj(2027, 2, 4, 10)), true)
+  assert.equal(isPeakTime(bj(2027, 2, 24, 10)), true)
+  assert.equal(isPeakTime(bj(2027, 5, 6, 10)), true)
+  assert.equal(isPeakTime(bj(2027, 10, 8, 10)), true)
+  // 调休上班日在周末仍为全天谷价，2 月 15 日周一是下一个高峰。
+  assert.equal(nextPeakChangeAt(bj(2027, 2, 13, 20)), bj(2027, 2, 15, 9))
+  // 调休上班日为周末，仍是谷价。
+  for (const date of ['2027-01-31', '2027-02-14', '2027-05-08', '2027-09-26', '2027-10-09']) {
+    assert.equal(isPeakTime(bj(...date.split('-').map(Number), 10)), false, date)
+  }
 })
 
 test('节假日表不误伤相邻工作日（边界前后仍是正常峰谷）', () => {
@@ -188,6 +205,45 @@ test('按模型覆盖的单价：子串命中即用，未命中回落 null（调
   assert.equal(customModelPrice({ ...cfg, cur: 'USD', rate: 0 }, 'deepseek-v4-pro'), null)
 })
 
+test('自定义 Pro 峰价独立填写：零与小数保留，缺省逐档翻倍，与全局覆盖和内置表隔离', () => {
+  const model = {
+    name: 'deepseek-v4-pro', hit: 0.15, miss: 4.5, out: 13.5,
+    hitPeak: 0.3, missPeak: 9, outPeak: 27,
+  }
+  assert.deepEqual(customModelPrice({ on: false, cur: 'CNY', models: [model] }, 'deepseek-v4-pro'), PRICING['deepseek-v4-pro'])
+  assert.deepEqual(customModelPrice({ on: true, cur: 'CNY', rate: 7, hit: 1, miss: 2, out: 3, models: [model] }, 'deepseek-v4-pro'), PRICING['deepseek-v4-pro'])
+  assert.deepEqual(customModelPrice({ on: false, cur: 'USD', rate: 7, models: [{ ...model, outPeak: 0 }] }, 'deepseek-v4-pro'),
+    { hit: [1.05, 2.1], miss: [31.5, 63], out: [94.5, 0] })
+  assert.deepEqual(customModelPrice({ on: false, cur: 'CNY', models: [{ ...model, hitPeak: undefined, missPeak: undefined, outPeak: undefined }] }, 'deepseek-v4-pro'),
+    { hit: [0.15, 0.3], miss: [4.5, 9], out: [13.5, 27] })
+  assert.deepEqual(customPriceTable({ on: true, cur: 'CNY', hit: 1, miss: 2, out: 3 }), { hit: [1, 2], miss: [2, 4], out: [3, 6] })
+  assert.deepEqual(priceFor('deepseek-v4-pro'), PRICING['deepseek-v4-pro'])
+})
+
+test('按模型覆盖归一化保留自填峰价，非法或负值按谷价翻倍，旧配置补成完整对象', () => {
+  const normalized = store.normTokenPrice({
+    rate: 7.2, hit: 0.02, miss: 1, out: 4,
+    models: [
+      { name: 'deepseek-v4-pro', hit: 0.15, miss: 4.5, out: 13.5, hitPeak: 0.3, missPeak: 9, outPeak: 27 },
+      { name: 'tmp', hit: 2, miss: 3, out: 0, hitPeak: 0, missPeak: -1, outPeak: 5 },
+      { name: 'invalid', hit: 1, miss: 2, out: 3, hitPeak: 'bad', missPeak: NaN, outPeak: undefined },
+      { name: 'extreme', hit: 1, miss: 2, out: 3, hitPeak: 1e99, missPeak: 0.01, outPeak: 0 },
+      { name: 'fractional', hit: 1, miss: 2, out: 3, hitPeak: 1.23456789, missPeak: 7.77777777, outPeak: 1.11111111 },
+    ],
+  })
+  assert.deepEqual(normalized.models[0], { name: 'deepseek-v4-pro', hit: 0.15, miss: 4.5, out: 13.5, hitPeak: 0.3, missPeak: 9, outPeak: 27 })
+  assert.deepEqual(normalized.models[1], { name: 'tmp', hit: 2, miss: 3, out: 0, hitPeak: 0, missPeak: 6, outPeak: 5 })
+  assert.deepEqual(normalized.models[2], { name: 'invalid', hit: 1, miss: 2, out: 3, hitPeak: 2, missPeak: 4, outPeak: 6 })
+  assert.deepEqual(normalized.models[3], { name: 'extreme', hit: 1, miss: 2, out: 3, hitPeak: 1e6, missPeak: 0.01, outPeak: 0 })
+  assert.equal(normalized.models[4].missPeak, 7.7778)
+  assert.equal(normalized.models[4].hitPeak, 1.2346)
+  // 同一输入再归一化不能继续抬高或压扁峰价；全局 + 扩展单位仍正确相加。
+  assert.deepEqual(store.normTokenPrice(normalized), normalized)
+  assert.deepEqual(normalized.models[0], {
+    name: 'deepseek-v4-pro', hit: 0.15, miss: 4.5, out: 13.5, hitPeak: 0.3, missPeak: 9, outPeak: 27,
+  })
+})
+
 // 节假日表的**静态校验**：表是手工抄官方的，抄错起止 / 多写一天都不报错、只会静默算错钱
 // （曾把国庆末写成 10-08、春节整体后移一天）。这里只做结构校验，具体日期仍靠人工核对。
 test('CN_HOLIDAYS 表结构合法：格式 / 去重 / 按年分组', () => {
@@ -201,8 +257,9 @@ test('CN_HOLIDAYS 表结构合法：格式 / 去重 / 按年分组', () => {
     seen.add(k)
     years.add(k.slice(0, 4))
   }
-  // 表必须按年份成块（当前只维护 2026），年份多于一个时也是合法扩展
-  assert.ok(years.size >= 1)
+  assert.deepEqual([...years].sort(), ['2026', '2027'])
+  assert.equal(list.filter((d) => d.startsWith('2026-')).length, 33)
+  assert.equal(list.filter((d) => d.startsWith('2027-')).length, 29)
 })
 
 test('CN_HOLIDAYS 里的日期真实存在（不会写成 02-30 这类不存在的日子）', () => {
@@ -226,6 +283,7 @@ test('CN_HOLIDAYS 表内每个日期都是节假日（全天谷价，不受峰�
 
 test('holidayCalendarCovers：当年收录返回 true，未收录年份返回 false，无效入参不误报', () => {
   assert.equal(holidayCalendarCovers(bj(2026, 5, 1, 10)), true)  // 2026 在表内
+  assert.equal(holidayCalendarCovers(bj(2027, 5, 1, 10)), true) // 2027 在表内
   assert.equal(holidayCalendarCovers(bj(2025, 5, 1, 10)), false) // 2025 未收录
   assert.equal(holidayCalendarCovers(bj(2030, 1, 1, 0)), false)  // 2030 未收录
   // 无效入参当作已覆盖，避免刷新路径上误报「该更新表了」

@@ -106,13 +106,15 @@ function customRate(p) {
 
 // 一份自定义单价（填的是谷价）→ 与内置表同结构的 [谷价, 峰价]。
 // 峰价沿用官方规则（恰为谷价 2 倍）；单价填 0 表示该项不收费，属合法值。
-function customPair(src, rate) {
-  const pair = (v) => {
+// 自填峰价按谷价处理缺失/非法值，避免把「未填写」当成免费时段。
+function customPair(src, rate, peak) {
+  const pair = (v, label) => {
     const n = Number(v)
     const base = isFinite(n) && n > 0 ? n * rate : 0
-    return [base, base * 2]
+    const p = peak ? Number(src[label + 'Peak']) : NaN
+    return [base, isFinite(p) && p >= 0 ? p * rate : base * 2]
   }
-  return { hit: pair(src.hit), miss: pair(src.miss), out: pair(src.out) }
+  return { hit: pair(src.hit, 'hit'), miss: pair(src.miss, 'miss'), out: pair(src.out, 'out') }
 }
 
 // 全局自定义单价（设置页「用量与账本」的「自定义单价」开关）：返回与内置表同结构的 [谷价, 峰价]，
@@ -137,7 +139,7 @@ function customModelPrice(custom, model) {
   for (const it of p.models) {
     if (!it || typeof it !== 'object') continue
     const key = String(it.name || '').trim().toLowerCase()
-    if (key && m.indexOf(key) !== -1) return customPair(it, rate)
+    if (key && m.indexOf(key) !== -1) return customPair(it, rate, true)
   }
   return null
 }

@@ -145,7 +145,9 @@ test('没有账本也没有会话缓存时返回 none，day31 全零', () => {
   assert.equal(r.turns, 0)
   assert.equal(r.days31.length, 31)
   assert.equal(r.days31[0].date, localDay(0))
-  assert.ok(r.days31.every((d) => d.tokens === 0 && d.cost === 0))
+  assert.ok(r.days31.every((d) => d.tokens === 0 && d.cost === null))
+  assert.equal(r.costToday, null) // 无任何用量不显示 0 元
+  assert.equal(r.costCurrency, null)
   assert.equal(Object.keys(r.byModel).length, 0)
   assert.match(r.note, /都没有用量记录/)
 })
@@ -419,4 +421,66 @@ test('账本里字段是字符串/缺字段时按 num() 收敛为 0，不产生 
   assert.equal(r.totalTokens, 0)
   assert.equal(r.turns, 0)
   assert.ok(Number.isFinite(r.totalTokens))
+})
+
+test('成本字段语义：缺失=未计价(null)，显式 0=已计价，部分缺失=partial', () => {
+  freshStart()
+  const home = process.env.DSH_HOME, d = localDay(0)
+  // 同一天两个模型：一个明确成本 1.25，一个只有 token 没有 cost。
+  writeLedger(home, {
+    [d]: {
+      deepseek: { pro: { inputTokens: 100, calls: 1, cost: 1.25 } },
+      other: { chat: { inputTokens: 30, calls: 1 } },
+    },
+  })
+  let r = usage.dshUsageSummary()
+  assert.equal(r.todayTokens, 130)
+  assert.equal(r.costToday, 1.25, '已知金额照常累计，不被未计价那条清零')
+  assert.equal(r.costCurrency, 'CNY')
+  assert.equal(r.costStatus, 'partial')
+  assert.equal(r.costTodayStatus, 'partial')
+  assert.equal(r.byModel.pro.cost, 1.25)
+  assert.equal(r.byModel.pro.costStatus, 'known')
+  assert.equal(r.byModel.chat.cost, null, '未计价模型不显示 0 元')
+  assert.equal(r.byModel.chat.costStatus, 'unknown')
+  assert.match(r.note, /未记录成本/)
+
+  // 全部未计价：金额必须是 null，币种也 null，UI 才能显示「未计价」而不是 ¥0.00。
+  usage.clearDshUsageCache(); nextRound()
+  writeLedger(home, { [d]: { other: { chat: { inputTokens: 30, calls: 1 } } } })
+  r = usage.dshUsageSummary()
+  assert.equal(r.todayTokens, 30)
+  assert.equal(r.costToday, null)
+  assert.equal(r.costTotal, null)
+  assert.equal(r.costCurrency, null)
+  assert.equal(r.costStatus, 'unknown')
+  assert.equal(r.days31[0].cost, null)
+  assert.equal(r.days31[0].costStatus, 'unknown')
+
+  // 显式 0 是「实测免费」，仍算已计价，不能和缺失混为一谈。
+  usage.clearDshUsageCache(); nextRound()
+  writeLedger(home, { [d]: { deepseek: { chat: { inputTokens: 12, calls: 1, cost: 0 } } } })
+  r = usage.dshUsageSummary()
+  assert.equal(r.costToday, 0)
+  assert.equal(r.costCurrency, 'CNY')
+  assert.equal(r.costStatus, 'known')
+  assert.equal(r.days31[0].cost, 0)
+  assert.equal(r.days31[0].costStatus, 'known')
+})
+
+test('成本汇总跨月窗口：总计含全部已计价日，本月/今日只看各自区间', () => {
+  freshStart()
+  const home = process.env.DSH_HOME, d = localDay(0)
+  nextRound()
+  const past = localDay(-1)
+  writeLedger(home, {
+    [d]: { deepseek: { chat: { cost: 1, inputTokens: 1 } } },
+    [past]: { deepseek: { chat: { cost: 2, inputTokens: 1 } } },
+    '2000-01-02': { deepseek: { chat: { cost: 4, inputTokens: 1 } } },
+  })
+  const r = usage.dshUsageSummary()
+  assert.equal(r.costToday, 1)
+  assert.equal(r.costTotal, 7, '总计把 31 天窗口外的账本也算进来')
+  assert.equal(r.costStatus, 'known')
+  assert.equal(r.costCurrency, 'CNY')
 })

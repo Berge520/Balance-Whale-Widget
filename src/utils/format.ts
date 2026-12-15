@@ -62,6 +62,14 @@ export function fmtTokens(n?: number): string {
   return String(v)
 }
 
+// DSH 账本缺价、部分已计价都不能隐含成人民币零元；明确的 0 仍保留币种。
+export function fmtLedgerCost(v: number | null | undefined, status: string | undefined, currency?: string | null): string {
+  if (status === 'partial') return '部分未计价'
+  if (status !== 'known' || v === null || v === undefined || currency === null || currency === undefined || !Number.isFinite(v)) return '未计价'
+  const n = Number(v) || 0
+  return (currency === 'CNY' ? '¥ ' : '') + (n > 0 && n < 0.01 ? n.toFixed(4) : n.toFixed(2))
+}
+
 // 'YYYY-MM-DD' → 'M-D'（图表横轴，省宽度）
 export function codexDayLabel(date: string): string {
   const p = String(date || '').split('-')

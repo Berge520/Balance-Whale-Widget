@@ -17,7 +17,7 @@ defineProps<{
 }>()
 
 const emit = defineEmits<{
-  // 全局单价字段：key 是 cfg.tokenPrice 下的字段名（on / cur / rate / hit / miss / out）；
+  // 全局单价字段：key 是 cfg.tokenPrice 下的字段名；按模型另接受 hitPeak / missPeak / outPeak。
   // 带 index 时改的是「按模型覆盖」里的某一条
   (e: 'token-price-change', p: { key: string; value: any; index?: number }): void
   (e: 'add-price-model'): void
@@ -30,6 +30,12 @@ const priceFold = ref(true)
 // 单价模型行的删除确认：删错一条要手抄三组价格回来，代价高 —— 与模型卡的删除同款，
 // 点「删」先把那一行切成确认条，点「确认删除」才真删、点「取消」退回（同一时刻只开一行）。
 const priceDelConfirm = ref<number | null>(null)
+
+// 峰价留空 ⇒ 由宿主按谷价 × 2 存储；0 是免费时段，不能被当作空输入。
+function onPeakPriceChange(i: number, key: string, raw: string) {
+  const n = raw === '' ? NaN : Number(raw)
+  emit('token-price-change', { index: i, key, value: Number.isFinite(n) ? n : undefined })
+}
 </script>
 
 <template>
@@ -76,7 +82,7 @@ const priceDelConfirm = ref<number | null>(null)
         </template>
       </label>
       <p class="hint">
-        单价单位：{{ cfg.tokenPrice.cur === 'USD' ? '美元' : '元' }} / 百万 token，填谷价（峰价自动翻倍）。
+        单价单位：{{ cfg.tokenPrice.cur === 'USD' ? '美元' : '元' }} / 百万 token。全局填谷价（峰价自动翻倍）；按模型可单独填峰价。
         <template v-if="cfg.tokenPrice.cur === 'USD'">按上方汇率折成人民币记账。</template>
         改动在下次刷新余额时生效。
       </p>
@@ -92,7 +98,7 @@ const priceDelConfirm = ref<number | null>(null)
                 :title="cfg.tokenPrice.models.length >= priceModelMax ? '已达上限（' + priceModelMax + ' 条）' : '加一条按模型覆盖的单价'"
                 @click="emit('add-price-model')">＋ 添加模型</button>
       </div>
-      <div v-for="(it, i) in cfg.tokenPrice.models" :key="i" class="price-row">
+      <div v-for="(it, i) in cfg.tokenPrice.models" :key="i" class="price-row price-model">
         <label class="price-cell price-cell-model">
           <span class="price-name">模型名</span>
           <input class="num" type="text" spellcheck="false" placeholder="deepseek-v4-pro"
@@ -117,6 +123,15 @@ const priceDelConfirm = ref<number | null>(null)
         <button class="export-btn price-del utils-btn utils-outline" type="button"
                 :title="priceDelConfirm === i ? '取消删除' : '删除这一条'"
                 @click="priceDelConfirm = priceDelConfirm === i ? null : i">{{ priceDelConfirm === i ? '取消' : '删' }}</button>
+        <div class="price-peaks">
+          <label v-for="item in [{ key: 'hit', label: '缓存命中' }, { key: 'miss', label: '缓存未命中' }, { key: 'out', label: '输出' }]"
+                 :key="item.key" class="price-cell">
+            <span class="price-name">峰值 · {{ item.label }}</span>
+            <input class="num" type="number" min="0" :placeholder="String((Number(it[item.key]) || 0) * 2)" :value="String(it[item.key + 'Peak'] ?? '')"
+                   @change="onPeakPriceChange(i, item.key + 'Peak', ($event.target as HTMLInputElement).value)" />
+          </label>
+          <span class="hint price-peak-hint">单位：{{ cfg.tokenPrice.cur === 'USD' ? '美元' : '元' }} / 百万 token；峰值留空按谷价 × 2 计算。</span>
+        </div>
       </div>
       <div v-if="priceDelConfirm !== null && cfg.tokenPrice.models[priceDelConfirm]" class="price-row price-confirm">
         <span>删除「{{ cfg.tokenPrice.models[priceDelConfirm].name || '未命名模型' }}」这条单价覆盖？价格需重新填写。</span>
@@ -161,6 +176,9 @@ const priceDelConfirm = ref<number | null>(null)
   gap: 10px;
   margin: 6px 0;
 }
+.price-model { flex-wrap: wrap; align-items: flex-end; }
+.price-peaks { flex: 0 0 100%; display: flex; flex-wrap: wrap; gap: 8px 10px; }
+.price-peak-hint { flex: 1 0 100%; }
 .price-cell {
   display: flex;
   flex-direction: column;

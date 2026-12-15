@@ -24,7 +24,7 @@ const props = defineProps<{
   // 日期 → 横轴短标签
   dayLabel: (date: string) => string
   // 各模型用量（已按 tokens 降序）
-  models: { name: string; tokens?: number; turns?: number; out?: number; cost?: number }[]
+  models: { name: string; tokens?: number; turns?: number; out?: number; cost?: number | null; costDisplay?: string }[]
   // 每行的轮/次单位不同（账本给的是「次」、会话缓存给的是「轮」），由父组件给
   turnsLabel: string
   // 是否显示花费：只有 dsh 账本里的 DeepSeek 官方档有定价，Codex 侧不显示
@@ -163,7 +163,7 @@ function modelBarWidth(tokens?: number) {
         <span class="m-name" :title="m.name">{{ m.name }}</span>
         <span class="m-tokens">{{ fmtTokens(m.tokens) }}</span>
         <span class="m-turns">{{ m.turns || 0 }} {{ props.turnsLabel }} · 输出 {{ fmtTokens(m.out) }}</span>
-        <span v-if="props.showCost" class="m-cost">{{ props.fmtCost(m.cost) }}</span>
+        <span v-if="props.showCost" class="m-cost">{{ m.costDisplay ?? props.fmtCost(m.cost ?? undefined) }}</span>
         <span class="m-bar"><i :style="{ width: modelBarWidth(m.tokens) }"></i></span>
       </div>
       <p v-if="modelsHidden" class="hint">另有 {{ modelsHidden }} 个模型用量过少，未列出。</p>

@@ -217,7 +217,7 @@ export interface WhaleConfig {
   offworkHourlyWage: number
 }
 
-// 自定义单价（「实时·令牌」模式可选）：覆盖内置价目表。填的是谷价（币种 / 百万 token），
+// 自定义单价（「实时·令牌」模式可选）：覆盖内置价目表。全局填谷价，按模型可另填峰价（币种 / 百万 token）；
 // 峰价按官方规则（谷价 × 2）自动翻倍；cur 为 USD 时按 rate（元/USD）折成人民币后记账。
 // on = 全局覆盖（对所有模型生效）；models = 按模型覆盖（命中子串的模型用它，未列出的仍走内置表）。
 // 两种覆盖可分别使用，同时存在时按模型优先。
@@ -237,6 +237,9 @@ export interface WhalePriceModel {
   hit: number
   miss: number
   out: number
+  hitPeak?: number
+  missPeak?: number
+  outPeak?: number
 }
 
 // 提醒文案模板：气泡按行映射到三行（标题 / 大字 / 说明），系统通知取全文（换行合并成一行）。

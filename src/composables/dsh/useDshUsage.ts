@@ -9,7 +9,7 @@ import { computed, ref } from 'vue'
 import type { DshUsageResult } from '../../types/services'
 import { type Flash } from '../useFlash'
 import { type ServicesDshView } from '../../types/services-domain'
-import { barHeightOf } from '../../utils/format'
+import { barHeightOf, fmtLedgerCost } from '../../utils/format'
 
 export function useDshUsage(opts: {
   services: { dsh: ServicesDshView }
@@ -37,7 +37,11 @@ const dshUsageLabelEvery = computed(() => (dshUsageRange.value >= 30 ? 5 : 1))
 const dshUsageModels = computed(() => {
   const bm = (dshUsage.value && dshUsage.value.byModel) || {}
   return Object.keys(bm)
-    .map((k) => ({ name: k, ...bm[k] }))
+    .map((k) => ({
+      name: k, ...bm[k],
+      // 模型行的花费按各自 status 显示；缺成本显示「未计价」而不是 ¥0.00。
+      costDisplay: fmtLedgerCost(bm[k].cost, bm[k].costStatus, dshUsage.value?.costCurrency),
+    }))
     .sort((a, b) => (Number(b.tokens) || 0) - (Number(a.tokens) || 0))
 })
 const dshUsageSourceText = computed(() => {
@@ -53,11 +57,9 @@ const dshUsageSourceText = computed(() => {
 function dshUsageBarHeight(tokens?: number) {
   return barHeightOf(dshUsageDays.value, tokens, 2)
 }
-// 花费按账本原币种显示；极小金额多留几位小数，免得非零却显示成 0.00
-function fmtDshCost(v?: number) {
-  const n = Number(v) || 0
-  const cur = (dshUsage.value && dshUsage.value.costCurrency) || 'CNY'
-  return (cur === 'CNY' ? '¥ ' : '') + (n > 0 && n < 0.01 ? n.toFixed(4) : n.toFixed(2))
+// 花费只显示原账目可确认的部分；状态由调用方显式给出（今日/本月/累计各自的 status 不同）。
+function fmtDshCost(v?: number | null, status?: string) {
+  return fmtLedgerCost(v, status, dshUsage.value?.costCurrency)
 }
 // dsh-usage 自己抓的余额快照：与挂件轮询的余额互为印证，只作对照展示。
 // 金额与抓取时间拆成两个函数 —— 指标格里它们分处价值行与副行，
